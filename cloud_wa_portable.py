@@ -24,6 +24,21 @@ def cipher(key):
     return Fernet(base64.urlsafe_b64encode(derived))
 
 
+def whatsapp_only(state):
+    """Select the exact app origin from a browser snapshot before strict validation."""
+    if not isinstance(state, dict) or not isinstance(state.get('origins'), list) or not isinstance(state.get('cookies'), list):
+        raise ValueError('Unexpected browser snapshot structure.')
+    origins = [item for item in state['origins'] if isinstance(item, dict) and item.get('origin') == ORIGIN]
+    if len(origins) != 1:
+        raise ValueError('WhatsApp Web storage is missing or duplicated in the snapshot (matching origins: %d). Nothing exported.' % len(origins))
+    cookies = [item for item in state['cookies'] if isinstance(item, dict)
+               and isinstance(item.get('domain'), str)
+               and item['domain'].lstrip('.') in ('whatsapp.com', 'web.whatsapp.com')]
+    result = {'cookies': cookies, 'origins': origins}
+    validate(result, {})
+    return result
+
+
 def validate(state, session):
     if not isinstance(state, dict) or set(state) != {'cookies', 'origins'}:
         raise ValueError('Unexpected browser state structure.')

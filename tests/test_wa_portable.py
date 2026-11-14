@@ -6,7 +6,7 @@ import json
 import zlib
 
 from cryptography.fernet import Fernet, InvalidToken
-from cloud_wa_portable import ORIGIN, PURPOSE, cipher, load, save
+from cloud_wa_portable import ORIGIN, PURPOSE, cipher, load, save, whatsapp_only
 
 
 class PortableStateTests(unittest.TestCase):
@@ -52,6 +52,24 @@ class PortableStateTests(unittest.TestCase):
         self.path.write_bytes(cipher(self.key).encrypt(zlib.compress(json.dumps(data).encode())))
         with self.assertRaises(ValueError):
             load(self.path, self.key)
+
+    def test_export_selects_exact_app_origin_and_cookies(self):
+        self.state['origins'].append({'origin': 'https://other.example', 'localStorage': [{'name': 'other', 'value': 'do-not-export'}]})
+        self.state['cookies'].append({'domain': 'whatsapp.com.example.com', 'name': 'other', 'value': 'do-not-export'})
+        scoped = whatsapp_only(self.state)
+        self.assertEqual(len(self.state['origins']), 2)
+        self.assertEqual(len(scoped['origins']), 1)
+        self.assertEqual(len(scoped['cookies']), 1)
+        save(self.path, scoped, {}, self.key)
+        restored, _ = load(self.path, self.key)
+        self.assertNotIn('do-not-export', json.dumps(restored))
+
+    def test_missing_duplicate_or_empty_indexeddb_still_rejected(self):
+        for origins in ([], self.state['origins'] * 2,
+                        [{'origin': ORIGIN, 'localStorage': []}]):
+            with self.subTest(origins=origins):
+                with self.assertRaises(ValueError):
+                    whatsapp_only({'cookies': [], 'origins': origins})
 
 
 if __name__ == '__main__':

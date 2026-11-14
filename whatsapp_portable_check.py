@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
 
 from automation_policy import START, END
-from cloud_wa_portable import ORIGIN, cipher, load, save
+from cloud_wa_portable import ORIGIN, cipher, load, save, whatsapp_only
 
 
 def date_guard():
@@ -55,7 +55,7 @@ def local_export():
             date_guard()
             page = verified_page(context)
             # IndexedDB is essential for this portability experiment. Never use path= here.
-            state = context.storage_state(indexed_db=True)
+            state = whatsapp_only(context.storage_state(indexed_db=True))
             session = page.evaluate('() => Object.fromEntries(Object.entries(sessionStorage))')
             size = save(output, state, session, key)
         finally:
@@ -83,7 +83,7 @@ def cloud_restore():
             page.locator('#pane-side').wait_for(state='visible', timeout=90000)
             date_guard()
             verified_page(context)
-            refreshed = context.storage_state(indexed_db=True)
+            refreshed = whatsapp_only(context.storage_state(indexed_db=True))
             refreshed_session = page.evaluate('() => Object.fromEntries(Object.entries(sessionStorage))')
             save('cloud-wa-restore/refreshed-session.fernet', refreshed, refreshed_session, key)
         finally:
