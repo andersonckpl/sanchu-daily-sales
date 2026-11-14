@@ -2,8 +2,10 @@
 import argparse
 from datetime import date, datetime, timedelta, timezone
 import json
+import math
 import os
 from pathlib import Path
+import re
 import time
 from urllib.error import HTTPError
 from urllib.parse import urlencode
@@ -22,6 +24,31 @@ class CheckError(Exception):
 
 def canonical(value):
     return ' '.join(str(value or '').split()).casefold()
+
+
+def duration_kind(value):
+    if value is None:
+        return 'missing_or_null'
+    if type(value) in (int, float):
+        return 'number'
+    if isinstance(value, str):
+        if re.fullmatch(r'\d+(?:\.\d+)?', value.strip()):
+            return 'numeric_text'
+        if re.fullmatch(r'\d+:\d+(?::\d+)?', value.strip()):
+            return 'clock_text'
+        return 'other_text'
+    return 'other_type'
+
+
+def duration_seconds(value):
+    kind = duration_kind(value)
+    if kind == 'numeric_text':
+        value = float(value.strip())
+    elif kind != 'number':
+        raise CheckError('call_duration_invalid_' + kind)
+    if not math.isfinite(value) or value < 0:
+        raise CheckError('call_duration_invalid_negative_or_nonfinite')
+    return value
 
 
 class NoRedirects(HTTPRedirectHandler):
@@ -68,7 +95,9 @@ def users_map(payload):
     return result
 
 
-def collect(day, users, fetch):
+def collect(day, users, fetch, diagnostics=None):
+    if diagnostics is None:
+        diagnostics = {}
     seen = set()
     selected = 0
     declared_total = None
@@ -116,8 +145,11 @@ def collect(day, users, fetch):
                 raise CheckError('call_timestamp_invalid') from None
             if actual != day:
                 raise CheckError('call_timestamp_outside_requested_ist_day')
-            if type(row.get('duration')) not in (int, float) or row['duration'] < 0:
-                raise CheckError('call_duration_invalid')
+            kind = duration_kind(row.get('duration'))
+            diagnostics[kind] = diagnostics.get(kind, 0) + 1
+            # Numeric text retains the documented seconds unit. Do not infer a
+            # zero for missing durations or guess clock-text units.
+            duration_seconds(row.get('duration'))
             if not isinstance(row.get('type'), str) or not isinstance(row.get('phoneNumber'), str):
                 raise CheckError('call_analysis_fields_missing')
             if 'tag' not in row:
@@ -150,7 +182,11 @@ def main():
             raise CheckError('RUNO_API_KEY_missing')
         print('Checking Runo API access, company users and paginated past-day calls.', flush=True)
         users = users_map(get('/user', key))
-        result.update(collect(day, users, lambda path, query: get(path, key, query)))
+        result['company_user_count'] = len(users)
+        result['selected_user_count'] = len(NAMES)
+        result['duration_formats_observed'] = {}
+        result.update(collect(day, users, lambda path, query: get(path, key, query),
+                              result['duration_formats_observed']))
         result['status'] = 'passed'
         print('RUNO API CHECK PASSED. Counts/schema verified; comparison with the usual export is still required.', flush=True)
         return 0

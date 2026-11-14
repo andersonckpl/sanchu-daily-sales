@@ -2,7 +2,7 @@ from datetime import date, datetime
 import unittest
 from zoneinfo import ZoneInfo
 
-from runo_daily.api_check import CheckError, NoRedirects, canonical, collect, get, users_map
+from runo_daily.api_check import CheckError, NoRedirects, canonical, collect, duration_seconds, get, users_map
 
 
 class RunoApiChecks(unittest.TestCase):
@@ -68,6 +68,26 @@ class RunoApiChecks(unittest.TestCase):
         users = [dict(self.users['m'], phoneNumber=''), self.users['p']]
         with self.assertRaisesRegex(CheckError, 'phone_mapping'):
             users_map({'data': users})
+
+    def test_duration_numbers_and_numeric_text_keep_seconds_unit(self):
+        for raw, expected in [(0, 0), (20, 20), (20.5, 20.5), ('20', 20), (' 20.5 ', 20.5)]:
+            self.assertEqual(duration_seconds(raw), expected)
+        row = dict(self.call(1), duration='20')
+        audit = {}
+        result = collect(self.day, self.users, lambda p, q: self.page([row], 1), audit)
+        self.assertEqual(result['all_call_count'], 1)
+        self.assertEqual(audit, {'numeric_text': 1})
+
+    def test_missing_or_ambiguous_duration_is_not_invented(self):
+        for raw in (None, '', True, -1, float('nan'), float('inf'), '00:20', '00:00:20', 'twenty'):
+            with self.subTest(type=type(raw).__name__):
+                with self.assertRaises(CheckError):
+                    duration_seconds(raw)
+        row = dict(self.call(1), duration=None)
+        audit = {}
+        with self.assertRaisesRegex(CheckError, 'missing_or_null'):
+            collect(self.day, self.users, lambda p, q: self.page([row], 1), audit)
+        self.assertEqual(audit, {'missing_or_null': 1})
 
 
 if __name__ == '__main__':
