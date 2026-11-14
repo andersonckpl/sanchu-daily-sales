@@ -17,8 +17,20 @@ An HTTP 200 can also contain a challenge page: authenticated tests must follow.
 
 ## Remaining setup
 
+The separate **Cloud login and download test (no send)** workflow now reads
+the four repository secrets `VETBUDDY_USERNAME`, `VETBUDDY_PASSWORD`,
+`GOFRUGAL_USERNAME` and `GOFRUGAL_PASSWORD`. Each downloader receives only its
+own pair. It uses a fresh Linux profile to download and validate yesterday's
+one-day export, with no login retry loop. Raw reports and profiles are removed
+when the test ends. Only small status/count summaries are retained for one
+day. This is not a full-range image build or a delivery test.
+
+The cloud flag is explicit and also requires GitHub Actions on Linux. Without
+that flag the existing Mac credential modules continue to use Keychain.
+The Mac update/deployment command is not invoked by either workflow.
+
 1. Supply Vetbuddy and GoFrugal credentials through GitHub Actions secrets.
-   They are currently in Mac Keychain and have not been transferred.
+   Their values are never read back by the connector or committed to Git.
 2. Securely provide the existing service/item/doctor masters and targets.
    They are excluded from source control and absent from GitHub.
 3. Adapt credential loading and run a fresh cloud report/image test with no

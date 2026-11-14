@@ -631,8 +631,13 @@ def run(args, ranges):
             raise StopRun('Another Vetbuddy download is already running.')
         with sync_playwright() as p:
             try:
+                if os.environ.get('SANCHU_CLOUD_DOWNLOAD_TEST') == '1':
+                    from cloud_credentials import browser_options
+                    sizing = browser_options()
+                else:
+                    sizing = {'no_viewport': True}
                 ctx = p.chromium.launch_persistent_context(str(PRIVATE/'chrome-profile'),
-                    channel='chrome',headless=args.headless,accept_downloads=True,no_viewport=True)
+                    channel='chrome',headless=args.headless,accept_downloads=True,**sizing)
             except Exception:
                 raise StopRun('Could not open the saved browser. Close the setup Chrome window and retry.')
             try:

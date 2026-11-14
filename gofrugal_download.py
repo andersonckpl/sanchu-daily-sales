@@ -359,6 +359,16 @@ def discover_export_navigation(frame):
     # No coordinates, guessed menu position, offline shortcut or PDF controls.
     selectors=frame.evaluate(r"""() => {
       const path="""+CSS_PATH_JS+r""";
+      // Observed on the fresh cloud profile: #export > a contains this
+      // specific normal sidebar icon. Its "export3" class does not match
+      // the older generic export-token expression below.
+      const menus=Array.from(document.querySelectorAll('#export'))
+        .filter(el=>el.getClientRects().length&&el.querySelector('i.icons-export3-icomoon'));
+      if(menus.length===1){
+        const links=Array.from(menus[0].querySelectorAll(':scope > a'))
+          .filter(el=>el.getClientRects().length);
+        if(links.length===1)return [path(links[0])];
+      }
       const found=new Set();
       for(const el of document.querySelectorAll('a,button,[role=button],li,i,span')){
         if(!el.getClientRects().length)continue;
@@ -375,6 +385,7 @@ def discover_export_navigation(frame):
 
 
 def open_export_panel(frame,budget,manual):
+    progress('identifying normal Export panel control')
     if csv_panel_button(frame) is not None:return
     saved=PRIVATE/'export-navigation.json'
     selector=None
@@ -389,6 +400,20 @@ def open_export_panel(frame,budget,manual):
             if csv_panel_button(frame) is not None:
                 write_json(saved,{'selector':selector,'purpose':'normal Export sidebar only'});return
     if not manual:
+        if os.environ.get('SANCHU_CLOUD_DOWNLOAD_TEST') == '1':
+            controls=frame.evaluate(r"""() => {
+              const path="""+CSS_PATH_JS+r""";
+              return Array.from(document.querySelectorAll('a,button,[role=button],li'))
+                .filter(el=>el.getClientRects().length&&!el.closest('table,tbody,[role=row]')&&el.querySelector('i,svg'))
+                .slice(0,70).map(el=>({selector:path(el),tag:el.tagName,
+                  classes:typeof el.className==='string'?el.className:'',
+                  icons:Array.from(el.querySelectorAll('i,svg')).slice(0,3).map(x=>({tag:x.tagName,
+                    classes:typeof x.className==='string'?x.className:'',
+                    name:x.getAttribute('data-icon')||null})),
+                  export_label:/^Export$/i.test((el.textContent||'').trim()),
+                  export_title:/^Export$/i.test(el.getAttribute('title')||el.getAttribute('aria-label')||'')}));
+            }""")
+            write_json(ROOT/'Cloud_Export_Controls.json',{'controls':controls})
         raise StopRun('Export sidebar control needs one-time mapping. Retry with --login and follow the Export-panel prompt.')
     progress('one-time setup: identifying the normal Export panel control')
     frame.evaluate(r"""() => {
@@ -568,7 +593,13 @@ def run(args,start,end):
             write_json(OUT/'GoFrugal_Latest.json',previous)
             print('VALID EXISTING:',source);print('Use --refresh to test a fresh browser download.');return
         with sync_playwright() as p:
-            try:context=p.chromium.launch_persistent_context(str(PRIVATE/'chrome-profile'),channel='chrome',headless=args.headless,accept_downloads=True,no_viewport=True)
+            try:
+                if os.environ.get('SANCHU_CLOUD_DOWNLOAD_TEST') == '1':
+                    from cloud_credentials import browser_options
+                    sizing = browser_options()
+                else:
+                    sizing = {'no_viewport': True}
+                context=p.chromium.launch_persistent_context(str(PRIVATE/'chrome-profile'),channel='chrome',headless=args.headless,accept_downloads=True,**sizing)
             except Exception:raise StopRun('Could not open GoFrugal Chrome. Close the setup browser and retry.')
             try:
                 context.set_default_timeout(10000)
