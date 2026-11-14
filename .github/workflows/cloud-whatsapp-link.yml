@@ -34,7 +34,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 13
     env:
-      SANCHU_WHATSAPP_WORK: ${{ runner.temp }}/sanchu-whatsapp-link
+      SANCHU_WHATSAPP_WORK: /tmp/sanchu-whatsapp-link-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -56,7 +56,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: whatsapp-phone-qr
-          path: ${{ runner.temp }}/sanchu-whatsapp-link/qr/qr.png
+          path: ${{ env.SANCHU_WHATSAPP_WORK }}/qr/qr.png
           overwrite: true
           retention-days: 1
           if-no-files-found: error
@@ -68,7 +68,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: whatsapp-phone-qr
-          path: ${{ runner.temp }}/sanchu-whatsapp-link/qr/qr.png
+          path: ${{ env.SANCHU_WHATSAPP_WORK }}/qr/qr.png
           overwrite: true
           retention-days: 1
           if-no-files-found: error
@@ -80,7 +80,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: whatsapp-phone-qr
-          path: ${{ runner.temp }}/sanchu-whatsapp-link/qr/qr.png
+          path: ${{ env.SANCHU_WHATSAPP_WORK }}/qr/qr.png
           overwrite: true
           retention-days: 1
           if-no-files-found: error
@@ -92,7 +92,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: whatsapp-phone-qr
-          path: ${{ runner.temp }}/sanchu-whatsapp-link/qr/qr.png
+          path: ${{ env.SANCHU_WHATSAPP_WORK }}/qr/qr.png
           overwrite: true
           retention-days: 1
           if-no-files-found: error
@@ -104,7 +104,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: whatsapp-phone-qr
-          path: ${{ runner.temp }}/sanchu-whatsapp-link/qr/qr.png
+          path: ${{ env.SANCHU_WHATSAPP_WORK }}/qr/qr.png
           overwrite: true
           retention-days: 1
           if-no-files-found: error
@@ -116,7 +116,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: whatsapp-phone-qr
-          path: ${{ runner.temp }}/sanchu-whatsapp-link/qr/qr.png
+          path: ${{ env.SANCHU_WHATSAPP_WORK }}/qr/qr.png
           overwrite: true
           retention-days: 1
           if-no-files-found: error
@@ -128,7 +128,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: whatsapp-phone-qr
-          path: ${{ runner.temp }}/sanchu-whatsapp-link/qr/qr.png
+          path: ${{ env.SANCHU_WHATSAPP_WORK }}/qr/qr.png
           overwrite: true
           retention-days: 1
           if-no-files-found: error
@@ -141,7 +141,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: whatsapp-linked-session
-          path: ${{ runner.temp }}/sanchu-whatsapp-link/export/session.fernet
+          path: ${{ env.SANCHU_WHATSAPP_WORK }}/export/session.fernet
           retention-days: 2
           if-no-files-found: error
       - name: Save structural link status only
@@ -149,7 +149,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: whatsapp-link-status
-          path: ${{ runner.temp }}/sanchu-whatsapp-link/status.json
+          path: ${{ env.SANCHU_WHATSAPP_WORK }}/status.json
           retention-days: 1
           if-no-files-found: ignore
   fresh-runner-check:
@@ -157,7 +157,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     env:
-      SANCHU_WHATSAPP_WORK: ${{ runner.temp }}/sanchu-whatsapp-restore
+      SANCHU_WHATSAPP_WORK: /tmp/sanchu-whatsapp-restore-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -170,7 +170,7 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: whatsapp-linked-session
-          path: ${{ runner.temp }}/sanchu-whatsapp-restore/received
+          path: ${{ env.SANCHU_WHATSAPP_WORK }}/received
       - name: Verify linked session on a different runner; no messaging
         env:
           SANCHU_CLOUD_MASTER_KEY: ${{ secrets.SANCHU_CLOUD_MASTER_KEY }}
@@ -180,6 +180,6 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: whatsapp-restore-status
-          path: ${{ runner.temp }}/sanchu-whatsapp-restore/status.json
+          path: ${{ env.SANCHU_WHATSAPP_WORK }}/status.json
           retention-days: 1
           if-no-files-found: ignore
