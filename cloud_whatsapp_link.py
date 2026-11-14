@@ -91,16 +91,35 @@ def phone_link_start(page, key):
         raise RuntimeError('Phone-number linking option is unavailable.')
     choice.click(timeout=10000)
     page.wait_for_timeout(1000)
-    india = one_visible(page.get_by_text('India', exact=True))
+    india = one_visible(page.get_by_role('button', name=re.compile(r'^India', re.I)))
     if india is None:
         picker = one_visible(page.get_by_role('button', name=re.compile(r'country|United States', re.I)))
         picker = picker or one_visible(page.get_by_text('United States', exact=True))
         if picker is None:
             raise RuntimeError('Country selector could not be identified safely.')
         picker.click(timeout=10000)
-        india = page.get_by_text('India', exact=True)
-        india.wait_for(state='visible', timeout=10000)
-        one_visible(india).click(timeout=10000)
+        india = page.get_by_role('listitem', name=re.compile(r'^Selected country: India\.', re.I))
+        for _ in range(18):
+            option = one_visible(india)
+            if option is not None:
+                option.click(timeout=10000)
+                break
+            rows = page.get_by_role('listitem')
+            if rows.count() == 0:
+                raise RuntimeError('Country options are unavailable.')
+            moved = rows.first.evaluate("""el=>{
+              for(let p=el.parentElement;p;p=p.parentElement){
+                if(p.scrollHeight>p.clientHeight+100){p.scrollBy(0,-600);return true;}
+              }
+              return false;
+            }""")
+            if not moved:
+                raise RuntimeError('India country option is unavailable.')
+            page.wait_for_timeout(200)
+        else:
+            raise RuntimeError('India was not found in the bounded country-list scroll.')
+    india = page.get_by_role('button', name=re.compile(r'^India', re.I))
+    india.wait_for(state='visible', timeout=10000)
     box = one_visible(page.get_by_role('textbox', name=re.compile('phone', re.I)))
     box = box or one_visible(page.locator('input[type=tel]'))
     if box is None:
@@ -109,7 +128,12 @@ def phone_link_start(page, key):
     if box is None:
         raise RuntimeError('Phone number input is ambiguous.')
     trusted(page)
-    box.fill(number, timeout=10000)
+    prefix = re.sub(r'\D', '', box.input_value())
+    if prefix not in ('', '91'):
+        raise RuntimeError('Unexpected prefilled phone field; no account number entered.')
+    box.fill(('91' if prefix else '') + number, timeout=10000)
+    if one_visible(india) is None:
+        raise RuntimeError('Country changed after typing; phone-link submission held.')
     button = one_visible(page.get_by_role('button', name=re.compile(r'^Next$', re.I)))
     if button is None:
         raise RuntimeError('Phone-link Next control is ambiguous.')
