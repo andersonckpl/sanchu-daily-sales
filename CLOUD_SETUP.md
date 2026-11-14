@@ -2,9 +2,9 @@
 
 ## Image-build test
 
-The current masters and targets have been validated and encrypted locally.
-Publishing the ciphertext bundle as `encrypted/cloud-masters.fernet` is
-pending explicit approval for that GitHub data transfer. Add the separately supplied
+The current masters and targets were validated, encrypted and approved for
+upload to this private repository as `encrypted/cloud-masters.fernet`.
+Add the separately supplied
 44-character key as repository secret **SANCHU_CLOUD_MASTER_KEY**. Never commit
 the plaintext key or ZIP. The bundle hash pins the exact approved upload.
 
