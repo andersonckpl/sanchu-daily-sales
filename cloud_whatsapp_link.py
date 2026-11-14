@@ -80,7 +80,8 @@ def phone_link_start(page, key):
     choice = None
     while time.monotonic() < deadline:
         trusted(page)
-        choice = one_visible(page.get_by_text(re.compile(r'^Link with phone number(?: instead)?$', re.I)))
+        choice = one_visible(page.get_by_role('button', name=re.compile(r'(?:Link|Log in) with phone number', re.I)))
+        choice = choice or one_visible(page.get_by_text(re.compile(r'(?:Link|Log in) with phone number', re.I)))
         if choice is not None:
             break
         page.wait_for_timeout(1000)
@@ -139,8 +140,12 @@ def link_diagnostic(page):
     # data-ref, link codes, page body, messages or contact names.
     return page.evaluate(r"""() => {
       const visible=el=>!!el.getClientRects().length;
-      const known=/^(Next|Back|India|United States|Link with phone number(?: instead)?|Log in to WhatsApp|Phone number|Type your phone number\.?)$/i;
-      const safe=value=>known.test((value||'').trim())?(value||'').trim():null;
+      // This runs only on the fresh, unauthenticated phone-link form.
+      // Permit short public control labels, excluding phone/code digit strings.
+      const safe=value=>{
+        value=(value||'').replace(/\s+/g,' ').trim();
+        return value.length>0&&value.length<96&&!/\d{4}/.test(value)?value:null;
+      };
       return Array.from(document.querySelectorAll('input,button,[role=button],[role=combobox]'))
         .filter(visible).slice(0,25).map(el=>({tag:el.tagName,role:el.getAttribute('role'),
           type:el.getAttribute('type'),label:safe(el.getAttribute('aria-label')),
@@ -174,8 +179,9 @@ def link(phone=False):
             if phone:
                 try:
                     phone_link_start(page, key)
-                except Exception:
-                    status('phone_link_controls_unavailable', controls=link_diagnostic(page))
+                except Exception as exc:
+                    reason = str(exc) if type(exc) is RuntimeError else 'Phone form control did not settle.'
+                    status('phone_link_controls_unavailable', reason=reason, controls=link_diagnostic(page))
                     raise
             deadline = time.monotonic() + 420
             last_ref = None
@@ -301,7 +307,7 @@ if __name__ == '__main__':
                 'require-link': require_link, 'restore': restore}[args.command]()
     except Exception as exc:
         previous = read_status()
-        diagnostic = {'controls': previous['controls']} if 'controls' in previous else {}
+        diagnostic = {name: previous[name] for name in ('controls', 'reason') if name in previous}
         status('failed', error_type=type(exc).__name__, **diagnostic)
         code = 1
     sys.exit(code)
