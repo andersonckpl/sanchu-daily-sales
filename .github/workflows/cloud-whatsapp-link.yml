@@ -2,11 +2,6 @@ name: Cloud WhatsApp phone link (no send)
 
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - '.github/workflows/cloud-whatsapp-link.yml'
-      - 'cloud_whatsapp_link.py'
-      - 'cloud_wa_state.py'
 
 permissions:
   contents: read
