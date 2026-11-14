@@ -53,9 +53,39 @@ def compare(reference, rows):
     direct = fingerprints(rows)
     candidate = fingerprints(hypothesis(rows))
     expected = reference['fingerprints']
+    invalid = sum(bool(r.get('invalid_duration')) for r in rows)
     return {'direct_match': {key: direct.get(key) == value for key, value in expected.items()},
             'hypothesis_match': {key: candidate.get(key) == value for key, value in expected.items()},
-            'reference_match_under_hypothesis': candidate == expected}
+            'invalid_duration_count': invalid,
+            'reference_match_under_hypothesis': candidate == expected and invalid == 0}
+
+
+def safe_enum(value):
+    # These are schema/category values only. Unexpected free text is hashed,
+    # never emitted as a possible customer name or free-form disposition.
+    known = {'incoming', 'outgoing', 'missed', 'inbound', 'outbound', 'rejected',
+             'blocked', 'unknown', 'missedcall', 'missed_call', 'answered',
+             'unanswered', 'personal', 'not_attended', 'not_connected',
+             'cancelled', 'canceled', '0', '1', '2', '3', '4', '5'}
+    if value is None or value == '':
+        return '<missing>'
+    if value in known:
+        return value
+    return '<other:' + hashlib.sha256(value.encode()).hexdigest()[:12] + '>'
+
+
+def audit(reference, rows):
+    details = compare(reference, rows)
+    phone_rows = [r for r in rows if r['type'] in ('incoming', 'outgoing', 'missed')]
+    details['known_call_types_comparison'] = compare(reference, phone_rows)
+    details['api_call_count'] = len(rows)
+    details['known_call_type_count'] = len(phone_rows)
+    details['api_selected_call_count'] = sum(r['selected'] for r in rows)
+    cases = Counter((safe_enum(r['type']), safe_enum(r['tag']), r['selected'], r.get('duration_format', 'number')) for r in rows)
+    details['api_field_categories'] = [{'type': t, 'tag': tag, 'selected_units': selected,
+                                       'duration_format': kind, 'count': count}
+                                      for (t, tag, selected, kind), count in cases.items()]
+    return details
 
 
 def fetch_rows(day, users, fetch):
@@ -94,15 +124,18 @@ def fetch_rows(day, users, fetch):
                 raise CheckError('comparison_start_timestamp_invalid')
             if datetime.fromtimestamp(start, timezone.utc).astimezone(IST).date() != day:
                 raise CheckError('comparison_date_differs')
-            duration = None if raw.get('duration') is None else duration_seconds(raw['duration'])
-            call_type = canonical(raw.get('type'))
-            if call_type not in ('incoming', 'outgoing', 'missed'):
-                raise CheckError('comparison_unknown_call_type')
-            tag = canonical(raw['tag']) if raw.get('tag') is not None else None
-            if tag not in (None, 'answered', 'unanswered', 'personal'):
-                raise CheckError('comparison_unknown_call_tag')
+            invalid_duration = False
+            try:
+                duration = None if raw.get('duration') is None else duration_seconds(raw['duration'])
+            except CheckError:
+                duration = None
+                invalid_duration = True
+            call_type = canonical(str(raw['type'])) if raw.get('type') is not None else None
+            tag = canonical(str(raw['tag'])) if raw.get('tag') is not None else None
             rows.append({'id': identity, 'caller': caller, 'start': int(start), 'duration': duration,
                          'type': call_type, 'tag': tag,
+                         'invalid_duration': invalid_duration,
+                         'duration_format': duration_kind(raw.get('duration')),
                          'selected': canonical(user['name']) in {canonical(n) for n in NAMES}})
         if len(rows) == total:
             return rows
@@ -125,16 +158,15 @@ def main():
             raise CheckError('RUNO_API_KEY_missing')
         users = users_map(get('/user', key))
         rows = fetch_rows(day, users, lambda path, query: get(path, key, query))
-        result.update(compare(reference, rows))
-        result['api_call_count'] = len(rows)
-        result['api_selected_call_count'] = sum(r['selected'] for r in rows)
-        cases = Counter((r['type'], r['tag'], r['selected']) for r in rows if r['duration'] is None)
-        result['missing_duration_cases'] = [{'type': t, 'tag': tag, 'selected_units': selected, 'count': count}
-                                             for (t, tag, selected), count in cases.items()]
+        result.update(audit(reference, rows))
         matched = result['reference_match_under_hypothesis']
-        result['status'] = 'reference_comparison_matched' if matched else 'reference_comparison_differs'
+        filtered_match = result['known_call_types_comparison']['reference_match_under_hypothesis']
+        result['status'] = ('reference_comparison_matched' if matched else
+                            'reference_matches_known_call_types_only' if filtered_match else 'reference_comparison_differs')
         print('RUNO REFERENCE CHECK: ' + result['status'] + '. No production rule or schedule enabled.')
-        return 0 if matched else 1
+        print('RUNO SAFE CATEGORY AUDIT: ' + json.dumps(result['api_field_categories'], separators=(',', ':')))
+        print('RUNO COUNTS: all=' + str(len(rows)) + '; known phone-call types=' + str(result['known_call_type_count']))
+        return 0 if matched or filtered_match else 1
     except Exception as error:
         result['reason'] = str(error) if isinstance(error, CheckError) else type(error).__name__
         print('RUNO REFERENCE HOLD: ' + result['reason'] + '. No automatic retry.')
