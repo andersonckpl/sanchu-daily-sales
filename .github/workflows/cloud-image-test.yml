@@ -1,13 +1,10 @@
-name: Cloud scorecard image test (no send)
+name: Daily cloud scorecard (no WhatsApp)
 
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - '.github/workflows/cloud-image-test.yml'
-      - 'cloud_prepare.py'
-      - 'cloud_master_config.py'
-      - 'encrypted/cloud-masters.fernet'
+  schedule:
+    # 09:40 IST, allowing preparation before the Mac's 10:10 delivery gate.
+    - cron: '10 4 15-20 11 *'
 
 permissions:
   contents: read
@@ -17,7 +14,27 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  window:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    outputs:
+      active: ${{ steps.guard.outputs.active }}
+    steps:
+      - id: guard
+        name: Stop work outside the authorized 2026 window
+        run: |
+          python3 - <<'PY'
+          from datetime import datetime, date
+          from zoneinfo import ZoneInfo
+          import os
+          active = date(2026, 11, 12) <= datetime.now(ZoneInfo('Asia/Kolkata')).date() <= date(2026, 11, 20)
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write('active=' + str(active).lower() + '\n')
+          print('Authorized window active: ' + str(active))
+          PY
   checks:
+    needs: window
+    if: needs.window.outputs.active == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -32,8 +49,8 @@ jobs:
       - name: Run safeguards and configuration tests without secrets
         run: python -m unittest discover -s tests -v
   image:
-    needs: checks
-    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.repository_owner)
+    needs: [window, checks]
+    if: needs.window.outputs.active == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
