@@ -2,6 +2,7 @@
 import ctypes as c
 import getpass
 import json
+import os
 import sys
 
 SERVICE=b'com.sanchu.daily-sales.vetbuddy'
@@ -34,6 +35,9 @@ def check(status):
 
 
 def credentials(interactive=False):
+    if os.environ.get('SANCHU_CLOUD_DOWNLOAD_TEST') == '1':
+        from cloud_credentials import credentials as cloud_credentials
+        return cloud_credentials('VETBUDDY')
     sec,cf=api(interactive);length=c.c_uint32();data=c.c_void_p()
     status=sec.SecKeychainFindGenericPassword(None,len(SERVICE),SERVICE,len(ACCOUNT),ACCOUNT,c.byref(length),c.byref(data),None)
     check(status)
