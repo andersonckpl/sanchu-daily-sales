@@ -11,6 +11,9 @@ enabled in the cloud. The existing Mac automation continues unchanged.
 3. The helper uses a separate environment under
    `~/Library/Application Support/SanchuCloudWhatsAppLink/.venv`. It does not touch
    your existing automation environments or browser profiles.
+   The installer updates pip only in that separate environment and accepts prebuilt
+   packages only. Intel Macs use cryptography 48.0.1; cloud Linux keeps 50.0.2.
+   It will stop instead of attempting a Rust/OpenSSL source build.
 4. It reads the existing `SANCHU_CLOUD_MASTER_KEY.txt` from Downloads. If absent,
    it asks for that same key with hidden input. Do not send the key in chat or upload it.
 5. In the new visible Chrome window, link the sending WhatsApp account ending
