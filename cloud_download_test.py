@@ -83,6 +83,9 @@ def run(service):
                         item['label'] for frame in state.get('frames', [])
                         for item in frame.get('known_menu_controls', [])
                         if item.get('label') in allowed})
+                export_controls = root / 'Cloud_Export_Controls.json'
+                if export_controls.exists():
+                    result['export_control_metadata'] = json.loads(export_controls.read_text())
             if not module.AUTH_SUBMITTED:
                 raise RuntimeError('Fresh credential login was not observed.')
             result.update(status='passed', fresh_login_verified=True, export_validated=True)
@@ -90,6 +93,8 @@ def run(service):
     except Exception as exc:
         # No raw exceptions, HTML, signed URLs or browser traces in shared logs.
         result.update(status='failed', error_type=type(exc).__name__)
+        if str(exc) == 'Export sidebar control needs one-time mapping. Retry with --login and follow the Export-panel prompt.':
+            result['reason'] = 'Normal export panel control needs mapping on the fresh cloud profile.'
         if module:
             result['stage'] = getattr(module, 'CURRENT_STEP', getattr(module, 'STEP', 'starting'))
             result['login_submitted'] = module.AUTH_SUBMITTED

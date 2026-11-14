@@ -375,6 +375,7 @@ def discover_export_navigation(frame):
 
 
 def open_export_panel(frame,budget,manual):
+    progress('identifying normal Export panel control')
     if csv_panel_button(frame) is not None:return
     saved=PRIVATE/'export-navigation.json'
     selector=None
@@ -389,6 +390,20 @@ def open_export_panel(frame,budget,manual):
             if csv_panel_button(frame) is not None:
                 write_json(saved,{'selector':selector,'purpose':'normal Export sidebar only'});return
     if not manual:
+        if os.environ.get('SANCHU_CLOUD_DOWNLOAD_TEST') == '1':
+            controls=frame.evaluate(r"""() => {
+              const path="""+CSS_PATH_JS+r""";
+              return Array.from(document.querySelectorAll('a,button,[role=button],li'))
+                .filter(el=>el.getClientRects().length&&!el.closest('table,tbody,[role=row]')&&el.querySelector('i,svg'))
+                .slice(0,70).map(el=>({selector:path(el),tag:el.tagName,
+                  classes:typeof el.className==='string'?el.className:'',
+                  icons:Array.from(el.querySelectorAll('i,svg')).slice(0,3).map(x=>({tag:x.tagName,
+                    classes:typeof x.className==='string'?x.className:'',
+                    name:x.getAttribute('data-icon')||null})),
+                  export_label:/^Export$/i.test((el.textContent||'').trim()),
+                  export_title:/^Export$/i.test(el.getAttribute('title')||el.getAttribute('aria-label')||'')}));
+            }""")
+            write_json(ROOT/'Cloud_Export_Controls.json',{'controls':controls})
         raise StopRun('Export sidebar control needs one-time mapping. Retry with --login and follow the Export-panel prompt.')
     progress('one-time setup: identifying the normal Export panel control')
     frame.evaluate(r"""() => {

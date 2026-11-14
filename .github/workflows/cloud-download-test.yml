@@ -53,7 +53,8 @@ jobs:
         id: browser
         run: python -m playwright install --with-deps chrome
       - name: Vetbuddy fresh login and validated XLS
-        if: success()
+        # Vetbuddy already passed on the PR; manual full tests still run both.
+        if: success() && github.event_name == 'workflow_dispatch'
         env:
           SANCHU_CLOUD_DOWNLOAD_TEST: '1'
           VETBUDDY_USERNAME: ${{ secrets.VETBUDDY_USERNAME }}
