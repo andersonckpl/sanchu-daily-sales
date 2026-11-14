@@ -359,6 +359,16 @@ def discover_export_navigation(frame):
     # No coordinates, guessed menu position, offline shortcut or PDF controls.
     selectors=frame.evaluate(r"""() => {
       const path="""+CSS_PATH_JS+r""";
+      // Observed on the fresh cloud profile: #export > a contains this
+      // specific normal sidebar icon. Its "export3" class does not match
+      // the older generic export-token expression below.
+      const menus=Array.from(document.querySelectorAll('#export'))
+        .filter(el=>el.getClientRects().length&&el.querySelector('i.icons-export3-icomoon'));
+      if(menus.length===1){
+        const links=Array.from(menus[0].querySelectorAll(':scope > a'))
+          .filter(el=>el.getClientRects().length);
+        if(links.length===1)return [path(links[0])];
+      }
       const found=new Set();
       for(const el of document.querySelectorAll('a,button,[role=button],li,i,span')){
         if(!el.getClientRects().length)continue;
