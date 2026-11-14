@@ -26,6 +26,11 @@ def canonical(value):
     return ' '.join(str(value or '').split()).casefold()
 
 
+def normalize_phone(value):
+    digits = re.sub(r'\D', '', str(value or ''))
+    return digits[2:] if len(digits) == 12 and digits.startswith('91') else digits
+
+
 def duration_kind(value):
     if value is None:
         return 'missing_or_null'

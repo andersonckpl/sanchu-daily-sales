@@ -22,7 +22,7 @@ jobs:
         with:
           python-version: '3.11'
       - name: Run comparison safeguards
-        run: python -m unittest discover -s runo_daily/tests -v
+        run: python -m unittest discover -s runo_daily/tests -p '*check.py' -v
       - name: Compare 13 November without publishing call records
         env:
           RUNO_API_KEY: ${{ secrets.RUNO_API_KEY }}

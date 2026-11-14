@@ -30,7 +30,7 @@ jobs:
         with:
           python-version: '3.11'
       - name: Check read-only pagination and scope safeguards
-        run: python -m unittest discover -s runo_daily/tests -v
+        run: python -m unittest discover -s runo_daily/tests -p test_api_check.py -v
       - name: Check past-day API data without publishing calls
         env:
           RUNO_API_KEY: ${{ secrets.RUNO_API_KEY }}

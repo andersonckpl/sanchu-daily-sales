@@ -9,9 +9,9 @@ from pathlib import Path
 import time
 
 try:
-    from .api_check import CheckError, IST, MAX_PAGES, NAMES, canonical, duration_kind, duration_seconds, get, users_map
+    from .api_check import CheckError, IST, MAX_PAGES, NAMES, canonical, duration_kind, duration_seconds, get, normalize_phone, users_map
 except ImportError:
-    from api_check import CheckError, IST, MAX_PAGES, NAMES, canonical, duration_kind, duration_seconds, get, users_map
+    from api_check import CheckError, IST, MAX_PAGES, NAMES, canonical, duration_kind, duration_seconds, get, normalize_phone, users_map
 
 
 def digest(items):
@@ -30,6 +30,9 @@ def fingerprints(rows):
         result[prefix + '_timestamps'] = digest([[r['id'], r['start']] for r in records])
         result[prefix + '_callers'] = digest([[r['id'], r['caller']] for r in records])
         result[prefix + '_types_tags'] = digest([[r['id'], r['type'], r['tag']] for r in records])
+        if rows and all('customer' in r and 'line_phone' in r for r in rows):
+            result[prefix + '_customers'] = digest([[r['id'], r['customer']] for r in records])
+            result[prefix + '_line_phones'] = digest([[r['id'], r['line_phone']] for r in records])
     return result
 
 
@@ -88,7 +91,7 @@ def audit(reference, rows):
     return details
 
 
-def fetch_rows(day, users, fetch):
+def fetch_rows(day, users, fetch, include_phones=False):
     rows, seen = [], set()
     total = None
     deadline = time.monotonic() + 180
@@ -137,6 +140,10 @@ def fetch_rows(day, users, fetch):
                          'invalid_duration': invalid_duration,
                          'duration_format': duration_kind(raw.get('duration')),
                          'selected': canonical(user['name']) in {canonical(n) for n in NAMES}})
+            if include_phones:
+                rows[-1].update(customer=normalize_phone(raw.get('phoneNumber')),
+                                line_phone=normalize_phone(user.get('phoneNumber')),
+                                name=user['name'])
         if len(rows) == total:
             return rows
         if not records or len(rows) > total:
@@ -157,7 +164,7 @@ def main():
         if not key:
             raise CheckError('RUNO_API_KEY_missing')
         users = users_map(get('/user', key))
-        rows = fetch_rows(day, users, lambda path, query: get(path, key, query))
+        rows = fetch_rows(day, users, lambda path, query: get(path, key, query), include_phones=True)
         result.update(audit(reference, rows))
         matched = result['reference_match_under_hypothesis']
         filtered_match = result['known_call_types_comparison']['reference_match_under_hypothesis']

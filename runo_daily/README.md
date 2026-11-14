@@ -70,3 +70,27 @@ A missing duration on a positive-duration source call cannot pass this compariso
 Production preflight still rejects missing durations; this test changes no daily
 normalization, report request or schedule. Its artifact contains only comparison
 booleans, counts and missing-duration categories.
+
+## Reference outcome and workbook build
+
+The live comparison found 944 API entries, of which 15 had no call type and no
+duration. The remaining 929 phone calls matched the supplied export's IDs,
+timestamps, caller IDs, durations and normalized tags, including the 75 selected
+Madurai calls. Production now excludes **only** entries with both missing type
+and missing duration. An unknown nonempty type, a real phone call with missing
+duration, or an ambiguous zero-duration outgoing tag still causes a hold.
+
+`analysis_engine.py` is an unchanged copy of the previously supplied Madurai
+analysis engine. `cloud_build.py` converts verified API calls into that engine's
+inputs. The raw API response stays in memory; outputs are the five-sheet analysis
+workbook, a selected-unit call-data CSV and a checksum/result manifest. The CSV
+contains call records and is retained privately with the workbook for two days.
+It is explicitly API-derived, with no claim of containing the Excel export's AI
+transcripts or other AI-only columns.
+
+Run **Actions > Runo cloud workbook build (no send) > Run workflow > main** with
+date **2026-11-13** for the first build. That build also checks customer/line-phone
+fingerprints and the original engine's summary measures against the uploaded
+export. No daily schedule or Mac downloader is enabled by this manual build.
+Only after the live output passes should the ongoing 6 AM preparation and local
+login downloader be installed. The existing Sales workflow remains unchanged.
