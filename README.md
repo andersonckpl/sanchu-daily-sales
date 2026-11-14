@@ -13,13 +13,22 @@ preparation or send from 21 November IST.** The final scheduled run on the
 
 ## What GitHub does
 
-This repository stores code, documentation and change history. Execution stays
-on the existing Mac; no GitHub Actions schedule or cloud browser is configured.
-GitHub storage does not make the automation run when the Mac is off.
+This repository stores code, documentation and change history. GitHub Actions
+now has verified cloud compatibility, fresh login/download and image-build
+tests. On 14 November the cloud built the 13 November scorecard from fresh
+full-range exports: sales 35,000.52, 25 pet walk-ins and zero review issues.
+See [cloud setup](CLOUD_SETUP.md) for the test workflows and remaining steps.
 
-Passwords remain in Mac Keychain. Linked browser sessions, recipient details,
-masters, targets, reports and send history stay in the local runtime and are
-excluded from Git. The business rules and code are in this repository.
+Automatic WhatsApp delivery still runs on the existing Mac. Cloud WhatsApp
+linking/session restoration and the cloud daily schedule are not yet installed.
+The cloud image test prepares output only; it does not send a message.
+
+The working Mac keeps its Keychain, linked browser sessions, recipient details,
+masters, targets, reports and send history. Cloud website credentials are
+separate GitHub Actions secrets. With explicit user approval, current masters
+and targets are stored as authenticated ciphertext in this private repository;
+the decryption key is a separate repository secret. Plaintext business files,
+passwords, browser profiles and send history remain excluded from source control.
 
 ## Apply the reviewed update on the Mac
 

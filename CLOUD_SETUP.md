@@ -22,8 +22,12 @@ configuration, send-ledger change, or recurring cloud schedule in this test.
 
 Live downloads already passed separately on 14 November: Vetbuddy XLS for
 13 November (131 lines), and GoFrugal CSV (208 all-unit / 19 Madurai lines).
-The full-range image build remains pending the master-key secret and its
-own successful live result. The Mac schedule remains active.
+The full-range image build passed on 14 November in Actions run 43583319919.
+Fresh exports covered 1 October through 13 November; the 13 November image
+validated with sales 35,000.52 and 25 walk-ins, zero review issues. The image
+and summary artifact used 264,445 bytes with one-day retention. All 21 code
+checks passed. The Mac schedule remains active; cloud WhatsApp and recurring
+delivery are still pending.
 
 The first cloud check uses a standard Linux GitHub-hosted runner. It installs
 the pinned project dependencies, runs the existing regression checks, starts
