@@ -1,0 +1,44 @@
+# Link visibly on the Mac, then check restoration once
+
+Cloud downloads and image generation are verified. WhatsApp delivery is not yet
+enabled in the cloud. The existing Mac automation continues unchanged.
+
+## On your Mac
+
+1. Download this private repository using **Code > Download ZIP**, then unzip it.
+2. Open Terminal. Type `bash ` (with a trailing space), drag
+   `export_whatsapp_for_cloud.sh` from the unzipped folder into Terminal, then press Return.
+3. The helper uses a separate environment under
+   `~/Library/Application Support/SanchuCloudWhatsAppLink/.venv`. It does not touch
+   your existing automation environments or browser profiles.
+4. It reads the existing `SANCHU_CLOUD_MASTER_KEY.txt` from Downloads. If absent,
+   it asks for that same key with hidden input. Do not send the key in chat or upload it.
+5. In the new visible Chrome window, link the sending WhatsApp account ending
+   **0015** using the phone's **Linked devices > Link a device**. QR or phone-number
+   linking happens directly in this live window. Do not send anything.
+6. Wait for WhatsApp to finish loading, confirm the account, return to Terminal,
+   and type `LINKED`. Keep Chrome open until the helper closes it.
+7. Success prints `EXPORTED` and creates
+   `Sanchu_WhatsApp_Cloud_Session.fernet` on Desktop. This is encrypted auth state;
+   no plaintext state file is created. Do not modify or rename it.
+
+## Upload and one manual check
+
+1. In the private GitHub repository, open **encrypted/**, choose **Add file > Upload
+   files**, and upload only `Sanchu_WhatsApp_Cloud_Session.fernet`. Commit to main.
+   Never upload the encryption key, browser profile, or unencrypted login files.
+2. Open **Actions > WhatsApp portable session check (no send) > Run workflow**.
+   Use main and run it once, within 48 hours of export. There are no automatic triggers.
+3. This checks for the authenticated chat-list container only. It does not inspect
+   recipients, upload an image, send messages, or change the schedule/ledger.
+4. Success keeps a small result and encrypted refreshed state for two days.
+   Failure stops without retrying. Share only the result/status; don't share auth state.
+
+Portable cookies, local storage and IndexedDB are a supported Playwright mechanism,
+but WhatsApp restoration across operating systems remains unverified until this
+test passes. Some app-specific state may not transfer. A successful restoration
+still does not prove end-to-end image delivery or recurring session durability.
+
+Both modes stop outside the authorized window ending 20 November 2026 IST.
+Cloud sending requires a later separately verified recipient, duplicate-delivery
+ledger, final send test and controlled schedule cutover. Do not disable the Mac job yet.
