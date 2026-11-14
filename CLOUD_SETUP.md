@@ -1,0 +1,48 @@
+# GitHub cloud trial
+
+The first cloud check uses a standard Linux GitHub-hosted runner. It installs
+the pinned project dependencies, runs the existing regression checks, starts
+headless Google Chrome and opens the unauthenticated Vetbuddy and GoFrugal
+entry pages. It never imports the downloaders or WhatsApp sender, supplies
+credentials, submits a form, requests a report or changes the Mac schedule.
+
+The check starts on this pull request. After merge it can also be started from
+Actions > Cloud compatibility check (no send) > Run workflow. It has a
+10-minute timeout and saves only a tiny result JSON for one day. It does not
+save browser profiles, screenshots, business reports or dependency caches.
+
+A green check establishes browser startup and unauthenticated connectivity
+only. It does not establish working logins, report exports or WhatsApp delivery.
+An HTTP 200 can also contain a challenge page: authenticated tests must follow.
+
+## Remaining setup
+
+1. Supply Vetbuddy and GoFrugal credentials through GitHub Actions secrets.
+   They are currently in Mac Keychain and have not been transferred.
+2. Securely provide the existing service/item/doctor masters and targets.
+   They are excluded from source control and absent from GitHub.
+3. Adapt credential loading and run a fresh cloud report/image test with no
+   messaging. Preserve the established business rules and validate totals.
+4. Link a separate cloud WhatsApp browser and test restoring its encrypted
+   session between fresh runners. GitHub artifacts are not a secret store:
+   browser session material must be encrypted before upload, with the key
+   held separately in Actions secrets. Never use cache for the send ledger.
+5. Test one explicitly authorized delivery, then disable Mac delivery before
+   enabling the cloud schedule. Use one durable attempt record and block
+   retries after an uncertain send. Do not enable parallel Mac/cloud sends.
+
+No recurring cloud schedule or WhatsApp delivery is installed by this change.
+The existing 20 November 2026 inclusive cutoff remains. All future cloud
+entry points must enforce the cutoff in India time as well.
+
+## Free allowance
+
+The account screenshot on 14 November shows $12 included Actions compute and
+0.5 GB (500 MB) Actions storage. These are separate allowances, not a 50 GB
+always-on server. Runtime must be measured after the first job. Keep paid
+overage disabled in account billing; workflow timeouts alone cannot cap total
+account spending. One-day artifact retention limits stored output but does
+not make repeated runs free.
+
+The code repository remains private. No Supabase or Google Drive resources
+are changed by this initial GitHub-only check.
