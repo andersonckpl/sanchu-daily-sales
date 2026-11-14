@@ -50,85 +50,85 @@ jobs:
         run: |
           mkdir -p "$SANCHU_WHATSAPP_WORK"
           chmod 700 "$SANCHU_WHATSAPP_WORK"
-          nohup python -u cloud_whatsapp_link.py link >"$SANCHU_WHATSAPP_WORK/link-private.log" 2>&1 </dev/null &
+          nohup python -u cloud_whatsapp_link.py phone-link >"$SANCHU_WHATSAPP_WORK/link-private.log" 2>&1 </dev/null &
           python cloud_whatsapp_link.py wait-ready
-      - name: Publish current QR for phone (slot 1)
+      - name: Publish phone pairing code (slot 1)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: whatsapp-phone-qr
-          path: ${{ env.SANCHU_WHATSAPP_WORK }}/qr/qr.png
+          name: whatsapp-phone-code
+          path: ${{ env.SANCHU_WHATSAPP_WORK }}/phone/pair-code.txt
           overwrite: true
           retention-days: 1
           if-no-files-found: error
       - name: Wait briefly for phone approval (slot 1)
         id: wait1
         run: python cloud_whatsapp_link.py wait-chunk
-      - name: Publish current QR for phone (slot 2)
+      - name: Publish phone pairing code (slot 2)
         if: steps.wait1.outputs.phase != 'linked_and_encrypted' && steps.wait1.outputs.phase != 'failed'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: whatsapp-phone-qr
-          path: ${{ env.SANCHU_WHATSAPP_WORK }}/qr/qr.png
+          name: whatsapp-phone-code
+          path: ${{ env.SANCHU_WHATSAPP_WORK }}/phone/pair-code.txt
           overwrite: true
           retention-days: 1
           if-no-files-found: error
       - name: Wait briefly for phone approval (slot 2)
         id: wait2
         run: python cloud_whatsapp_link.py wait-chunk
-      - name: Publish current QR for phone (slot 3)
+      - name: Publish phone pairing code (slot 3)
         if: steps.wait2.outputs.phase != 'linked_and_encrypted' && steps.wait2.outputs.phase != 'failed'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: whatsapp-phone-qr
-          path: ${{ env.SANCHU_WHATSAPP_WORK }}/qr/qr.png
+          name: whatsapp-phone-code
+          path: ${{ env.SANCHU_WHATSAPP_WORK }}/phone/pair-code.txt
           overwrite: true
           retention-days: 1
           if-no-files-found: error
       - name: Wait briefly for phone approval (slot 3)
         id: wait3
         run: python cloud_whatsapp_link.py wait-chunk
-      - name: Publish current QR for phone (slot 4)
+      - name: Publish phone pairing code (slot 4)
         if: steps.wait3.outputs.phase != 'linked_and_encrypted' && steps.wait3.outputs.phase != 'failed'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: whatsapp-phone-qr
-          path: ${{ env.SANCHU_WHATSAPP_WORK }}/qr/qr.png
+          name: whatsapp-phone-code
+          path: ${{ env.SANCHU_WHATSAPP_WORK }}/phone/pair-code.txt
           overwrite: true
           retention-days: 1
           if-no-files-found: error
       - name: Wait briefly for phone approval (slot 4)
         id: wait4
         run: python cloud_whatsapp_link.py wait-chunk
-      - name: Publish current QR for phone (slot 5)
+      - name: Publish phone pairing code (slot 5)
         if: steps.wait4.outputs.phase != 'linked_and_encrypted' && steps.wait4.outputs.phase != 'failed'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: whatsapp-phone-qr
-          path: ${{ env.SANCHU_WHATSAPP_WORK }}/qr/qr.png
+          name: whatsapp-phone-code
+          path: ${{ env.SANCHU_WHATSAPP_WORK }}/phone/pair-code.txt
           overwrite: true
           retention-days: 1
           if-no-files-found: error
       - name: Wait briefly for phone approval (slot 5)
         id: wait5
         run: python cloud_whatsapp_link.py wait-chunk
-      - name: Publish current QR for phone (slot 6)
+      - name: Publish phone pairing code (slot 6)
         if: steps.wait5.outputs.phase != 'linked_and_encrypted' && steps.wait5.outputs.phase != 'failed'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: whatsapp-phone-qr
-          path: ${{ env.SANCHU_WHATSAPP_WORK }}/qr/qr.png
+          name: whatsapp-phone-code
+          path: ${{ env.SANCHU_WHATSAPP_WORK }}/phone/pair-code.txt
           overwrite: true
           retention-days: 1
           if-no-files-found: error
       - name: Wait briefly for phone approval (slot 6)
         id: wait6
         run: python cloud_whatsapp_link.py wait-chunk
-      - name: Publish current QR for phone (slot 7)
+      - name: Publish phone pairing code (slot 7)
         if: steps.wait6.outputs.phase != 'linked_and_encrypted' && steps.wait6.outputs.phase != 'failed'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: whatsapp-phone-qr
-          path: ${{ env.SANCHU_WHATSAPP_WORK }}/qr/qr.png
+          name: whatsapp-phone-code
+          path: ${{ env.SANCHU_WHATSAPP_WORK }}/phone/pair-code.txt
           overwrite: true
           retention-days: 1
           if-no-files-found: error

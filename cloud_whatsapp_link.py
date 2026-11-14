@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from automation_policy import START, END
-from cloud_wa_state import pack, unpack
+from cloud_wa_state import cipher, pack, unpack
 
 
 def work():
@@ -64,6 +64,90 @@ def qr_control(page):
     return visible[0] if len(visible) == 1 else None
 
 
+def one_visible(locator):
+    values = [item for item in locator.all() if item.is_visible()]
+    return values[0] if len(values) == 1 else None
+
+
+def phone_link_start(page, key):
+    import re
+    token = (Path(__file__).resolve().parent / 'encrypted/whatsapp-link-phone.fernet').read_bytes()
+    config = json.loads(cipher(key).decrypt(token))
+    number = config.get('national_number', '')
+    if config.get('purpose') != 'cloud-whatsapp-phone-link' or not re.fullmatch(r'[6-9]\d{9}', number):
+        raise RuntimeError('Phone-link configuration is invalid.')
+    deadline = time.monotonic() + 65
+    choice = None
+    while time.monotonic() < deadline:
+        trusted(page)
+        choice = one_visible(page.get_by_text(re.compile(r'^Link with phone number(?: instead)?$', re.I)))
+        if choice is not None:
+            break
+        page.wait_for_timeout(1000)
+    if choice is None:
+        raise RuntimeError('Phone-number linking option is unavailable.')
+    choice.click(timeout=10000)
+    page.wait_for_timeout(1000)
+    india = one_visible(page.get_by_text('India', exact=True))
+    if india is None:
+        picker = one_visible(page.get_by_role('button', name=re.compile(r'country|United States', re.I)))
+        picker = picker or one_visible(page.get_by_text('United States', exact=True))
+        if picker is None:
+            raise RuntimeError('Country selector could not be identified safely.')
+        picker.click(timeout=10000)
+        india = page.get_by_text('India', exact=True)
+        india.wait_for(state='visible', timeout=10000)
+        one_visible(india).click(timeout=10000)
+    box = one_visible(page.get_by_role('textbox', name=re.compile('phone', re.I)))
+    box = box or one_visible(page.locator('input[type=tel]'))
+    if box is None:
+        candidates = [x for x in page.locator('input[type=text]').all() if x.is_visible()]
+        box = candidates[0] if len(candidates) == 1 else None
+    if box is None:
+        raise RuntimeError('Phone number input is ambiguous.')
+    trusted(page)
+    box.fill(number, timeout=10000)
+    button = one_visible(page.get_by_role('button', name=re.compile(r'^Next$', re.I)))
+    if button is None:
+        raise RuntimeError('Phone-link Next control is ambiguous.')
+    button.click(timeout=10000)
+
+
+def pairing_code(page):
+    trusted(page)
+    return page.evaluate(r"""() => {
+      const visible=el=>!!el.getClientRects().length;
+      const codes=new Set();
+      for(const el of document.querySelectorAll('[data-link-code]')){
+        const value=(el.getAttribute('data-link-code')||'').replace(/[^A-Z0-9]/gi,'').toUpperCase();
+        if(visible(el)&&/^[A-Z0-9]{8}$/.test(value))codes.add(value);
+      }
+      for(const el of document.querySelectorAll('div,span')){
+        if(!visible(el))continue;
+        const value=(el.textContent||'').replace(/[\s-]/g,'');
+        if(!/^[A-Z0-9]{8}$/.test(value))continue;
+        const cells=Array.from(el.querySelectorAll('span')).filter(x=>
+          visible(x)&&/^[A-Z0-9]$/.test((x.textContent||'').trim()));
+        if(cells.length===8)codes.add(value);
+      }
+      return codes.size===1?Array.from(codes)[0]:null;
+    }""")
+
+
+def link_diagnostic(page):
+    # Fixed public login labels and form attributes only; never entered values,
+    # data-ref, link codes, page body, messages or contact names.
+    return page.evaluate(r"""() => {
+      const visible=el=>!!el.getClientRects().length;
+      const known=/^(Next|Back|India|United States|Link with phone number(?: instead)?|Log in to WhatsApp|Phone number|Type your phone number\.?)$/i;
+      const safe=value=>known.test((value||'').trim())?(value||'').trim():null;
+      return Array.from(document.querySelectorAll('input,button,[role=button],[role=combobox]'))
+        .filter(visible).slice(0,25).map(el=>({tag:el.tagName,role:el.getAttribute('role'),
+          type:el.getAttribute('type'),label:safe(el.getAttribute('aria-label')),
+          placeholder:safe(el.getAttribute('placeholder')),text:safe(el.textContent)}));
+    }""")
+
+
 def launch(playwright, profile):
     return playwright.chromium.launch_persistent_context(
         str(profile), channel='chrome', headless=True,
@@ -72,7 +156,7 @@ def launch(playwright, profile):
     )
 
 
-def link():
+def link(phone=False):
     key = guard()
     root = work()
     profile = root / 'profile'
@@ -87,6 +171,12 @@ def link():
         try:
             page = context.pages[0]
             page.goto('https://web.whatsapp.com/', wait_until='domcontentloaded', timeout=90000)
+            if phone:
+                try:
+                    phone_link_start(page, key)
+                except Exception:
+                    status('phone_link_controls_unavailable', controls=link_diagnostic(page))
+                    raise
             deadline = time.monotonic() + 420
             last_ref = None
             stable = 0
@@ -99,6 +189,17 @@ def link():
                         break
                 else:
                     stable = 0
+                    if phone:
+                        code = pairing_code(page)
+                        if code:
+                            directory = root / 'phone'
+                            directory.mkdir(mode=0o700, exist_ok=True)
+                            path = directory / 'pair-code.txt'
+                            if not path.exists() or path.read_text().strip() != code:
+                                path.write_text(code + '\n')
+                                status('pair_code_ready')
+                        page.wait_for_timeout(1000)
+                        continue
                     qr = qr_control(page)
                     if qr is not None:
                         # The login token is never logged. Only its QR is cropped.
@@ -129,6 +230,8 @@ def wait_ready():
         if phase == 'failed':
             return 1
         if phase == 'qr_ready' and (work() / 'qr/qr.png').is_file():
+            return 0
+        if phase == 'pair_code_ready' and (work() / 'phone/pair-code.txt').is_file():
             return 0
         time.sleep(1)
     print('QR did not become ready; no login token or screenshot was logged.')
@@ -191,12 +294,14 @@ if __name__ == '__main__':
     for name in ('DEBUG', 'PWDEBUG'):
         os.environ.pop(name, None)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=['link', 'wait-ready', 'wait-chunk', 'require-link', 'restore'])
+    parser.add_argument('command', choices=['link', 'phone-link', 'wait-ready', 'wait-chunk', 'require-link', 'restore'])
     args = parser.parse_args()
     try:
-        code = {'link': link, 'wait-ready': wait_ready, 'wait-chunk': wait_chunk,
+        code = {'link': link, 'phone-link': lambda: link(phone=True), 'wait-ready': wait_ready, 'wait-chunk': wait_chunk,
                 'require-link': require_link, 'restore': restore}[args.command]()
     except Exception as exc:
-        status('failed', error_type=type(exc).__name__)
+        previous = read_status()
+        diagnostic = {'controls': previous['controls']} if 'controls' in previous else {}
+        status('failed', error_type=type(exc).__name__, **diagnostic)
         code = 1
     sys.exit(code)
