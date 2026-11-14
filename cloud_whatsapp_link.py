@@ -148,10 +148,15 @@ def link_diagnostic(page):
         value=(value||'').replace(/\s+/g,' ').trim();
         return value.length>0&&value.length<96&&!/\d{4}/.test(value)?value:null;
       };
-      return Array.from(document.querySelectorAll('input,button,[role=button],[role=combobox]'))
+      const controls=Array.from(document.querySelectorAll('input,button,[role=button],[role=combobox]'))
         .filter(visible).slice(0,25).map(el=>({tag:el.tagName,role:el.getAttribute('role'),
           type:el.getAttribute('type'),label:safe(el.getAttribute('aria-label')),
-          placeholder:safe(el.getAttribute('placeholder')),text:safe(el.textContent)}));
+          placeholder:safe(el.getAttribute('placeholder')),text:safe(el.textContent),
+          inputmode:el.getAttribute('inputmode'),autocomplete:el.getAttribute('autocomplete')}));
+      const empty=Array.from(document.querySelectorAll('input[type=text],input[type=tel]')).every(el=>!el.value);
+      const excerpt=empty&&!document.querySelector('#pane-side')?
+        (document.body.innerText||'').slice(0,4500):null;
+      return {controls,empty_public_login_excerpt:excerpt};
     }""")
 
 
