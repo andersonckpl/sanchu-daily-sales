@@ -80,8 +80,10 @@ def phone_link_start(page, key):
     choice = None
     while time.monotonic() < deadline:
         trusted(page)
-        choice = one_visible(page.get_by_role('button', name=re.compile(r'(?:Link|Log in) with phone number', re.I)))
-        choice = choice or one_visible(page.get_by_text(re.compile(r'(?:Link|Log in) with phone number', re.I)))
+        # The live page has TWO different phone-link buttons. Prefer the
+        # observed main login control rather than matching both as ambiguity.
+        choice = one_visible(page.get_by_role('button', name=re.compile(r'^Log in with phone number', re.I)))
+        choice = choice or one_visible(page.get_by_role('button', name=re.compile(r'^Link with phone number instead', re.I)))
         if choice is not None:
             break
         page.wait_for_timeout(1000)
