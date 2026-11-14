@@ -1,0 +1,21 @@
+{
+  "date": "2026-11-13",
+  "source_workbook_sha256": "593bcb0913d7f029a95bc668c734e86d028a5037b1c3facc3bbef437866c3e6e",
+  "fingerprints": {
+    "all_count": 929,
+    "all_ids": "c905b1e15f76ec09cc259885c38287624fff05371959996984b47aab072d227b",
+    "all_zero_duration_ids": "78d53f0f8529fbd443d0934a1d911a58378d82f606dfd2fc8fa7c6b340ac3262",
+    "all_positive_durations": "9ddc4222b7c36d22c21f782224ba9561cb0154b24f1d38ef20f69689b53e70ea",
+    "all_timestamps": "60ed5405b5d9cf0ba869e4b94ed22800a91d76e6eccdeb8a584535e7c5be5df5",
+    "all_callers": "4f3c1fdd641fa7d3a1f3b700ad97d7209152e8485d9dbe0f2f3d7a25f590400f",
+    "all_types_tags": "0451fdc0db52dae27690da3ea68a5750f27c4d3a072472ff4ff00ec8d0ffaf9b",
+    "selected_count": 75,
+    "selected_ids": "1bcb1ff4f2dead1debccc1ffe3af177f8fc93332146f3ed292439e21d522dd14",
+    "selected_zero_duration_ids": "853d9cf69127fe8acb93c556489897f37f23452aad2525b65ed72226ccfd6dde",
+    "selected_positive_durations": "17b2c4a99e3ec738dfb9346f070ef3a921956cacee4339c7dba1258ab87251f9",
+    "selected_timestamps": "959183eac826d1ed5ec7ff354b296ef78e321a2d28e5768c0c2aaca1b8e9168d",
+    "selected_callers": "140cfdaa70013527fd47b3854c0116f2f5f8a2616ec3793806627d5dcd172635",
+    "selected_types_tags": "db7f93174b4a94669292458ad05c08ae0d8179f507157c9300a6c63f9b31db78"
+  },
+  "contains_customer_records": false
+}

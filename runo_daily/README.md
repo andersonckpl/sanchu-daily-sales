@@ -48,3 +48,25 @@ The Runo workflow is independent of Sales and has no automatic triggers while
 the API and export equivalence remain unverified. It uses the existing private
 repository, so the Mac's repository-scoped read token can be reused later without
 changing the Sales sender or its schedule.
+
+## Supplied 13 November export comparison
+
+The user's reference export contains 929 calls, including 75 Madurai calls and
+no Petstore call rows. All 374 unanswered calls across the export have numeric
+zero durations. This alone does not establish which API calls have null durations.
+
+`reference_2026-11-13.json` contains only aggregate SHA-256 fingerprints and counts,
+not call IDs, user IDs, customer names, phone numbers or individual call records.
+The original workbook is not uploaded into GitHub. Fingerprints cover exact call
+sets, zero-duration IDs, positive durations, caller mappings, times, types and tags,
+both for all calls and for the selected units.
+
+Run **Actions > Runo compare API with supplied export > Run workflow > main**.
+It queries **13 November explicitly**, even if the current India date has changed.
+It compares direct API fields and a separate hypothesis: null durations represent
+zero talk time, and null tags can be inferred from call type and talk time. Only
+equality of every fingerprint supports that hypothesis for this supplied day.
+A missing duration on a positive-duration source call cannot pass this comparison.
+Production preflight still rejects missing durations; this test changes no daily
+normalization, report request or schedule. Its artifact contains only comparison
+booleans, counts and missing-duration categories.
