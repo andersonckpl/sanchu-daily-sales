@@ -26,3 +26,5 @@ Downloads/
 *session*.json
 *secret*
 delivery-target.json
+*.key
+*MASTER_KEY*

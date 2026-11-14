@@ -1,5 +1,30 @@
 # GitHub cloud trial
 
+## Image-build test
+
+The current masters and targets were validated, encrypted and approved for
+upload to this private repository as `encrypted/cloud-masters.fernet`.
+Add the separately supplied
+44-character key as repository secret **SANCHU_CLOUD_MASTER_KEY**. Never commit
+the plaintext key or ZIP. The bundle hash pins the exact approved upload.
+
+The **Cloud scorecard image test (no send)** uses that key, fresh website
+logins and full previous-month/current-month exports. Vetbuddy exports are
+split into at most 30 days. It calls the existing scorecard calculations and
+mapping checks, then renders a PNG only after business validation passes.
+It enforces the 20 November inclusive India-time cutoff, including a check
+after browser waits. An India-date rollover holds the output.
+
+Only the validated PNG and small status summary are retained for one day.
+Plain masters, raw exports, workings and browser profiles are temporary and
+are not uploaded as artifacts. There is no WhatsApp import, send, recipient
+configuration, send-ledger change, or recurring cloud schedule in this test.
+
+Live downloads already passed separately on 14 November: Vetbuddy XLS for
+13 November (131 lines), and GoFrugal CSV (208 all-unit / 19 Madurai lines).
+The full-range image build remains pending the master-key secret and its
+own successful live result. The Mac schedule remains active.
+
 The first cloud check uses a standard Linux GitHub-hosted runner. It installs
 the pinned project dependencies, runs the existing regression checks, starts
 headless Google Chrome and opens the unauthenticated Vetbuddy and GoFrugal
