@@ -568,7 +568,13 @@ def run(args,start,end):
             write_json(OUT/'GoFrugal_Latest.json',previous)
             print('VALID EXISTING:',source);print('Use --refresh to test a fresh browser download.');return
         with sync_playwright() as p:
-            try:context=p.chromium.launch_persistent_context(str(PRIVATE/'chrome-profile'),channel='chrome',headless=args.headless,accept_downloads=True,no_viewport=True)
+            try:
+                if os.environ.get('SANCHU_CLOUD_DOWNLOAD_TEST') == '1':
+                    from cloud_credentials import browser_options
+                    sizing = browser_options()
+                else:
+                    sizing = {'no_viewport': True}
+                context=p.chromium.launch_persistent_context(str(PRIVATE/'chrome-profile'),channel='chrome',headless=args.headless,accept_downloads=True,**sizing)
             except Exception:raise StopRun('Could not open GoFrugal Chrome. Close the setup browser and retry.')
             try:
                 context.set_default_timeout(10000)

@@ -8,6 +8,12 @@ from cloud_download_test import ProgressLog
 
 
 class CloudCredentialTests(unittest.TestCase):
+    def test_cloud_has_desktop_viewport_and_mac_keeps_native_window(self):
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(cloud_credentials.browser_options(), {'no_viewport': True})
+        with patch.dict(os.environ, {'SANCHU_CLOUD_DOWNLOAD_TEST': '1'}, clear=True):
+            self.assertEqual(cloud_credentials.browser_options()['viewport'], {'width': 1600, 'height': 1000})
+
     def test_cloud_secrets_require_explicit_github_linux_test(self):
         with patch.dict(os.environ, {}, clear=True):
             with self.assertRaises(RuntimeError):

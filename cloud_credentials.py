@@ -3,6 +3,14 @@ import os
 import sys
 
 
+def browser_options():
+    if os.environ.get('SANCHU_CLOUD_DOWNLOAD_TEST') == '1':
+        return {'viewport': {'width': 1600, 'height': 1000},
+                'screen': {'width': 1600, 'height': 1000},
+                'args': ['--window-size=1600,1000']}
+    return {'no_viewport': True}
+
+
 def credentials(service):
     if (os.environ.get('GITHUB_ACTIONS') != 'true' or sys.platform != 'linux'
             or os.environ.get('SANCHU_CLOUD_DOWNLOAD_TEST') != '1'):

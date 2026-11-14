@@ -59,18 +59,30 @@ def run(service):
             (module.PRIVATE / 'chrome-profile').mkdir(parents=True, mode=0o700)
             args = SimpleNamespace(headless=True, login=False, refresh=True,
                                    test_relogin=False, diagnose=False)
-            with redirect_stdout(ProgressLog(sys.stdout)):
-                if service == 'vetbuddy':
-                    module.run(args, [(day, day)])
-                    path = module.OUT / ('Vetbuddy_Madurai_' + str(day) + '_to_' + str(day) + '.xls')
-                    details = module.validate_xls(path, day, day)
-                    result['transaction_lines'] = details['transaction_lines']
-                else:
-                    module.run(args, day, day)
-                    manifest = module.OUT / ('GoFrugal_3123_' + str(day) + '_to_' + str(day) + '.json')
-                    details = json.loads(manifest.read_text())
-                    result['all_units_transaction_lines'] = details['all_units_transaction_lines']
-                    result['madurai_transaction_lines'] = details['madurai_transaction_lines']
+            try:
+                with redirect_stdout(ProgressLog(sys.stdout)):
+                    if service == 'vetbuddy':
+                        module.run(args, [(day, day)])
+                        path = module.OUT / ('Vetbuddy_Madurai_' + str(day) + '_to_' + str(day) + '.xls')
+                        details = module.validate_xls(path, day, day)
+                        result['transaction_lines'] = details['transaction_lines']
+                    else:
+                        module.run(args, day, day)
+                        manifest = module.OUT / ('GoFrugal_3123_' + str(day) + '_to_' + str(day) + '.json')
+                        details = json.loads(manifest.read_text())
+                        result['all_units_transaction_lines'] = details['all_units_transaction_lines']
+                        result['madurai_transaction_lines'] = details['madurai_transaction_lines']
+            finally:
+                # Keep only the fixed menu labels from the existing diagnostic.
+                diagnostic = root / 'Vetbuddy_Menu_Check.json'
+                if diagnostic.exists():
+                    state = json.loads(diagnostic.read_text())
+                    allowed = {'Settings', 'Business Intelligence',
+                               'Detailed Goods & Services usage by Patients'}
+                    result['visible_known_menu_labels'] = sorted({
+                        item['label'] for frame in state.get('frames', [])
+                        for item in frame.get('known_menu_controls', [])
+                        if item.get('label') in allowed})
             if not module.AUTH_SUBMITTED:
                 raise RuntimeError('Fresh credential login was not observed.')
             result.update(status='passed', fresh_login_verified=True, export_validated=True)
