@@ -90,7 +90,10 @@ def phone_link_start(page, key):
     if choice is None:
         raise RuntimeError('Phone-number linking option is unavailable.')
     choice.click(timeout=10000)
-    page.wait_for_timeout(1000)
+    # The live landing panel can remain visible briefly after the click.
+    # Wait for the observed phone form rather than a fixed one-second pause.
+    page.get_by_role('textbox', name='Type your phone number to log in to WhatsApp', exact=True).wait_for(
+        state='visible', timeout=30000)
     india = one_visible(page.get_by_role('button', name=re.compile(r'^India', re.I)))
     if india is None:
         picker = one_visible(page.get_by_role('button', name=re.compile(r'country|United States', re.I)))
