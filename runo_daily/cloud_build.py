@@ -146,6 +146,8 @@ def main():
         users = users_map(get('/user', key))
         records = fetch_rows(day, users, lambda path, query: get(path, key, query), include_phones=True)
         result.update(build(day, records, output))
+        if args.date is None and datetime.now(IST).date() != today:
+            raise CheckError('india_date_changed_during_daily_build')
         result.update(status='passed', prepared_at_IST=datetime.now(IST).isoformat())
         print('RUNO CLOUD BUILD PASSED: analysis and selected-unit CSV validated. No message sent.')
         return 0

@@ -8,7 +8,13 @@ Target architecture: fetch yesterday's data and perform analysis in GitHub befor
 runs are not guaranteed to start at an exact minute. Start preparation before 6 AM
 and make the Mac downloader wait for a verified finished artifact.
 
-## Current stage: read-only API access check
+## Current status
+
+The live API comparison and workbook build passed for 13 November. Daily cloud
+processing is scheduled for 05:30 IST. Install the Mac downloader using the
+instructions below to enable automatic local downloads after 06:00.
+
+## Initial read-only API access check
 
 Runo's official documentation exposes `GET /v1/user` and `GET /v1/call/logs`, using
 an `Auth-Key` header. The call-log endpoint accepts past dates and pages of at most
@@ -37,16 +43,14 @@ It does not create report requests, send messages or change any Runo/Mac schedul
 4. After completion, inspect its `runo-api-access-result` artifact containing
    `Runo_API_Check.json`. Raw calls are retained in process memory only.
 
-**Not enabled yet:** daily scheduling, workbook analysis via API and Mac automatic
-download. A passing access check proves field/schema/date coverage only. We still
-need to compare one day's API results with the usual Calls (All) + AI Insights
-Excel export before treating either the counts or the analysis as equivalent.
+A passing access check proves field/schema/date coverage only. The separate
+comparison below checks one day's API results against the usual Calls (All) + AI
+Insights Excel export before using the API for analysis.
 The call-log API documentation does not establish that AI transcript/insight
 fields from that export are available. No substitute data is invented.
 
-The Runo workflow is independent of Sales and has no automatic triggers while
-the API and export equivalence remain unverified. It uses the existing private
-repository, so the Mac's repository-scoped read token can be reused later without
+The access-check workflow is independent of Sales and remains manual-only.
+It uses the existing private repository, so the Mac's repository-scoped read token can be reused without
 changing the Sales sender or its schedule.
 
 ## Supplied 13 November export comparison
@@ -92,5 +96,54 @@ Run **Actions > Runo cloud workbook build (no send) > Run workflow > main** with
 date **2026-11-13** for the first build. That build also checks customer/line-phone
 fingerprints and the original engine's summary measures against the uploaded
 export. No daily schedule or Mac downloader is enabled by this manual build.
-Only after the live output passes should the ongoing 6 AM preparation and local
-login downloader be installed. The existing Sales workflow remains unchanged.
+The live workbook build passed for 13 November, including the additional phone
+fingerprints and original analysis measures. The output artifact's saved hashes
+and workbook totals were independently checked after download.
+
+## Daily cloud processing and Mac installation
+
+The cloud workflow is scheduled at **05:30 IST daily**, aiming for completion by
+06:00. It uses yesterday in India time, has no November cutoff and keeps only the
+approved private workbook, selected-unit CSV and manifest for two days. GitHub
+scheduled starts can be delayed; the Mac waits for completion instead of taking
+an older file. For manual builds, leave the date blank for yesterday.
+
+Download the current repository ZIP, unzip, then run **setup_runo_cloud.sh** on
+the Mac using the existing Sales Python environment. No package install, Runo
+browser login or local analysis is needed. It reuses the repository read-only
+GitHub token in Mac Keychain. For the initial verified artifact, append:
+
+```text
+--verify-date 2026-11-13
+```
+
+The installer checks workflow/Keychain access, downloads and validates that
+report, then installs the independent `com.sanchu.runocloud.download` LaunchAgent:
+login, 06:00 and every five minutes while logged in/awake. Normal daily downloads
+start at 06:00 IST and select yesterday only. Successful downloads are recorded
+by date and checksum, so the next checks do not repeat network requests.
+
+Real files live under:
+`~/Library/Application Support/SanchuRunoCloud/Output/`.
+The installer creates a shortcut at:
+`~/Documents/Automations/Runo Analysis/Cloud/`.
+Existing files that differ are preserved in the runtime's `previous-files/`
+before replacement. Existing Runo profiles, older schedules, WhatsApp send
+history and the Sales LaunchAgent are unchanged.
+
+Success must say **RUNO DOWNLOADED** (or ALREADY DOWNLOADED for a verified existing
+file), then **RUNO CLOUD DOWNLOAD ENABLED**. WAITING means the requested date's
+artifact is not ready, not proof of file delivery. The installer still enables
+future checks after a WAITING result.
+
+Logs: `~/Library/Logs/RunoCloud.download.log` and
+`~/Library/Logs/RunoCloud.download.error.log`.
+
+### Token expiry
+
+The ongoing Runo job outlives the Sales trial. If the shared GitHub token expires
+on 21 November, renew it before then with a longer expiry and the same single
+repository **Actions: Read-only** permission. Run `setup_runo_cloud.sh
+--renew-token` and paste the replacement only in the hidden Terminal prompt.
+This replaces the shared download token without changing Sales scheduling.
+API responses report token expiry in Terminal when GitHub supplies that header.

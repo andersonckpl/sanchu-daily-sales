@@ -4,10 +4,12 @@ on:
   workflow_dispatch:
     inputs:
       report_date:
-        description: 'Completed IST date; use 2026-11-13 for the supplied-export verification'
-        required: true
-        default: '2026-11-13'
+        description: 'Completed IST date; leave blank for yesterday, or 2026-11-13 for the reference check'
+        required: false
+        default: ''
         type: string
+  schedule:
+    - cron: '0 0 * * *' # 05:30 IST, aiming to finish before 06:00.
 
 permissions:
   contents: read
@@ -35,7 +37,12 @@ jobs:
         env:
           RUNO_API_KEY: ${{ secrets.RUNO_API_KEY }}
           REPORT_DATE: ${{ inputs.report_date }}
-        run: python runo_daily/cloud_build.py --date "$REPORT_DATE"
+        run: |
+          if [ -n "$REPORT_DATE" ]; then
+            python runo_daily/cloud_build.py --date "$REPORT_DATE"
+          else
+            python runo_daily/cloud_build.py
+          fi
       - name: Keep private workbook, selected-unit CSV and result for two days
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
