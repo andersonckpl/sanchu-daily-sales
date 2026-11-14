@@ -21,6 +21,24 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     steps:
+      - name: Check required repository secret names before installing anything
+        env:
+          VETBUDDY_USERNAME: ${{ secrets.VETBUDDY_USERNAME }}
+          VETBUDDY_PASSWORD: ${{ secrets.VETBUDDY_PASSWORD }}
+          GOFRUGAL_USERNAME: ${{ secrets.GOFRUGAL_USERNAME }}
+          GOFRUGAL_PASSWORD: ${{ secrets.GOFRUGAL_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import sys
+          names = ('VETBUDDY_USERNAME', 'VETBUDDY_PASSWORD', 'GOFRUGAL_USERNAME', 'GOFRUGAL_PASSWORD')
+          missing = [name for name in names if not os.environ.get(name)]
+          if missing:
+              print('Required secrets unavailable: ' + ', '.join(missing))
+              print('Check Repository secrets under Settings > Secrets and variables > Actions.')
+              sys.exit(1)
+          print('All four required secret names are available. Values are not printed.')
+          PY
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
         with:
           persist-credentials: false
