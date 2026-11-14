@@ -42,6 +42,15 @@ but WhatsApp restoration across operating systems remains unverified until this
 test passes. Some app-specific state may not transfer. A successful restoration
 still does not prove end-to-end image delivery or recurring session durability.
 
+## If the cloud test times out
+
+Do not rerun it blindly. Run `bash check_whatsapp_export.sh` on the original Mac
+with the encrypted Desktop export still present. This reads the same export into
+a fresh visible Chrome context without using existing profiles. Do not link again
+in that window. After the bounded wait, report whether it shows CHATS, LINK or
+LOADING. The check changes no export files, send history or schedules and starts
+no GitHub jobs. Local restoration passing still does not establish Linux compatibility.
+
 Both modes stop outside the authorized window ending 20 November 2026 IST.
 Cloud sending requires a later separately verified recipient, duplicate-delivery
 ledger, final send test and controlled schedule cutover. Do not disable the Mac job yet.
