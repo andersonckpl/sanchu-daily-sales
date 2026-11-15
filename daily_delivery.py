@@ -135,7 +135,7 @@ def media_chooser(page,expected_header):
     raise wa.StopRun('Attachment menu/file chooser did not settle after two bounded attempts. No file uploaded and no Send clicked. Attach WhatsApp_Send_Check.json.')
 
 
-OUTGOING_IMAGES=r"""() => {
+OUTGOING_IMAGES=r"""expectedCaption => {
   // A grouped outgoing message may have no tail-out or message-out marker.
   // The Nov14 capture has two such image rows with explicit Read receipts.
   const chat = document.querySelector('#main') || document;
@@ -165,21 +165,37 @@ OUTGOING_IMAGES=r"""() => {
         !!(img.currentSrc || img.src) && getComputedStyle(img).visibility !== 'hidden';
     });
     if (!image) continue;
+    if (expectedCaption && !String(row.textContent || '').includes(expectedCaption)) continue;
     result.push({id, image: true, receipt, direction_evidence: marked ? 'outgoing_marker' : 'explicit_receipt'});
   }
   return result;
 }"""
 
 
-def outgoing(page):
+def outgoing(page, expected_caption=None):
     wa.trusted(page)
-    return page.evaluate(OUTGOING_IMAGES)
+    return page.evaluate(OUTGOING_IMAGES, expected_caption)
 
 
 def observed_image(rows,baseline):
     # Multiple new image messages cannot be attributed safely to this click.
     new=[row for row in rows if row['id'] not in baseline]
     return new[0] if len(new)==1 else None
+
+
+def wait_transmitted_image(page, baseline, expected_caption, expected_header, seconds=180):
+    """A pending bubble is not a transmitted image. Never click Send again."""
+    deadline = time.monotonic() + seconds
+    last = None
+    while time.monotonic() < deadline:
+        page.wait_for_timeout(500)
+        ensure_header(page, expected_header)
+        observed = observed_image(outgoing(page, expected_caption), baseline)
+        if observed is not None:
+            last = observed
+            if observed.get('receipt') in ('sent', 'delivered', 'read'):
+                return observed, True
+    return last, False
 
 
 def check_confirmation():
@@ -242,6 +258,7 @@ def send(day,interactive=False,skip_fresh=False,test=False):
                 ensure_header(page,config['header'])
                 composer=wait_composer(page,seconds=30)
                 if composer.evaluate('el=>!!el.textContent.trim()'):raise wa.StopRun('An unsent draft exists. Clear it manually first.')
+                baseline=set(page.locator('#main [data-id]').evaluate_all("els=>els.map(el=>el.getAttribute('data-id'))"))
                 choice=media_chooser(page,config['header'])
                 progress('uploading the validated scorecard PNG')
                 wa.trusted(page);choice.set_files(str(image))
@@ -251,9 +268,12 @@ def send(day,interactive=False,skip_fresh=False,test=False):
                     if input('Type SEND to send this one test image: ').strip()!='SEND':raise wa.StopRun('Cancelled before sending.')
                 progress('waiting for image preview readiness')
                 action=wa.wait_send_action(page)
+                caption='Daily Sales Madurai | '+str(day)
+                page.get_by_role('textbox',name='Type a message',exact=True).fill(caption)
+                action=wa.wait_send_action(page)
                 progress('verifying recipient again before Send')
                 ensure_header(page,config['header'])
-                baseline=set(page.locator('[data-id]').evaluate_all("els=>els.map(el=>el.getAttribute('data-id'))"))
+                baseline.update(page.locator('#main [data-id]').evaluate_all("els=>els.map(el=>el.getAttribute('data-id'))"))
                 allowed() # Recheck after waits/user interaction, including midnight.
                 if now().date()!=today:raise wa.StopRun('Delivery date changed during preparation. Stopped.')
                 ledger[key]={'report_date':str(day),'image_sha256':digest,'status':'attempt_started','at_IST':wa.stamp(),'test':test}
@@ -262,17 +282,13 @@ def send(day,interactive=False,skip_fresh=False,test=False):
                 action() # One click. Never retry an uncertain send.
                 clicked=True
                 ledger[key]['status']='clicked_unconfirmed';wa.write_json(LEDGER,ledger)
-                progress('checking for the new outgoing image')
-                observed=None;deadline=time.monotonic()+45
-                while time.monotonic()<deadline:
-                    page.wait_for_timeout(400)
-                    ensure_header(page,config['header'])
-                    observed=observed_image(outgoing(page),baseline)
-                    if observed is not None:break
-                seen=observed is not None
-                ledger[key]['status']='outgoing_image_seen' if seen else 'outcome_uncertain'
-                if seen:
+                progress('waiting up to 180 seconds for the dated image to leave pending')
+                observed, transmitted=wait_transmitted_image(page,baseline,caption,config['header'])
+                seen=transmitted
+                ledger[key]['status']='outgoing_image_sent' if transmitted else 'outcome_uncertain'
+                if observed is not None:
                     ledger[key]['receipt_state']=observed['receipt']
+                    ledger[key]['observed_message_id']=observed['id']
                     ledger[key]['observed_at_IST']=wa.stamp()
                 wa.write_json(LEDGER,ledger)
                 if interactive:
@@ -284,7 +300,7 @@ def send(day,interactive=False,skip_fresh=False,test=False):
                     else:raise wa.StopRun('Receipt not confirmed. Recipient not enabled for scheduling; do not repeat blindly.')
                 elif not seen:raise wa.StopRun('Send outcome uncertain. Check the recipient phone; no automatic resend.')
                 else:
-                    print('SUBMITTED: one new outgoing image observed.',flush=True)
+                    print('SENT: new image with the exact report-date caption has a sent/delivered/read receipt.',flush=True)
                     print('WHATSAPP RECEIPT: '+observed['receipt']+'. Only an explicit delivered/read receipt confirms that state.',flush=True)
             except Exception as exc:
                 print('WHATSAPP FAILED: '+SEND_STEP+'; '+type(exc).__name__+'; send click completed='+str(clicked),flush=True)
