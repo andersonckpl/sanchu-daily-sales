@@ -71,6 +71,31 @@ class DocumentDeliveryChecks(unittest.TestCase):
             deliver_if_enabled(day)
             send.assert_called_once_with(day)
 
+    def test_visual_send_rejects_moved_arrow_or_lost_preview(self):
+        page = Mock()
+        size = {'width': 1000, 'height': 700}
+        with patch.object(d, 'visual_arrow', side_effect=[(size, (950, 650)), (size, (960, 650))]), \
+                patch.object(d, 'document_preview_visible', return_value=True):
+            action = d.VisualDocumentSend(page, 'report.xlsx')
+            with self.assertRaises(RuntimeError):
+                action.click()
+        page.mouse.click.assert_not_called()
+        with patch.object(d, 'visual_arrow', return_value=(size, (950, 650))), \
+                patch.object(d, 'document_preview_visible', return_value=False):
+            action = d.VisualDocumentSend(page, 'report.xlsx')
+            with self.assertRaises(RuntimeError):
+                action.click()
+        page.mouse.click.assert_not_called()
+
+    def test_stable_verified_visual_arrow_is_clicked_once(self):
+        page = Mock()
+        with patch.object(d, 'visual_arrow', return_value=({'width': 1000, 'height': 700}, (950, 650))), \
+                patch.object(d, 'document_preview_visible', return_value=True):
+            action = d.VisualDocumentSend(page, 'report.xlsx')
+            page.mouse.click.assert_not_called()
+            action.click()
+            page.mouse.click.assert_called_once_with(950, 650)
+
 
 if __name__ == '__main__':
     unittest.main()

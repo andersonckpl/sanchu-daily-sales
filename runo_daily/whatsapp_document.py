@@ -3,6 +3,7 @@ import argparse
 from datetime import datetime, timedelta
 import fcntl
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -117,6 +118,50 @@ def one_visible(locator, label):
     return items[0]
 
 
+def document_preview_visible(page, filename):
+    trusted(page)
+    names = [x for x in page.get_by_text(filename, exact=True).all() if x.is_visible()]
+    closes = [x for x in page.get_by_role('button', name='Close', exact=True).all() if x.is_visible()]
+    sheets = [x for x in page.locator('[data-icon="preview-sheet"]').all() if x.is_visible()]
+    captions = [x for x in page.locator('[data-testid="media-caption-input-container"]').all() if x.is_visible()]
+    return bool(names and closes and len(sheets) == 1 and len(captions) == 1)
+
+
+def visual_arrow(page):
+    # Reuse the existing, reviewed Sales arrow-shape detector, without changing
+    # its sender, policy, recipient or delivery ledger.
+    from PIL import Image
+    sys.path.insert(0, str(SALES))
+    try:
+        from whatsapp_image_test import arrow_point
+    finally:
+        sys.path.pop(0)
+    size = page.evaluate('() => ({width:innerWidth,height:innerHeight})')
+    point = arrow_point(Image.open(io.BytesIO(page.screenshot())), size['width'], size['height'])
+    hit = page.evaluate('''p => {
+      const el = document.elementFromPoint(p.x,p.y);
+      return !!el && getComputedStyle(el).cursor === 'pointer' &&
+        !['IMG','CANVAS','VIDEO','IFRAME'].includes(el.tagName);
+    }''', {'x': point[0], 'y': point[1]})
+    if not hit:
+        raise RuntimeError('Document Send arrow is obscured or not an interactive control.')
+    return size, point
+
+
+class VisualDocumentSend:
+    def __init__(self, page, filename):
+        self.page, self.filename = page, filename
+        self.size, self.point = visual_arrow(page)
+
+    def click(self, timeout=15000):
+        if not document_preview_visible(self.page, self.filename):
+            raise RuntimeError('Document preview changed before Send. No click.')
+        size, point = visual_arrow(self.page)
+        if size != self.size or any(abs(a - b) > 3 for a, b in zip(point, self.point)):
+            raise RuntimeError('Document Send arrow moved before click. No click.')
+        self.page.mouse.click(*point)  # A single freshly verified pointer click.
+
+
 def preview_send(page, filename, seconds=30):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
@@ -133,6 +178,9 @@ def preview_send(page, filename, seconds=30):
             button = icons[0].locator('xpath=ancestor::*[self::button or @role="button"][1]')
             if button.count() == 1 and button.is_visible():
                 return button
+        if not buttons and not icons and document_preview_visible(page, filename):
+            print('RUNO WHATSAPP: document preview verified; using the visible Send arrow.', flush=True)
+            return VisualDocumentSend(page, filename)
         page.wait_for_timeout(300)
     raise RuntimeError('Document preview filename or unique Send button not verified. Nothing sent.')
 
