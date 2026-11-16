@@ -162,9 +162,20 @@ def save(root, day, files, meta, run_id):
     atomic(root / ('downloaded-' + str(day) + '.json'), (json.dumps(marker, indent=2) + '\n').encode())
 
 
+def deliver_if_enabled(day, manual=False, download_only=False):
+    if manual or download_only:
+        return
+    try:
+        from .whatsapp_document import send_if_configured
+    except ImportError:
+        from whatsapp_document import send_if_configured
+    send_if_configured(day)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--date', type=date.fromisoformat, help='Explicit completed date for a one-time download test')
+    parser.add_argument('--download-only', action='store_true', help='Download/validate only, never open WhatsApp')
     args = parser.parse_args()
     if sys.platform != 'darwin':
         raise RuntimeError('Run the downloader on the existing Mac.')
@@ -181,7 +192,9 @@ def main():
         except BlockingIOError:
             print('HELD: another Runo download is active.'); return
         if already_downloaded(ROOT, day):
-            print('ALREADY DOWNLOADED: ' + str(day) + '. No network request.'); return
+            print('ALREADY DOWNLOADED: ' + str(day) + '. No network request.')
+            deliver_if_enabled(day, manual=args.date is not None, download_only=args.download_only)
+            return
         from github_artifact_keychain import read
         found = fetch(day, read())
         if found is None:
@@ -190,8 +203,9 @@ def main():
             raise ValueError('India date changed during download. Nothing saved.')
         files, meta, run_id = found
         save(ROOT, day, files, meta, run_id)
-        print('RUNO DOWNLOADED: ' + str(day) + '; workbook and call CSV verified. No browser or local analysis run.')
+        print('RUNO DOWNLOADED: ' + str(day) + '; workbook and call CSV verified. No local analysis run.')
         print('FILES: ' + str(ROOT / 'Output'))
+        deliver_if_enabled(day, manual=args.date is not None, download_only=args.download_only)
 
 
 if __name__ == '__main__':

@@ -147,3 +147,26 @@ repository **Actions: Read-only** permission. Run `setup_runo_cloud.sh
 --renew-token` and paste the replacement only in the hidden Terminal prompt.
 This replaces the shared download token without changing Sales scheduling.
 API responses report token expiry in Terminal when GitHub supplies that header.
+
+## Optional local WhatsApp workbook delivery
+
+Run `setup_runo_whatsapp.sh --phone +<country-code-and-number> --name "<exact chat name>"`
+from the downloaded repository on the existing Mac. Recipient details stay in the
+local Runo runtime, not in GitHub. Setup opens that explicit phone's chat using
+the existing Sales WhatsApp profile. Verify the contact number, review the exact
+workbook preview, type SEND for one live test and RECEIVED after the recipient
+confirms receipt. Only then is automatic Runo document delivery enabled.
+
+The existing Runo login/five-minute downloader sends only yesterday's validated
+`Daily Runo Analysis YYYY-MM-DD.xlsx`, including when it was already downloaded.
+It never sends the CSV, an older report or an unverified edited workbook. Manual
+`--date` and `--download-only` downloader checks never send. Runo has no November
+cutoff. Its separate `.whatsapp-runo/delivery-ledger.json` records each report
+date/recipient before clicking Send once. Pending/failed messages are not success;
+Chrome waits up to three minutes for sent/delivered/read. An uncertain attempt is
+retained and blocks automatic resend. Sent is distinct from recipient delivery.
+
+The browser lock is shared with Sales to avoid concurrent profile use. A busy
+profile defers before any attempt. Existing Sales recipients, history and
+schedules are unchanged. This document flow needs its initial on-Mac live test;
+unit tests do not establish the current WhatsApp UI's behavior.

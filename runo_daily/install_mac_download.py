@@ -54,7 +54,7 @@ def main():
     day = args.verify_date or today - timedelta(days=1)
     if day >= today:
         raise RuntimeError('Verification date must be a completed India-time day.')
-    payloads = {RUNTIME / 'mac_download.py': SOURCE / 'mac_download.py'}
+    payloads = {RUNTIME / name: SOURCE / name for name in ('mac_download.py', 'whatsapp_document.py')}
     for name in ('github_scorecard.py', 'github_artifact_keychain.py', 'sales_keychain.py'):
         payloads[RUNTIME / name] = PROJECT / name
     data = {}
@@ -92,7 +92,7 @@ def main():
                 atomic(backup / target.name, target.read_bytes())
             atomic(target, body)
     # This is only a read/download check, never report creation or WhatsApp.
-    subprocess.run([str(python), str(RUNTIME / 'mac_download.py'), '--date', str(day)], cwd=str(RUNTIME), check=True)
+    subprocess.run([str(python), str(RUNTIME / 'mac_download.py'), '--date', str(day), '--download-only'], cwd=str(RUNTIME), check=True)
     output = RUNTIME / 'Output'
     output.mkdir(exist_ok=True, mode=0o700)
     shortcut = Path.home() / 'Documents/Automations/Runo Analysis/Cloud'
