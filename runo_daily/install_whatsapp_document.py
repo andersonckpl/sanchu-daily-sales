@@ -24,6 +24,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--phone', required=True)
     parser.add_argument('--name', required=True)
+    parser.add_argument('--diagnose', action='store_true', help='Inspect document preview without sending or enabling delivery')
     args = parser.parse_args()
     if sys.platform != 'darwin' or not sys.stdin.isatty():
         raise RuntimeError('Run directly in Mac Terminal.')
@@ -58,8 +59,11 @@ def main():
     # Keep the download job out while the interactive initial test is running.
     with (RUNTIME / 'download.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        subprocess.run([str(python), str(RUNTIME / 'whatsapp_document.py'), '--configure',
-                        '--phone', args.phone, '--name', args.name], cwd=str(RUNTIME), check=True)
+        command = [str(python), str(RUNTIME / 'whatsapp_document.py'), '--configure',
+                   '--phone', args.phone, '--name', args.name]
+        if args.diagnose:
+            command.append('--diagnose')
+        subprocess.run(command, cwd=str(RUNTIME), check=True)
     print('INSTALLED: verified Runo workbook delivery after login/download from 06:00 IST; no November cutoff.', flush=True)
     print('Sales recipient, schedule and send history unchanged. CSV is not sent.', flush=True)
 

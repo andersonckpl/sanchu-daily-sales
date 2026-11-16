@@ -137,7 +137,34 @@ def preview_send(page, filename, seconds=30):
     raise RuntimeError('Document preview filename or unique Send button not verified. Nothing sent.')
 
 
-def send(day, config, interactive=False):
+def inspect_preview(page, filename):
+    """Capture control structure only, never messages, contacts or credentials."""
+    trusted(page)
+    detail = page.evaluate(r'''filename => {
+      const visible = el => !!el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
+      const safe = s => /^(send|close|back|cancel|document|attach|type a message|add a caption)$/i.test((s || '').trim()) ? s.trim() : null;
+      const ident = s => /^[a-z][a-z0-9_-]{0,90}$/.test(s || '') ? s : null;
+      return {
+        filename_in_visible_text: Array.from(document.querySelectorAll('span,div')).some(el => visible(el) && (el.textContent || '').trim() === filename),
+        controls: Array.from(document.querySelectorAll('button,[role=button],[contenteditable=true],[data-icon]')).filter(visible).map(el => ({
+          tag: el.tagName.toLowerCase(), role: el.getAttribute('role'),
+          label: safe(el.getAttribute('aria-label')), title: safe(el.getAttribute('title')),
+          icon: ident(el.getAttribute('data-icon')), testid: ident(el.getAttribute('data-testid')),
+          editable: el.getAttribute('contenteditable') === 'true',
+          parent_tag: el.parentElement ? el.parentElement.tagName.toLowerCase() : null,
+          parent_role: el.parentElement ? el.parentElement.getAttribute('role') : null
+        })).filter(x => x.label || x.title || x.icon || x.editable).slice(0,180)
+      };
+    }''', filename)
+    target = ROOT / 'Runo_WhatsApp_Document_Check.json'
+    write(target, {'purpose': 'document preview controls only; no send',
+                   'captured_at_IST': datetime.now(IST).isoformat(), **detail})
+    print('CHECK: ' + str(target), flush=True)
+    print('DIAGNOSTIC PAUSE: nothing will be sent. Take a screenshot of the document preview.', flush=True)
+    input('After capturing the preview, press Return to close Chrome: ')
+
+
+def send(day, config, interactive=False, diagnose=False):
     now = datetime.now(IST)
     if day != now.date() - timedelta(days=1):
         raise RuntimeError('Runo sends yesterday only; no backlog or November cutoff.')
@@ -182,6 +209,10 @@ def send(day, config, interactive=False):
                     one_visible(page.get_by_role('menuitem', name='Document', exact=True), 'Document menu option').click()
                 trusted(page)
                 chosen.value.set_files(str(path))
+                if diagnose:
+                    page.wait_for_timeout(1500)
+                    inspect_preview(page, path.name)
+                    raise RuntimeError('Diagnostic finished before any Send action. Attach the check JSON and preview screenshot')
                 preview_send(page, path.name)
                 if interactive:
                     print('One test sends ONLY ' + path.name + ' to the verified Runo recipient.', flush=True)
@@ -231,7 +262,10 @@ def main():
     parser.add_argument('--configure', action='store_true')
     parser.add_argument('--phone')
     parser.add_argument('--name')
+    parser.add_argument('--diagnose', action='store_true', help='Pause at document preview; never click Send')
     args = parser.parse_args()
+    if args.diagnose and not args.configure:
+        raise RuntimeError('Diagnostic mode requires --configure and never runs an automatic send.')
     if sys.platform != 'darwin':
         raise RuntimeError('Runo WhatsApp delivery runs on the existing Mac.')
     os.umask(0o077)
@@ -247,7 +281,7 @@ def main():
             raise RuntimeError('A different Runo recipient is already enabled. Nothing changed.')
         with (PRIVATE / 'send.lock').open('a') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            if not send(day, config, interactive=True):
+            if not send(day, config, interactive=True, diagnose=args.diagnose):
                 raise RuntimeError('Initial live send not confirmed; automatic sending not enabled.')
             if input('Type RECEIVED after ' + config['name'] + ' confirms the correct workbook arrived: ').strip() != 'RECEIVED':
                 raise RuntimeError('Recipient receipt unconfirmed. Attempt retained; automatic sending not enabled.')
