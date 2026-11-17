@@ -2,7 +2,7 @@
 from collections import defaultdict
 import daily_sales_rules as rules
 
-RULE_VERSION = '1'
+RULE_VERSION = '2'
 MISSING = '(Not in reference master)'
 
 # Keys are exact normalized source category/subcategory pairs, never keywords
@@ -43,7 +43,7 @@ def resolve(records, flags):
                 valid_source = False
             signatures.add((category, rules.canonical(row['subcategory'])))
         mapping = APPROVED.get(next(iter(signatures))) if len(signatures) == 1 else None
-        # Existing name-specific exclusions/overrides remain authoritative.
+        # Name-specific service mapping overrides remain unchanged; they do not gate pet-day counts.
         if not name or name in ('combo', 'grooming pre health checkup', 'consultation pre grooming'):
             mapping = None
         if not valid_source or mapping is None:
@@ -83,12 +83,14 @@ def report(records, start, end):
         item = groups.setdefault(key, {
             'service': row['name'], 'category': row['category'], 'source_subcategory': row['subcategory'],
             'status': row['mapping_status'], 'rule': row['mapping_rule'],
-            'source_lines': 0, 'qualifying_lines': 0,
+            'source_lines': 0, 'qualifying_lines': 0, 'walkin_category_review_lines': 0,
         })
         item['source_lines'] += 1
         item['qualifying_lines'] += int(row['appointment_eligible'])
+        item['walkin_category_review_lines'] += int(row['appointment_eligible'] and row['category'].startswith('Other / '))
     services = sorted(groups.values(), key=lambda item: (item['service'], item['category'], item['source_subcategory']))
     return {'rule_version': RULE_VERSION, 'from': str(start), 'to': str(end),
             'automatic_services': len({item['service'] for item in services if item['status'] == 'automatic_rule'}),
-            'unresolved_qualifying_services': len({item['service'] for item in services if item['status'] == 'unresolved' and item['qualifying_lines']}),
+            'unresolved_qualifying_services': len({item['service'] for item in services if item['status'] == 'unresolved' and item['walkin_category_review_lines']}),
             'services': services}
+

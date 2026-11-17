@@ -186,19 +186,19 @@ def build(records,coverage,asof,flags,provenance):
         available=covered(coverage,when,when)
         comparison.append({'date':str(when),'available':available,'metrics':day_score(select(records,when,when)) if available else None})
     issues=[]
-    missing_ids=[r for r in vb if r['appointment_eligible'] and not r.get('patient_id')]
+    missing_ids=[r for r in vb if r['appointment_eligible'] and (not r.get('patient') or not (r.get('raw_client') or r.get('client')))]
     unmapped_items={r['item'] for r in gf if r['category']=='Unmapped'}
-    fallback={r['name'] for r in vb if r['appointment_eligible'] and r['pbi_plan']=='(Not in reference master)'}
-    if missing_ids:issues.append(str(len(missing_ids))+' qualifying lines use pet-name fallback; review IDs.')
+    fallback={r['name'] for r in vb if r['appointment_eligible'] and r['category'].startswith('Other / ')}
+    if missing_ids:issues.append(str(len(missing_ids))+' billed lines lack Client ID or pet name; review walk-ins.')
     if unmapped_items:issues.append(str(len(unmapped_items))+' retail item codes need mapping.')
-    if fallback:issues.append(str(len(fallback))+' qualifying services use category fallback; review master.')
+    if fallback:issues.append(str(len(fallback))+' billed services have an unrecognized Plan Category; review mapping.')
     if not aligned:issues.append('Aligned MTD comparison unavailable: both sources must cover '+period(pa,pb)+' and '+period(ca,cb)+'.')
     if not vb or not gf:issues.append('One source has no transaction lines on this date; review before reporting zero.')
     # Reconcile every revenue section; category/doctor pet counts are not additive.
     assert abs(sum(x['revenue'] for x in categories)-current['hospital_revenue'])<0.011
     assert abs(sum(x['revenue'] for x in retail)-current['retail_revenue'])<0.011
     assert abs(sum(x['revenue'] for x in doctors)-current['hospital_revenue'])<0.011
-    return {'date':str(asof),'daily':current,'mtd':mtd,'mtd_start':str(full_start),
+    return {'date':str(asof),'walkins_rule':rules.WALKINS_RULE_VERSION,'daily':current,'mtd':mtd,'mtd_start':str(full_start),
         'aligned_current':cur,'aligned_previous':prev,'aligned_current_period':period(ca,cb),'aligned_previous_period':period(pa,pb),
         'categories':categories,'clinical_vaccination_union':clinical_vax,'retail':retail,'doctors':doctors,
         'trend':trend,'previous_weekday':previous_weekday,'previous_weekday_date':str(weekday),
@@ -213,7 +213,7 @@ def build(records,coverage,asof,flags,provenance):
 
 def save_workings(records,data,out):
     day=date.fromisoformat(data['date']);target=out/('Visit_Workings_'+str(day)+'.csv')
-    fields=['date','patient_id','client','bill','name','category','subcategory','pbi_sub','walkin_category','qty','revenue','appointment_eligible','eligibility_reason','doctor','mapping_status','mapping_rule']
+    fields=['date','patient_id','client','raw_client','patient','bill','name','category','subcategory','pbi_sub','walkin_category','qty','revenue','appointment_eligible','eligibility_reason','doctor','mapping_status','mapping_rule']
     with target.open('w',encoding='utf-8-sig',newline='') as handle:
         writer=csv.DictWriter(handle,fieldnames=fields,extrasaction='ignore');writer.writeheader()
         writer.writerows(select(records,day,day,'Vetbuddy'))
@@ -247,3 +247,4 @@ def main():
 
 
 if __name__=='__main__':main()
+

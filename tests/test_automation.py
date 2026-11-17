@@ -117,5 +117,60 @@ class LocalDeploymentTests(unittest.TestCase):
         self.assertEqual(before, {path: path.read_bytes() for path in before})
 
 
+class WalkinRuleTests(unittest.TestCase):
+    def setUp(self):
+        import daily_sales_rules
+        import daily_sales_dashboard
+        self.rules = daily_sales_rules
+        self.dashboard = daily_sales_dashboard
+
+    def row(self, pet='Pet A', client='10 (20)', day=date(2026, 11, 16), category='Saloon', qty=1, revenue=0):
+        row = dict(source='Vetbuddy', date=day, raw_client=client, client=client.split()[0],
+                   patient=pet, patient_id='shared-old-id', bill='shared-invoice',
+                   name='Nail trimming', category=category, subcategory='Hygiene',
+                   pbi_plan='(Not in reference master)', pbi_sub='', visit=qty > 0,
+                   qty=qty, revenue=revenue, row=1)
+        row['appointment_eligible'], row['eligibility_reason'], row['walkin_category'] = self.rules.appointment_rule(row)
+        return row
+
+    def test_multiple_pets_in_one_invoice_count_separately(self):
+        self.assertEqual(self.rules.visits([self.row('Pet A'), self.row('Pet B')]), 2)
+
+    def test_repeat_lines_categories_and_case_do_not_inflate_overall(self):
+        rows = [self.row(' PET   A '), self.row('pet a'), self.row('pet a', category='Clinical')]
+        self.assertEqual(self.rules.visits(rows), 1)
+        self.assertEqual(self.rules.visits([r for r in rows if r['walkin_category'] == 'Clinical']), 1)
+
+    def test_different_customers_or_dates_are_separate(self):
+        self.assertEqual(self.rules.visits([self.row(), self.row(client='11 (21)'),
+                                          self.row(day=date(2026, 11, 15))]), 3)
+
+    def test_free_addon_only_and_review_quantity_count_pets(self):
+        self.assertEqual(self.rules.visits([self.row('Free pet'), self.row('Review pet', qty=4),
+                                          self.row('Zero quantity', qty=0), self.row('Return only', qty=-1)]), 2)
+
+    def test_29_main_service_pets_plus_four_hygiene_only_pets_are_33(self):
+        rows = [self.row('Consultation pet ' + str(i), category='Clinical') for i in range(29)]
+        rows.extend(self.row('Hygiene pet ' + str(i)) for i in range(4))
+        self.assertEqual(self.dashboard.summary(rows)['walkins'], 33)
+
+    def test_abv_uses_revised_pet_day_denominator(self):
+        result = self.dashboard.summary([self.row('Pet A', revenue=300), self.row('Pet B', revenue=100)])
+        self.assertEqual(result['walkins'], 2)
+        self.assertEqual(result['hospital_abv'], 200)
+
+    def test_missing_identity_is_not_counted_as_invoice(self):
+        with self.assertRaises(ValueError):
+            self.rules.visits([self.row(pet='')])
+
+    def test_unknown_service_in_known_category_does_not_block_walkins(self):
+        import service_self_check
+        rows = [self.row()]
+        service_self_check.resolve(rows, [])
+        report = service_self_check.report(rows, date(2026, 11, 16), date(2026, 11, 16))
+        self.assertEqual(report['unresolved_qualifying_services'], 0)
+
+
 if __name__ == '__main__':
     unittest.main()
+
