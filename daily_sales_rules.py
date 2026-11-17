@@ -16,6 +16,7 @@ INTEGER = '#,##0;(#,##0);"–"'
 PERCENT = '0.0%;(0.0%);"–"'
 CLINIC = 'Sanchu Animal Hospital - Madurai (Division of CKR Retail Pvt Ltd)'
 PRICE_DATE = date(2026, 11, 6)
+WALKINS_RULE_VERSION = "pet-day-all-plan-categories-2026-11-17"
 
 
 def text(v):
@@ -187,7 +188,7 @@ def parse(vb,gf,master,roles):
 
 def metrics(rows):
     visits={(r['client'],r['date']) for r in rows if r['visit']}
-    pets={(r['client'],r.get('patient_id') or r['patient'],r['date']) for r in rows if r['visit'] and r['patient']}
+    pets={pet_day(r) for r in rows if r['source']=='Vetbuddy' and r['visit']}
     bills={(r['bill'],r['date']) for r in rows if r['visit']}
     return total(rows),len(visits),len(pets),len(bills)
 
@@ -226,26 +227,12 @@ def enrich(records,path,flags):
 
 
 def appointment_rule(r):
-    if r['source']!='Vetbuddy':return False,'Retail customer-days; no pet ID',''
-    if not r['visit']:return False,'No positive billed quantity',''
-    name=canonical(r['name']);cat=r['category']
-    if name=='grooming pre health checkup':return False,'Pre-check excluded by agreed rule',''
-    if name=='consultation pre grooming':return True,'Consultation pre-grooming included by agreed rule','Clinical'
-    sub=canonical(r['pbi_sub'] or r['subcategory'])
-    group=canonical(r['pbi_plan'])
-    if sub in ('consultation','night consultation','review') or group=='free review visit':return True,'PowerBI clinical consultation/review service','Clinical'
-    if sub=='vaccination':return True,'PowerBI vaccination service','Vaccination'
-    if group=='spa and saloon' and sub in ('bathing','haircut','free bathing','free haircut'):return True,'PowerBI grooming appointment service','Saloon'
-    if group=='boarding' and sub in ('holiday boarding','ip boarding','day care - grooming'):return True,'PowerBI boarding appointment service','Boarding'
-    if group in ('diagnostics','laboratory'):return True,'PowerBI diagnostic / laboratory service','Diagnostic'
-    allowed={'Clinical':{'consultation','night consultation','review'},
-             'Vaccination':{'vaccination'},
-             'Saloon':{'bathing','haircut','free bathing','free haircut'},
-             'Boarding':{'holiday boarding','ip boarding','day care - grooming'}}
-    if group=='(not in reference master)':
-        if cat=='Diagnostic':return True,'Flagged source fallback: diagnostic service','Diagnostic'
-        if sub in allowed.get(cat,set()) and name!='combo':return True,'Flagged source fallback: '+cat+' / '+sub,cat
-    return False,'Add-on or service outside agreed appointment rules',''
+    """Count every positive billed pet visit, using its source Plan Category."""
+    if r['source'] != 'Vetbuddy':
+        return False, 'Retail customer-days; no pet walk-in count', ''
+    if not r['visit']:
+        return False, 'No positive billed quantity', ''
+    return True, 'Billed pet-day; camp, review and add-on-only visits included', r['category']
 
 
 def visits(rows):
@@ -260,7 +247,12 @@ def category_visits(rows):
 
 
 def pet_day(r):
-    if r.get('patient_id'):return ('ID',r['patient_id'],r['date'])
-    if r.get('patient'):return ('NAME',r['client'],canonical(r['patient']),r['date'])
-    raise ValueError('Cannot identify pet at Vetbuddy source row '+str(r['row'])+'. Patient ID and name are both missing.')
+    """One Client ID + normalized pet name per calendar date; not per invoice."""
+    client = canonical(r.get('raw_client') or r.get('client'))
+    patient = canonical(r.get('patient'))
+    if client and not client.startswith('unknown-invoice:') and patient:
+        return ('NAME', client, patient, r['date'])
+    raise ValueError('Cannot identify pet at Vetbuddy source row ' + str(r['row']) +
+                     '. Client ID and pet name are required for walk-ins.')
+
 
