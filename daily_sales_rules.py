@@ -183,7 +183,55 @@ def parse(vb,gf,master,roles):
         gf_count+=1
     if not gf_count or not seen_ids:raise ValueError('One input contains no Madurai transactions.')
     for k,count in unknown.items():flags.append(['REVIEW','Unmapped item',k,str(count)+' rows retained in Unmapped category. Update master.'])
+    records = exclude_vow_invoices(records, flags)
     return records,flags,dict(vb_start=va,vb_end=vb_end,gf_start=ga,gf_end=gb)
+
+
+
+VOW_EXCLUSION_START = date(2026, 11, 17)
+VOW_SERVICE_KEYS = frozenset({
+    'homevisitchargesi', 'homevisitchargesii',
+    'homevisitchargesiii', 'homevisitchargesiv',
+    'homevisitingcharge', 'consultationvow',
+})
+
+
+def is_vow_service(name):
+    # Exact service names after case/spacing/punctuation normalization.
+    # Do not exclude unrelated names merely containing "home" or "consultation".
+    key = re.sub(r'[^a-z0-9]', '', text(name).casefold())
+    return key in VOW_SERVICE_KEYS
+
+
+def exclude_vow_invoices(records, flags):
+    """Remove complete Madurai Vetbuddy invoice-days from VOW launch onward."""
+    triggers = {}
+    for row in records:
+        if (row['source'] == 'Vetbuddy' and row['date'] >= VOW_EXCLUSION_START
+                and is_vow_service(row['name'])):
+            # Include all pets and clients on the invoice; do not key by pet.
+            key = (row['date'], row['bill'])
+            if not text(row['bill']):
+                raise ValueError('VOW service has no invoice number; cannot safely exclude its invoice.')
+            triggers.setdefault(key, set()).add(text(row['name']))
+    if not triggers:
+        return records
+    kept, excluded = [], {key: [] for key in triggers}
+    for row in records:
+        key = (row['date'], row['bill'])
+        if row['source'] == 'Vetbuddy' and key in triggers:
+            excluded[key].append(row)
+        else:
+            kept.append(row)
+    for key in sorted(excluded):
+        rows = excluded[key]
+        removed = total(rows)
+        detail = (str(len(rows)) + ' source lines; excluded net pre-GST revenue ' +
+                  format(removed, '.2f') + '; trigger: ' + ', '.join(sorted(triggers[key])) +
+                  '; source rows: ' + ', '.join(str(row['row']) for row in rows) +
+                  '. Complete invoice excluded from hospital revenue, walk-ins and ABV; source file retained.')
+        flags.append(['INFO', 'VOW invoice excluded', str(key[0]) + ' / ' + str(key[1]), detail])
+    return kept
 
 
 def metrics(rows):
