@@ -3,8 +3,8 @@ name: Daily cloud scorecard (no WhatsApp)
 on:
   workflow_dispatch:
   schedule:
-    # 09:40 IST, allowing preparation before the Mac's 10:10 delivery gate.
-    - cron: '10 4 15-20 11 *'
+    # 08:00 IST (02:30 UTC), allowing extra preparation time before 10:10 delivery.
+    - cron: '30 2 15-20 11 *'
 
 permissions:
   contents: read
