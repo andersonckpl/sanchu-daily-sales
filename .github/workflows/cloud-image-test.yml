@@ -2,9 +2,6 @@ name: Daily cloud scorecard (no WhatsApp)
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: [daily_sales_november_vow.py]
   schedule:
     # 08:00 IST (02:30 UTC), allowing extra preparation time before 10:10 delivery.
     - cron: '30 2 15-20 11 *'
@@ -30,10 +27,7 @@ jobs:
           from datetime import datetime, date
           from zoneinfo import ZoneInfo
           import os
-          today = datetime.now(ZoneInfo('Asia/Kolkata')).date()
-          active = date(2026, 11, 12) <= today <= date(2026, 11, 20)
-          if os.environ.get('GITHUB_EVENT_NAME') == 'push':
-              active = active and today == date(2026, 11, 19)
+          active = date(2026, 11, 12) <= datetime.now(ZoneInfo('Asia/Kolkata')).date() <= date(2026, 11, 20)
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
               output.write('active=' + str(active).lower() + '\n')
           print('Authorized window active: ' + str(active))
