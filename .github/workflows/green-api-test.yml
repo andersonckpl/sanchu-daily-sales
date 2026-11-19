@@ -3,8 +3,15 @@ name: Green API image test
 on:
   workflow_dispatch:
     inputs:
+      target:
+        description: Choose where to send the dummy image
+        type: choice
+        default: test-chat
+        options:
+          - test-chat
+          - additional-chats
       confirm:
-        description: Send one dummy image to the configured test chat
+        description: Confirm sending dummy images to the selected chat(s)
         type: boolean
         default: false
 
@@ -28,6 +35,9 @@ jobs:
           GREEN_API_INSTANCE_ID: ${{ secrets.GREEN_API_INSTANCE_ID }}
           GREEN_API_TOKEN: ${{ secrets.GREEN_API_TOKEN }}
           GREEN_API_TEST_NUMBER: ${{ secrets.GREEN_API_TEST_NUMBER }}
+          GREEN_API_ADDITIONAL_NUMBERS: ${{ secrets.GREEN_API_ADDITIONAL_NUMBERS }}
+          GREEN_API_PRIMARY_NUMBER: ${{ secrets.GREEN_API_RECIPIENT_NUMBER }}
+          TEST_TARGET: ${{ inputs.target }}
         run: |
           python3 - <<'PYTHON'
           import base64
@@ -78,7 +88,18 @@ jobs:
               media = endpoint("GREEN_API_MEDIA_URL")
               instance = setting("GREEN_API_INSTANCE_ID", r"[0-9]+")
               token = setting("GREEN_API_TOKEN", r"[A-Za-z0-9_-]+")
-              recipient = setting("GREEN_API_TEST_NUMBER", r"[1-9][0-9]{7,14}")
+              pattern = r"[1-9][0-9]{7,14}"
+              if os.environ.get("TEST_TARGET") == "additional-chats":
+                  lines = os.environ.get("GREEN_API_ADDITIONAL_NUMBERS", "").splitlines()
+                  recipients = list(dict.fromkeys(line.strip() for line in lines if line.strip()))
+                  if len(recipients) != 2 or any(not re.fullmatch(pattern, number) for number in recipients):
+                      raise SystemExit("Expected two different additional numbers, digits only, one per line in one secret.")
+                  if os.environ.get("GREEN_API_PRIMARY_NUMBER", "").strip() in recipients:
+                      raise SystemExit("The additional numbers must be different from the primary number.")
+              elif os.environ.get("TEST_TARGET", "test-chat") == "test-chat":
+                  recipients = [setting("GREEN_API_TEST_NUMBER", pattern)]
+              else:
+                  raise SystemExit("Unknown test target.")
               state = request(f"{api}/waInstance{instance}/getStateInstance/{token}")
               if state.get("stateInstance") != "authorized":
                   raise SystemExit("Green API instance must show Authorized before sending.")
@@ -196,15 +217,26 @@ jobs:
           ZAEAELIAAICQBQBAyAIAIGQBAAAhCwCAkAUAQMg2khzmg1YDgC9WezMQI1kAAGEayWIwCwAYxmIkCwDwnx3JYjALABjGdvtIFjkL
           AEjYbgxZ5CwAIGFbRSmuYHa+BuoWk9ENAIB47a6QRdQCAOK120MWAAAawCNcAAAIWQAAhCwAACBkAQAQsgAACFkAAEDIAgAgZAEA
           ELIAAICQBQBAyAIAIGQBAAAhCwCAkAUA+PL8H2vkj+AiwDNOAAAAAElFTkSuQmCC"""))
-                  result = request(
-                      f"{media}/waInstance{instance}/sendFileByUpload/{token}",
-                      ["--form-string", f"chatId={recipient}@c.us",
-                       "--form-string", "caption=Daily Sales delivery test (dummy data)",
-                       "--form", f"file=@{image};type=image/png"],
-                  )
-              if not result.get("idMessage"):
-                  raise SystemExit("Green API did not confirm queueing. Check the test chat before starting a new run.")
-              print("Green API accepted the dummy scorecard. Check the test chat to confirm delivery.")
+                  accepted = 0
+                  for index, recipient in enumerate(recipients, 1):
+                      try:
+                          result = request(
+                              f"{media}/waInstance{instance}/sendFileByUpload/{token}",
+                              ["--form-string", f"chatId={recipient}@c.us",
+                               "--form-string", "caption=Daily Sales delivery test (dummy data)",
+                               "--form", f"file=@{image};type=image/png"],
+                          )
+                      except SystemExit:
+                          print(f"Test chat {index}: API acceptance unconfirmed.")
+                      else:
+                          if result.get("idMessage"):
+                              accepted += 1
+                              print(f"Test chat {index}: Green API accepted the dummy image.")
+                          else:
+                              print(f"Test chat {index}: API acceptance unconfirmed.")
+              if accepted != len(recipients):
+                  raise SystemExit("At least one test send was unconfirmed. Check the chats before repeating the test.")
+              print("Ask the selected recipients to confirm receipt in WhatsApp.")
 
 
           main()
