@@ -1,5 +1,6 @@
 """Deliver a validated Madurai scorecard once via Green API."""
 from datetime import date, datetime, time, timedelta
+import hmac
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,7 @@ import github_scorecard as scorecard
 
 DELIVERY_DATE = date(2026, 11, 20)
 EARLIEST_TIME = time(10, 10)
+PHONE_PATTERN = r'[1-9][0-9]{7,14}'
 
 
 class DeliveryHold(RuntimeError):
@@ -54,9 +56,18 @@ def green_request(url, fields=()):
     return data
 
 
-def claim_delivery(token, commit):
+def recipients():
+    primary = setting('GREEN_API_RECIPIENT_NUMBER', PHONE_PATTERN)
+    extras = [line.strip() for line in os.environ.get('GREEN_API_ADDITIONAL_NUMBERS', '').splitlines() if line.strip()]
+    if any(not re.fullmatch(PHONE_PATTERN, number) for number in extras):
+        raise DeliveryHold('Additional numbers must be international digits only, one number per line.')
+    return list(dict.fromkeys([primary, *extras]))
+
+
+def claim_delivery(token, commit, recipient, credential):
     # Create-only ref is the persistent record. A second run cannot acquire it.
-    tag = 'daily-sales-whatsapp-attempt-' + str(DELIVERY_DATE)
+    chat_key = hmac.digest(credential.encode(), recipient.encode(), 'sha256').hex()[:32]
+    tag = f'daily-sales-whatsapp-attempt-{DELIVERY_DATE}-{chat_key}'
     request = Request(
         scorecard.API + '/git/refs',
         data=json.dumps({'ref': 'refs/tags/' + tag, 'sha': commit}).encode(),
@@ -89,7 +100,7 @@ def main():
     media = endpoint('GREEN_API_MEDIA_URL')
     instance = setting('GREEN_API_INSTANCE_ID', r'[0-9]+')
     credential = setting('GREEN_API_TOKEN', r'[A-Za-z0-9_-]+')
-    recipient = setting('GREEN_API_RECIPIENT_NUMBER', r'[1-9][0-9]{7,14}')
+    numbers = recipients()
     report_day = DELIVERY_DATE - timedelta(days=1)
 
     deadline = monotonic() + 8 * 60
@@ -109,21 +120,39 @@ def main():
     with TemporaryDirectory() as folder:
         path = Path(folder) / f'Daily Sales Madurai {report_day}.png'
         path.write_bytes(image)
-        if not authorized_now():
-            raise DeliveryHold('The delivery window has closed.')
-        if not claim_delivery(token, commit):
-            print('A cloud attempt is already recorded. Delivery skipped.')
-            return
-        print('Delivery attempt recorded. Sending once.', flush=True)
-        if not authorized_now():
-            raise DeliveryHold('The delivery window closed before upload.')
-        result = green_request(
-            f'{media}/waInstance{instance}/sendFileByUpload/{credential}',
-            ['--form-string', f'chatId={recipient}@c.us', '--form', f'file=@{path};type=image/png'],
-        )
-        if not result.get('idMessage'):
-            raise DeliveryHold('Green API acceptance was not confirmed.')
-    print('Green API accepted the scorecard. Recipient delivery can be checked in WhatsApp.')
+        failures = 0
+        accepted = 0
+        for index, number in enumerate(numbers, 1):
+            if not authorized_now():
+                raise DeliveryHold('The delivery window has closed.')
+            try:
+                claimed = claim_delivery(token, commit, number, credential)
+            except Exception:
+                print(f'Chat {index}: could not record a delivery attempt.', flush=True)
+                failures += 1
+                continue
+            if not claimed:
+                print(f'Chat {index}: a cloud attempt is already recorded.', flush=True)
+                continue
+            if not authorized_now():
+                raise DeliveryHold('The delivery window closed before upload.')
+            print(f'Chat {index}: delivery attempt recorded. Sending once.', flush=True)
+            try:
+                result = green_request(
+                    f'{media}/waInstance{instance}/sendFileByUpload/{credential}',
+                    ['--form-string', f'chatId={number}@c.us', '--form', f'file=@{path};type=image/png'],
+                )
+                if not result.get('idMessage'):
+                    raise DeliveryHold('Green API acceptance was not confirmed.')
+            except Exception:
+                print(f'Chat {index}: acceptance unconfirmed. Check WhatsApp before any manual action.', flush=True)
+                failures += 1
+                continue
+            accepted += 1
+    print(f'Green API accepted the scorecard for {accepted} chat(s) in this run.')
+    if failures:
+        raise DeliveryHold(f'{failures} chat(s) had an error. Review the workflow log and WhatsApp.')
+
 
 
 if __name__ == '__main__':
