@@ -67,8 +67,8 @@ def render(data,target):
     y=row('Vetbuddy',daily_values('hospital_revenue'),y,'money')
     y=row('Gofrugal',daily_values('retail_revenue'),y,'money')
     y+=10;y=row('Pet Walk-ins',daily_values('walkins'),y,emphasis=True)
-    y+=12;box(left,y,1132,37,'#dae6eb');text(54,y+8,'Category-wise Walk-ins',19,heavy=True);y+=37
-    for label,key in [('Clinical Walk-ins (incl. Night)','clinical'),('Vaccination Walk-ins','vaccination'),('Grooming Walk-ins','grooming'),('Boarding Count','boarding'),('Day-Care Count','daycare'),('Pet Store Bills (Nos)','pet_store_bills'),('Night Walk-ins','night')]:
+    y+=12;box(left,y,1132,37,'#dae6eb');text(54,y+8,'Category-wise Activity',19,heavy=True);y+=37
+    for label,key in [('Consultation / Review (incl. Night)','consultations'),('Vaccination Walk-ins','vaccination'),('Grooming Walk-ins','grooming'),('Boarding Count','boarding'),('Day-Care Count','daycare'),('Pet Store Bills (Nos)','pet_store_bills'),('Night Walk-ins','night')]:
         y=row(label,daily_values(key),y)
     y+=19
     box(left,y,1132,69,'#dfeaec',10)
@@ -89,7 +89,7 @@ def render(data,target):
     y+=8;targets=data.get('targets',{})
     y=row('MTD ADS – Target',[money(targets.get('current_ads')),money(targets.get('previous_ads')),'—',money(targets.get('required_ads'))],y,'text',target_row=True,compact=True)
     y+=21
-    y=note('Pet totals include all qualifying services. Category counts overlap. Night is included in Clinical.',y)
+    y=note('Pet walk-ins count unique pets per day. Categories can overlap. Consultation / Review counts billed units.',y)
     y=note('Boarding/day-care: unique pets billed for those services, not occupancy. Pet Store Bills: GoFrugal sale bills, counted separately.',y)
     if targets.get('current_monthly') is None:y=note('Monthly revenue target not supplied; target shown as a dash.',y,'#8c6527')
     else:y=note('ADS target = monthly revenue target / calendar days in its month.',y)

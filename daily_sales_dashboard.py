@@ -95,7 +95,16 @@ def day_score(rows):
     value=summary(rows);vb=[r for r in rows if r['source']=='Vetbuddy'];gf=[r for r in rows if r['source']=='GoFrugal']
     def pet_count(predicate):return rules.visits([r for r in vb if predicate(r)])
     def daycare(r):return ''.join(ch for ch in rules.canonical(r['pbi_sub'] or r['subcategory']) if ch.isalnum()).startswith('daycare')
-    value.update(clinical=pet_count(lambda r:r['walkin_category']=='Clinical'),
+    consultation_subcategories = {'consultation', 'review', 'night consultation', 'review night', 'night review'}
+    consultations = sum(
+        r['qty'] for r in vb
+        if r['walkin_category'] == 'Clinical'
+        and r['appointment_eligible']
+        and (rules.canonical(r['pbi_sub'] or r['subcategory']) in consultation_subcategories
+             or rules.canonical(r['pbi_plan']) == 'free review visit')
+    )
+    value.update(consultations=consultations,
+        clinical=pet_count(lambda r:r['walkin_category']=='Clinical'),
         vaccination=pet_count(lambda r:r['walkin_category']=='Vaccination'),
         grooming=pet_count(lambda r:r['walkin_category']=='Saloon'),
         boarding=pet_count(lambda r:r['walkin_category']=='Boarding' and not daycare(r)),
