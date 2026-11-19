@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   retail:
-    if: github.event.head_commit.message == 'Verify 18 November Coimbatore retail preview'
+    if: github.event.head_commit.message == 'Verify Coimbatore retail excluding VOW PO tags'
     runs-on: ubuntu-24.04
     timeout-minutes: 14
     steps:
@@ -67,28 +67,36 @@ jobs:
                   except UnicodeDecodeError:
                       content = raw.decode('cp1252')
                   reader = csv.reader(io.StringIO(content, newline=''))
-                  headers = next(row for row in reader if {'Outlet Name', 'Bill No', 'Sold Qty', 'Bill Dt.', 'Item Amt BeforeGST'}.issubset(row))
-                  records = 0
-                  amount = Decimal(0)
-                  bills = set()
+                  headers = next(row for row in reader if {'Outlet Name', 'Bill No', 'Sold Qty', 'Bill Dt.', 'Item Amt BeforeGST', 'PO No'}.issubset(row))
+                  sales = []
+                  excluded = set()
                   for fields in reader:
                       row = dict(zip(headers, fields))
                       if row.get('Outlet Name', '').strip() != 'Sanchu Coimbatore':
                           continue
                       if gf.parse_bill_day(row['Bill Dt.']) != day:
                           raise ValueError('Unexpected Coimbatore transaction date.')
-                      records += 1
-                      amount += Decimal(row['Item Amt BeforeGST'].replace(',', '').strip() or '0')
-                      if Decimal(row['Sold Qty'].replace(',', '').strip() or '0') > 0:
-                          if not row['Bill No'].strip():
-                              raise ValueError('A Coimbatore sales bill has no invoice number.')
-                          bills.add(row['Bill No'].strip())
-                  if not records:
+                      bill = row['Bill No'].strip()
+                      if not bill:
+                          raise ValueError('A Coimbatore transaction has no bill number.')
+                      amount = Decimal(row['Item Amt BeforeGST'].replace(',', '').strip() or '0')
+                      quantity = Decimal(row['Sold Qty'].replace(',', '').strip() or '0')
+                      if not amount.is_finite() or not quantity.is_finite():
+                          raise ValueError('A Coimbatore transaction is not numeric.')
+                      sales.append((bill, amount, quantity))
+                      if 'vow' in row['PO No'].casefold():
+                          excluded.add(bill)
+                  if not sales:
                       raise ValueError('No Coimbatore retail transactions were verified.')
+                  included = [line for line in sales if line[0] not in excluded]
+                  retail = sum((value for _, value, _ in included), Decimal(0))
+                  vow = sum((value for bill, value, _ in sales if bill in excluded), Decimal(0))
+                  bills = {bill for bill, _, quantity in included if quantity > 0}
               except Exception as error:
                   print('Coimbatore retail preview stopped (' + type(error).__name__ + ').')
                   raise SystemExit(1) from None
-          print('COIMBATORE_PREVIEW ' + json.dumps({'report_date': str(day), 'retail_revenue_before_gst': str(amount),
-                  'bill_count': len(bills), 'transaction_rows': records,
+          print('COIMBATORE_PREVIEW ' + json.dumps({'report_date': str(day), 'retail_revenue_before_gst': str(retail),
+                  'retail_vow_before_gst': str(vow), 'retail_vow_bills': len(excluded),
+                  'bill_count': len(bills), 'transaction_rows': len(sales), 'included_rows': len(included),
                   'downloaded_at_IST': meta['downloaded_at_IST']}))
           PY
