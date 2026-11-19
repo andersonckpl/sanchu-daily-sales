@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   totals:
-    if: github.event.head_commit.message == 'Retry Coimbatore phone reconciliation with runner Chrome'
+    if: github.event.head_commit.message == 'Retry GoFrugal report load for Coimbatore phone reconciliation'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -186,12 +186,19 @@ jobs:
                   print('Vetbuddy home navigation was interrupted. Retrying with a fresh browser session.')
                   vb.AUTH_SUBMITTED = False
                   hospital = download(vb, collect_vetbuddy)
-              retail = download(gf, collect_gofrugal)
+              try:
+                  retail = download(gf, collect_gofrugal)
+              except gf.StopRun as error:
+                  if not str(error).startswith('Report 3123 not ready after login/session recovery'):
+                      raise
+                  print('GoFrugal report 3123 was not ready after login. Retrying the report in a fresh session.')
+                  gf.AUTH_SUBMITTED = False
+                  retail = download(gf, collect_gofrugal)
               print('COIMBATORE_PHONE_RECONCILIATION ' + json.dumps({
                   'from': str(start), 'to': str(end), 'day': reconcile(hospital, retail, end, end),
                   'mtd': reconcile(hospital, retail, start, end)}))
           except Exception as error:
-              reason = re.search(r'net::ERR_[A-Z_]+|Navigation is interrupted', str(error), re.IGNORECASE)
+              reason = re.search(r'net::ERR_[A-Z_]+|Navigation is interrupted|Report 3123 not ready after login/session recovery', str(error), re.IGNORECASE)
               print('Coimbatore reconciliation stopped (' + type(error).__name__
                     + (': ' + reason.group(0) if reason else '') + ').')
               raise SystemExit(1) from None
