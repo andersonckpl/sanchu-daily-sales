@@ -2,8 +2,8 @@ name: Daily Sales WhatsApp (Green API)
 
 on:
   schedule:
-    # 10:10 IST daily after verified pilot delivery.
-    - cron: '40 4 * * *'
+    - cron: '30 3 * * *' # 09:00 IST after the pilot.
+    - cron: '40 4 20 11 *' # 10:10 IST pilot.
   workflow_dispatch:
 
 permissions:
@@ -27,6 +27,7 @@ jobs:
         id: gate
         env:
           GH_TOKEN: ${{ github.token }}
+          TRIGGER_CRON: ${{ github.event.schedule }}
           GREEN_API_RECIPIENT_NUMBER: ${{ secrets.GREEN_API_RECIPIENT_NUMBER }}
         run: |
           python3 - <<'PY'
@@ -35,8 +36,12 @@ jobs:
           from cloud_delivery_policy import PILOT_DATE, india_now, pilot_verified, send_allowed
 
           now = india_now()
-          delivered = now.date() > PILOT_DATE and pilot_verified(os.environ['GH_TOKEN'])
-          active = send_allowed(now, delivered)
+          cron = os.environ['TRIGGER_CRON']
+          correct_trigger = (not cron or
+                             (now.date() == PILOT_DATE and cron == '40 4 20 11 *') or
+                             (now.date() > PILOT_DATE and cron == '30 3 * * *'))
+          delivered = correct_trigger and now.date() > PILOT_DATE and pilot_verified(os.environ['GH_TOKEN'])
+          active = correct_trigger and send_allowed(now, delivered)
           recipient_set = bool(re.fullmatch(r'[1-9][0-9]{7,14}', os.environ['GREEN_API_RECIPIENT_NUMBER'].strip()))
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
               print('send=' + str(active and recipient_set).lower(), file=output)

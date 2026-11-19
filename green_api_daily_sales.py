@@ -130,8 +130,8 @@ def main():
     credential = setting('GREEN_API_TOKEN', r'[A-Za-z0-9_-]+')
     numbers = recipients()
     is_pilot = delivery_day == PILOT_DATE
-    if is_pilot and len(numbers) != 3:
-        raise DeliveryHold('The pilot requires the primary number and two distinct additional numbers.')
+    if len(numbers) != 3:
+        raise DeliveryHold('Daily Sales requires the primary number and two distinct additional numbers.')
     report_day = delivery_day - timedelta(days=1)
 
     deadline = monotonic() + 8 * 60

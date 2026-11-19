@@ -3,7 +3,7 @@ name: Daily cloud scorecard (no WhatsApp)
 on:
   workflow_dispatch:
   schedule:
-    # 08:00 IST (02:30 UTC), allowing extra preparation time before 10:10 delivery.
+    # 08:00 IST (02:30 UTC), allowing time before WhatsApp delivery.
     - cron: '30 2 * * *'
 
 permissions:

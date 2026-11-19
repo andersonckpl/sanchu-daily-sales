@@ -7,7 +7,8 @@ from zoneinfo import ZoneInfo
 
 PILOT_DATE = date(2026, 11, 20)
 PILOT_TAG = 'daily-sales-whatsapp-pilot-delivered-2026-11-20'
-EARLIEST_TIME = time(10, 10)
+PILOT_TIME = time(10, 10)
+SALES_DELIVERY_TIME = time(9)
 IST = ZoneInfo('Asia/Kolkata')
 REPO = 'andersonckpl/sanchu-daily-sales'
 
@@ -17,9 +18,9 @@ def india_now():
 
 
 def send_allowed(now, pilot_delivered):
-    return now.time() >= EARLIEST_TIME and (
-        now.date() == PILOT_DATE or (now.date() > PILOT_DATE and pilot_delivered)
-    )
+    if now.date() == PILOT_DATE:
+        return now.time() >= PILOT_TIME
+    return now.date() > PILOT_DATE and pilot_delivered and now.time() >= SALES_DELIVERY_TIME
 
 
 def pilot_verified(token):
