@@ -11,6 +11,8 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
+from daily_sales_november_vow import GOFRUGAL_EXCLUSION, VETBUDDY_INVOICES, VOW_ADJUSTMENT_DATE
+
 MONEY = '#,##0.00;(#,##0.00);"–"'
 INTEGER = '#,##0;(#,##0);"–"'
 PERCENT = '0.0%;(0.0%);"–"'
@@ -183,7 +185,29 @@ def parse(vb,gf,master,roles):
         gf_count+=1
     if not gf_count or not seen_ids:raise ValueError('One input contains no Madurai transactions.')
     for k,count in unknown.items():flags.append(['REVIEW','Unmapped item',k,str(count)+' rows retained in Unmapped category. Update master.'])
+    if va <= VOW_ADJUSTMENT_DATE <= vb_end:
+        for bill, expected in VETBUDDY_INVOICES.items():
+            matching = [row for row in records if row['source'] == 'Vetbuddy'
+                        and row['date'] == VOW_ADJUSTMENT_DATE and row['bill'] == bill]
+            if (not matching and expected) or abs(total(matching) - expected) > 0.005:
+                raise ValueError('The 2 November Vetbuddy VOW invoice amounts require review.')
     records = exclude_vow_invoices(records, flags)
+    if ga <= VOW_ADJUSTMENT_DATE <= gb:
+        retail_day = [row for row in records if row['source'] == 'GoFrugal'
+                      and row['date'] == VOW_ADJUSTMENT_DATE]
+        if total(retail_day) < GOFRUGAL_EXCLUSION:
+            raise ValueError('The 2 November Madurai GoFrugal adjustment requires review.')
+        records.append(dict(
+            source='GoFrugal', date=VOW_ADJUSTMENT_DATE, time='', hour=None,
+            client='', bill='', patient='', patient_id='', raw_client='', item='',
+            name='2 November VOW revenue exclusion', category='VOW adjustment',
+            subcategory='Untagged retail sales', broad='VOW adjustment',
+            doctor='Not available', role='Not available', qty=0, revenue=-GOFRUGAL_EXCLUSION,
+            sales=-GOFRUGAL_EXCLUSION, returns=0, discount=0, row=0, visit=False,
+            raw_category='VOW adjustment', raw_doctor='', manual_adjustment=True,
+        ))
+        flags.append(['INFO', 'VOW revenue adjustment', str(VOW_ADJUSTMENT_DATE),
+                      'GoFrugal: 3160.00 before GST excluded as approved. Bill and item quantities were retained.'])
     return records,flags,dict(vb_start=va,vb_end=vb_end,gf_start=ga,gf_end=gb)
 
 
@@ -204,16 +228,18 @@ def is_vow_service(name):
 
 
 def exclude_vow_invoices(records, flags):
-    """Remove complete Madurai Vetbuddy invoice-days from VOW launch onward."""
+    """Exclude known trial invoices and later Vetbuddy VOW invoices."""
     triggers = {}
     for row in records:
-        if (row['source'] == 'Vetbuddy' and row['date'] >= VOW_EXCLUSION_START
-                and is_vow_service(row['name'])):
+        if row['source'] != 'Vetbuddy':
+            continue
+        historical_invoice = (row['date'] == VOW_ADJUSTMENT_DATE and row['bill'] in VETBUDDY_INVOICES)
+        if historical_invoice or (row['date'] >= VOW_EXCLUSION_START and is_vow_service(row['name'])):
             # Include all pets and clients on the invoice; do not key by pet.
             key = (row['date'], row['bill'])
             if not text(row['bill']):
                 raise ValueError('VOW service has no invoice number; cannot safely exclude its invoice.')
-            triggers.setdefault(key, set()).add(text(row['name']))
+            triggers.setdefault(key, set()).add('2 November VOW invoice reconciliation' if historical_invoice else text(row['name']))
     if not triggers:
         return records
     kept, excluded = [], {key: [] for key in triggers}

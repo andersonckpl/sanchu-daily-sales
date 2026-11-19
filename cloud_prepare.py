@@ -112,7 +112,8 @@ def main():
                 shutil.copyfile(image, output / image.name)
                 result.update(status='passed', ready_for_delivery=True, daily=data['daily'],
                               image_sha256=hashlib.sha256(image.read_bytes()).hexdigest(),
-                              image_bytes=image.stat().st_size,
+                              image_bytes=image.stat().st_size, mtd=data['mtd'],
+                              november_vow_adjustment=data['november_vow_adjustment'],
                               service_mapping_check={k: data['service_mapping_check'][k]
                                   for k in ('automatic_services', 'unresolved_qualifying_services')})
         print('Cloud scorecard prepared and validated. No WhatsApp message sent.')

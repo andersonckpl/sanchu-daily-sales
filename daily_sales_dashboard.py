@@ -202,7 +202,7 @@ def build(records,coverage,asof,flags,provenance):
     if unmapped_items:issues.append(str(len(unmapped_items))+' retail item codes need mapping.')
     if fallback:issues.append(str(len(fallback))+' billed services have an unrecognized Plan Category; review mapping.')
     if not aligned:issues.append('Aligned MTD comparison unavailable: both sources must cover '+period(pa,pb)+' and '+period(ca,cb)+'.')
-    if not vb or not gf:issues.append('One source has no transaction lines on this date; review before reporting zero.')
+    if not vb or not any(not r.get('manual_adjustment') for r in gf):issues.append('One source has no transaction lines on this date; review before reporting zero.')
     # Reconcile every revenue section; category/doctor pet counts are not additive.
     assert abs(sum(x['revenue'] for x in categories)-current['hospital_revenue'])<0.011
     assert abs(sum(x['revenue'] for x in retail)-current['retail_revenue'])<0.011
@@ -217,7 +217,8 @@ def build(records,coverage,asof,flags,provenance):
         'issues':issues,'ready_for_delivery':not issues,'sources':provenance,
         'masters':{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in MASTERS.glob('*.csv')},
         'service_mapping_check':service_self_check.report(records,asof,asof),
-        'source_flags':[list(x) for x in flags]}
+        'source_flags':[list(x) for x in flags],
+        'november_vow_adjustment':any(r.get('manual_adjustment') for r in select(records,full_start,asof))}
 
 
 def save_workings(records,data,out):

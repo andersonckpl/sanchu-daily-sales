@@ -91,6 +91,8 @@ def render(data,target):
     y+=21
     y=note('Pet walk-ins count unique pets per day. Categories can overlap. Consultation / Review counts billed units.',y)
     y=note('Boarding/day-care: unique pets billed for those services, not occupancy. Pet Store Bills: GoFrugal sale bills, counted separately.',y)
+    if data.get('november_vow_adjustment'):
+        y=note('November MTD excludes Rs. 5,059 of VOW sales from 02 Nov (Vetbuddy Rs. 1,899 and GoFrugal Rs. 3,160).',y)
     if targets.get('current_monthly') is None:y=note('Monthly revenue target not supplied; target shown as a dash.',y,'#8c6527')
     else:y=note('ADS target = monthly revenue target / calendar days in its month.',y)
     y=note('Required ADS = remaining target after full MTD sales / remaining calendar days ('+str(remaining)+').',y)
