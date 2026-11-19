@@ -280,6 +280,8 @@ def appointment_rule(r):
         return False, 'Retail customer-days; no pet walk-in count', ''
     if not r['visit']:
         return False, 'No positive billed quantity', ''
+    if r['category'] == 'Clinical' and re.sub(r'[^a-z0-9]', '', canonical(r['name'])) == 'onetimepetregistration':
+        return True, 'Registration counts toward overall walk-ins; excluded from Clinical', ''
     return True, 'Billed pet-day; camp, review and add-on-only visits included', r['category']
 
 
