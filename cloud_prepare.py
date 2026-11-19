@@ -19,8 +19,8 @@ from cloud_master_config import decrypt_bundle
 ROOT = Path(__file__).resolve().parent
 
 
-def allowed_day(today):
-    if not START <= today <= END:
+def allowed_day(today, pilot_delivered=False):
+    if not (START <= today <= END or (today > END and pilot_delivered)):
         raise RuntimeError('Cloud preparation is outside the authorized India-time window.')
     return today - timedelta(days=1)
 
@@ -44,7 +44,8 @@ def main():
               'schedule_installed': False, 'raw_reports_uploaded': False}
     stage = 'checking_secrets_and_authorized_dates'
     try:
-        day = allowed_day(datetime.now(ZoneInfo('Asia/Kolkata')).date())
+        pilot_delivered = os.environ.get('SANCHU_CLOUD_PILOT_VERIFIED') == 'true'
+        day = allowed_day(datetime.now(ZoneInfo('Asia/Kolkata')).date(), pilot_delivered)
         result['report_date'] = str(day)
         # Gate on the GitHub Linux test and required credentials before any browser.
         for service in ('VETBUDDY', 'GOFRUGAL'):
@@ -107,7 +108,7 @@ def main():
                     result['image_size'] = list(png.size)
                     png.verify()
                 # Recheck the cutoff after website waits before releasing any image.
-                if allowed_day(datetime.now(ZoneInfo('Asia/Kolkata')).date()) != day:
+                if allowed_day(datetime.now(ZoneInfo('Asia/Kolkata')).date(), pilot_delivered) != day:
                     raise RuntimeError('India date changed during the cloud build.')
                 shutil.copyfile(image, output / image.name)
                 result.update(status='passed', ready_for_delivery=True, daily=data['daily'],

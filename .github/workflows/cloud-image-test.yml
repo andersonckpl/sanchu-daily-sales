@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   schedule:
     # 08:00 IST (02:30 UTC), allowing extra preparation time before 10:10 delivery.
-    - cron: '30 2 15-20 11 *'
+    - cron: '30 2 * * *'
 
 permissions:
   contents: read
@@ -15,22 +15,33 @@ concurrency:
 
 jobs:
   window:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 1
+    timeout-minutes: 2
     outputs:
       active: ${{ steps.guard.outputs.active }}
+      pilot_delivered: ${{ steps.guard.outputs.pilot_delivered }}
     steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          persist-credentials: false
       - id: guard
-        name: Stop work outside the authorized 2026 window
+        name: Check the preparation authorization
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           python3 - <<'PY'
-          from datetime import datetime, date
-          from zoneinfo import ZoneInfo
           import os
-          active = date(2026, 11, 12) <= datetime.now(ZoneInfo('Asia/Kolkata')).date() <= date(2026, 11, 20)
+          from automation_policy import START
+          from cloud_delivery_policy import PILOT_DATE, india_now, pilot_verified
+
+          today = india_now().date()
+          delivered = today > PILOT_DATE and pilot_verified(os.environ['GH_TOKEN'])
+          active = START <= today <= PILOT_DATE or delivered
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
-              output.write('active=' + str(active).lower() + '\n')
-          print('Authorized window active: ' + str(active))
+              print('active=' + str(active).lower(), file=output)
+              print('pilot_delivered=' + str(delivered).lower(), file=output)
+          print('Scorecard preparation authorized: ' + str(active))
           PY
   checks:
     needs: window
@@ -87,6 +98,7 @@ jobs:
       - name: Download fresh sources and build validated image
         env:
           SANCHU_CLOUD_DOWNLOAD_TEST: '1'
+          SANCHU_CLOUD_PILOT_VERIFIED: ${{ needs.window.outputs.pilot_delivered }}
           VETBUDDY_USERNAME: ${{ secrets.VETBUDDY_USERNAME }}
           VETBUDDY_PASSWORD: ${{ secrets.VETBUDDY_PASSWORD }}
           GOFRUGAL_USERNAME: ${{ secrets.GOFRUGAL_USERNAME }}
