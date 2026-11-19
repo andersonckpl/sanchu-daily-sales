@@ -10,11 +10,11 @@ permissions:
 
 jobs:
   totals:
-    if: github.event.head_commit.message == 'Verify Coimbatore November MTD for ADS preview'
+    if: github.event.head_commit.message == 'Retry Coimbatore Vetbuddy MTD validation'
     strategy:
       fail-fast: false
       matrix:
-        source: [vetbuddy, gofrugal]
+        source: [vetbuddy]
     runs-on: ubuntu-24.04
     timeout-minutes: 14
     steps:
@@ -44,6 +44,7 @@ jobs:
           import io
           import json
           import os
+          import re
           from pathlib import Path
           import sys
           from tempfile import TemporaryDirectory
@@ -145,6 +146,8 @@ jobs:
                          'day_net_before_gst': str(total(lambda d,b: d == end and (d,b) not in excluded))}
               print('COIMBATORE_MTD ' + json.dumps(metrics))
           except Exception as error:
-              print('Coimbatore MTD validation stopped (' + type(error).__name__ + ').')
+              diagnostic = re.search(r'net::ERR_[A-Z_]+|Navigation is interrupted|expected label was not unique|label not found', str(error), re.IGNORECASE)
+              print('Coimbatore MTD validation stopped (' + type(error).__name__
+                    + (': ' + diagnostic.group(0) if diagnostic else '') + ').')
               raise SystemExit(1) from None
           PY
