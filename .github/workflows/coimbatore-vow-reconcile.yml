@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   totals:
-    if: github.event.head_commit.message == 'Reconcile Coimbatore VOW phone matches for November'
+    if: github.event.head_commit.message == 'Retry Coimbatore phone reconciliation with runner Chrome'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -21,7 +21,12 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m pip install --disable-pip-version-check -r requirements-cloud.txt
-      - run: python -m playwright install --with-deps chrome
+      - name: Verify installed Chrome
+        run: |
+          if ! command -v google-chrome >/dev/null; then
+            python -m playwright install chrome
+          fi
+          google-chrome --version
       - name: Export and reconcile Coimbatore sales without sending
         env:
           SANCHU_CLOUD_DOWNLOAD_TEST: '1'
