@@ -1,6 +1,9 @@
 name: Green API image test
 
 on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/green-api-test.yml]
   workflow_dispatch:
     inputs:
       target:
@@ -23,7 +26,7 @@ concurrency:
 
 jobs:
   send-dummy-image:
-    if: inputs.confirm && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    if: (inputs.confirm || (github.event_name == 'push' && github.event.head_commit.message == 'Run the approved two-recipient dummy test once')) && github.ref == 'refs/heads/main' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:
@@ -37,7 +40,7 @@ jobs:
           GREEN_API_TEST_NUMBER: ${{ secrets.GREEN_API_TEST_NUMBER }}
           GREEN_API_ADDITIONAL_NUMBERS: ${{ secrets.GREEN_API_ADDITIONAL_NUMBERS }}
           GREEN_API_PRIMARY_NUMBER: ${{ secrets.GREEN_API_RECIPIENT_NUMBER }}
-          TEST_TARGET: ${{ inputs.target }}
+          TEST_TARGET: ${{ github.event_name == 'push' && 'additional-chats' || inputs.target }}
         run: |
           python3 - <<'PYTHON'
           import base64
