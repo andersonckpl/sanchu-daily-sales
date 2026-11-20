@@ -7,7 +7,8 @@ from time import monotonic, sleep
 
 from cloud_delivery_policy import PILOT_DATE, india_now, pilot_verified
 from green_api_daily_sales import (
-    DeliveryHold, PHONE_PATTERN, create_tag, endpoint, green_request, recipients, setting,
+    DeliveryHold, GITHUB_TOKEN_PATTERN, PHONE_PATTERN, create_tag, endpoint,
+    green_request, recipients, setting,
 )
 from runo_daily.mac_download import fetch
 
@@ -18,7 +19,7 @@ XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 def main():
     check_only = os.environ.get('RUNO_CHECK_ONLY') == 'true'
     now = india_now()
-    token = setting('GH_TOKEN', r'[A-Za-z0-9_-]+')
+    token = setting('GH_TOKEN', GITHUB_TOKEN_PATTERN)
     if not check_only and (
         now.date() <= PILOT_DATE or now.time() < RUNO_SEND_TIME or not pilot_verified(token)
     ):

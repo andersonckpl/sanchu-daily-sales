@@ -15,6 +15,8 @@ import github_scorecard as scorecard
 from cloud_delivery_policy import PILOT_DATE, PILOT_TAG, india_now, pilot_verified, send_allowed
 
 PHONE_PATTERN = r'[1-9][0-9]{7,14}'
+# Treat GitHub installation tokens as opaque HTTP Bearer credentials.
+GITHUB_TOKEN_PATTERN = r'[A-Za-z0-9._~+/-]+=*'
 
 
 class DeliveryHold(RuntimeError):
@@ -118,7 +120,7 @@ def verify_pilot_receipts(url, outgoing):
 def main():
     now = india_now()
     delivery_day = now.date()
-    token = setting('GH_TOKEN', r'[A-Za-z0-9_-]+')
+    token = setting('GH_TOKEN', GITHUB_TOKEN_PATTERN)
     delivered = delivery_day > PILOT_DATE and pilot_verified(token)
     if not send_allowed(now, delivered):
         print('Outside the authorized delivery window.')
