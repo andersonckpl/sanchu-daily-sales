@@ -15,7 +15,9 @@ from types import SimpleNamespace
 from zipfile import ZIP_STORED, ZipFile
 from zoneinfo import ZoneInfo
 
+import daily_sales_rules as rules
 from openpyxl import load_workbook
+import service_self_check
 
 from . import sales_core as sales
 
@@ -80,8 +82,8 @@ def download_month(root, start, end):
 
 
 def parse_month(hospital, retail, masters, start, end):
-    master = sales.read_master(masters / "item_master.csv")
-    roles = sales.roles_file(masters / "doctor_master.csv")
+    master = rules.read_master(masters / "item_master.csv")
+    roles = rules.roles_file(masters / "doctor_master.csv")
     records = []
     flags = []
     names = [retail.name]
@@ -89,7 +91,7 @@ def parse_month(hospital, retail, masters, start, end):
     for index, (path, first, last) in enumerate(hospital):
         if first != cursor:
             raise ValueError("Vetbuddy exports have a gap or overlap.")
-        parsed, issues, coverage = sales.parse(path, retail, master, roles)
+        parsed, issues, coverage = rules.parse(path, retail, master, roles)
         if (coverage["vb_start"], coverage["vb_end"],
                 coverage["gf_start"], coverage["gf_end"]) != (first, last, start, end):
             raise ValueError("Source export dates differ from the requested period.")
@@ -98,24 +100,26 @@ def parse_month(hospital, retail, masters, start, end):
                 row["source_file"] = path.name
                 records.append(row)
             elif index == 0:
-                row["source_file"] = retail.name
+                row["source_file"] = "Approved Daily Sales adjustment" if row.get("manual_adjustment") else retail.name
                 records.append(row)
         flags.extend(issues)
         names.append(path.name)
         cursor = last + DAY
     if cursor != end + DAY:
         raise ValueError("Vetbuddy exports do not cover the requested end date.")
-    sales.enrich(records, masters / "service_master.csv", flags)
     return records, [list(item) for item in dict.fromkeys(map(tuple, flags))], names
 
 
-def build_workbook(target, periods_to_compare, months, reference, mode):
+def build_workbook(target, periods_to_compare, months, masters, reference, mode):
     ps, pe, cs, ce = periods_to_compare
     previous, previous_flags, previous_files = months[ps]
     current, current_flags, current_files = months[cs]
-    records = previous + current
+    records = [row.copy() for row in previous + current]
+    flags = list(dict.fromkeys(map(tuple, previous_flags + current_flags)))
+    rules.enrich(records, masters / "service_master.csv", flags)
+    service_self_check.resolve(records, flags)
     source_window = dict(vb_start=ps, vb_end=ce, gf_start=ps, gf_end=ce)
-    spec = sales.generate(records, previous_flags + current_flags, source_window,
+    spec = sales.generate(records, flags, source_window,
                           ce, mode, previous_files + current_files, reference,
                           periods=periods_to_compare)
     selected = ([row for row in previous if ps <= row["date"] <= pe]
@@ -200,9 +204,9 @@ def main():
             hospital, retail = download_month(root, start, end)
             months[start] = parse_month(hospital, retail, masters, start, end)
 
-        build_workbook(root / LAST_MONTH, closed, months, reference, "last_month")
+        build_workbook(root / LAST_MONTH, closed, months, masters, reference, "last_month")
         if mtd:
-            build_workbook(root / MTD, mtd, months, reference, "mtd")
+            build_workbook(root / MTD, mtd, months, masters, reference, "mtd")
         else:
             build_empty_mtd(root / MTD, today)
         if datetime.now(IST).date() != today:
