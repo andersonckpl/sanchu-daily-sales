@@ -322,6 +322,26 @@ def category_visits(rows):
     return visits(rows)
 
 
+UNIT_ABV_TRACKING_ITEMS = frozenset({
+    'prescriptionrx', 'prescriptionvow', 'prescriptionrxvow',
+    'groomingprehealthcheckup', 'diagnosticconsentform',
+    'diagnosticconsentdeclarationform',
+})
+
+
+def is_zero_value_line(row):
+    return row['revenue'] == 0 and row['sales'] == 0 and row['returns'] == 0
+
+
+def is_unit_abv_tracking_line(row):
+    name = re.sub(r'[^a-z0-9]', '', canonical(row['name']))
+    return name in UNIT_ABV_TRACKING_ITEMS and is_zero_value_line(row)
+
+
+def unit_abv_rows(vetbuddy_rows):
+    return [row for row in vetbuddy_rows if not is_unit_abv_tracking_line(row)]
+
+
 def pet_day(r):
     """One Client ID + normalized pet name per calendar date; not per invoice."""
     client = canonical(r.get('raw_client') or r.get('client'))

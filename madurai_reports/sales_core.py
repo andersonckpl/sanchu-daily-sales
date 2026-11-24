@@ -1,11 +1,14 @@
 """Excel presentation for the shared Madurai Daily Sales rules."""
 import calendar
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date, timedelta
 
 from daily_sales_dashboard import is_daycare, summary
-from daily_sales_rules import days, metrics, month_before, pet_day, previous_range, total, visits
+from daily_sales_rules import (
+    days, is_unit_abv_tracking_line, is_zero_value_line, metrics, month_before,
+    pet_day, previous_range, total, visits,
+)
 
 MONEY = '#,##0.00;(#,##0.00);"–"'
 INTEGER = '#,##0;(#,##0);"–"'
@@ -49,17 +52,19 @@ def generate(records,flags,coverage,asof,mode,source_files,reference,*,periods=N
         row=5+len(dashboard);dashboard.append([label,a,b,f'=C{row}-B{row}',f'=IF(B{row}=0,"",D{row}/B{row})']);return row
     add('Combined revenue',previous_summary['revenue'],current_summary['revenue']);add('ADS — combined / calendar days',previous_summary['revenue']/previous_days,current_summary['revenue']/current_days)
     add('Hospital revenue',previous_summary['hospital_revenue'],current_summary['hospital_revenue']);add('Hospital walk-ins (unique pet-days)',pwalk,cwalk)
-    add('Hospital ABV / unique pet-day','=IF(B8=0,"",B7/B8)','=IF(C8=0,"",C7/C8)')
+    add('Hospital ABV / eligible pet-day','=IF(B22=0,"",B7/B22)','=IF(C22=0,"",C7/C22)')
     add('Hospital unique customer-days',pmet[1],cmet[1]);add('PBI-style service quantity (diagnostic)',sum(r['service_walkins'] for r in pv),sum(r['service_walkins'] for r in cv));add('Hospital bills',pmet[3],cmet[3])
     add('GoFrugal revenue',previous_summary['retail_revenue'],current_summary['retail_revenue']);add('GoFrugal customer-days',visits(pg),visits(cg))
     add('GoFrugal ABV / customer-day','=IF(B14=0,"",B13/B14)','=IF(C14=0,"",C13/C14)')
     add('GoFrugal bills',metrics(pg)[3],metrics(cg)[3]);add('Clinical + Vaccination (unique)',visits([r for r in pv if r['walkin_category'] in ('Clinical','Vaccination')]),visits([r for r in cv if r['walkin_category'] in ('Clinical','Vaccination')]))
     add('All billed pet-days (incl. add-ons)',len({pet_day(r) for r in pv if r['visit']}),len({pet_day(r) for r in cv if r['visit']}))
-    add('Hospital ABV / unique customer-day','=IF(B10=0,"",B7/B10)','=IF(C10=0,"",C7/C10)')
+    add('Hospital ABV / eligible customer-day','=IF(B23=0,"",B7/B23)','=IF(C23=0,"",C7/C23)')
     add('Clinical walk-ins (unique pets)',visits([r for r in pv if r['walkin_category']=='Clinical']),visits([r for r in cv if r['walkin_category']=='Clinical']))
     add('Vaccination walk-ins (unique pets)',visits([r for r in pv if r['walkin_category']=='Vaccination']),visits([r for r in cv if r['walkin_category']=='Vaccination']))
+    add('Unit ABV eligible pet-days',previous_summary['hospital_abv_pet_days'],current_summary['hospital_abv_pet_days'])
+    add('Unit ABV eligible customer-days',previous_summary['hospital_abv_customer_days'],current_summary['hospital_abv_customer_days'])
     ds=table('Dashboard',f'Madurai {period_label} business review',['Metric',f'{ps:%d %b}–{pe:%d %b %Y}',f'{cs:%d %b}–{ce:%d %b %Y}','Change','Change %'],dashboard,{1:'money',2:'money',3:'money',4:'percent'},{0:47,1:23,2:23,3:20,4:15})
-    ds['integer_rows']=[8,10,11,12,14,16,17,18,20,21]
+    ds['integer_rows']=[8,10,11,12,14,16,17,18,20,21,22,23]
     ds['footnote']='Walk-ins count all positive billed pet-days, including camp/free, review and add-on-only visits. Client ID + normalized pet name identifies each pet. Clinical + Vaccination is a union, not a sum. Retail remains customer-days. One Time Pet Registration counts toward overall walk-ins and is excluded from Clinical walk-ins.'
     if mode == 'mtd' and previous_days < current_days:
         _, _, _, aligned_end = previous_range(asof)
@@ -120,6 +125,7 @@ def generate(records,flags,coverage,asof,mode,source_files,reference,*,periods=N
         table(name,title,[{'category':'Category','subcategory':'Subcategory','item':'Item code','name':'Item / service'}[x] for x in keys]+['Previous quantity','Current quantity','Quantity change','Qty change %','Previous revenue','Current revenue','Previous walk-ins','Current walk-ins'],rows,{k:'quantity',k+1:'quantity',k+2:'quantity',k+3:'percent',k+4:'money',k+5:'money',k+6:'integer',k+7:'integer'},{**{i:25 for i in range(k)},k-1:48,**{i:23 for i in range(k,k+8)}},note+' Quantities are source quantities; add-on services remain visible. GoFrugal exports do not identify a salesperson.')
     # Precompute daily totals, including declared zero-sales days.
     daily={d:(select(d,d,'Vetbuddy'),select(d,d,'GoFrugal')) for d in days(start,end)}
+    daily_abv={d:summary(a)['hospital_abv'] for d,(a,_) in daily.items()}
     dvalue={d:(total(a+b),total(a),visits(a),metrics(a)[1],visits(b)) for d,(a,b) in daily.items()}
     rows=[]
     for day in range(1,max(previous_days,current_days)+1):
@@ -141,20 +147,15 @@ def generate(records,flags,coverage,asof,mode,source_files,reference,*,periods=N
     last_sunday=asof-timedelta(days=(asof.weekday()+1)%7);last_monday=last_sunday-timedelta(days=6)
     headers=['Weekday']+[(('Last Week' if i==0 else 'Week -'+str(i))+'\n'+(last_monday-timedelta(days=7*i)).strftime('%d %b')+'–'+(last_sunday-timedelta(days=7*i)).strftime('%d %b %Y')) for i in range(21)]
     sw=new('Weekly comparison','Weekday comparison across 21 complete weeks',f'As of {asof:%d %b %Y}. Last Week = {last_monday:%d %b}–{last_sunday:%d %b %Y}. Blank = outside common export coverage; zero = observed no activity.')
-    for metric,title in [('rev','Total revenue — Vetbuddy + GoFrugal; rupees/day'),('abv','ABV — hospital revenue / unique pet-days; rupees/pet-day'),('walk','Walk-ins — unique hospital pets per day')]:
+    for metric,title in [('rev','Total revenue — Vetbuddy + GoFrugal; rupees/day'),('abv','ABV — hospital revenue / eligible pet-days; rupees/pet-day'),('walk','Walk-ins — unique hospital pets per day')]:
         rows=[]
         for weekday in range(7):
             out=[calendar.day_name[weekday]]
             for i in range(21):
                 d=last_monday-timedelta(days=7*i)+timedelta(days=weekday);v=dvalue.get(d)
-                out.append(None if v is None else v[0] if metric=='rev' else v[2] if metric=='walk' else (v[1]/v[2] if v[2] else None))
+                out.append(None if v is None else v[0] if metric=='rev' else v[2] if metric=='walk' else daily_abv[d])
             rows.append(out)
-        b=block(sw,title,headers,rows,{i:'integer' if metric=='walk' else 'money' for i in range(1,22)},{0:18,**{i:21 for i in range(1,22)}})
-        if metric=='abv':
-            for j in range(1,22):
-                for k in range(7):
-                    d=last_monday-timedelta(days=7*(j-1))+timedelta(days=k);v=dvalue.get(d)
-                    if v: b['rows'][k][j]=f'=IF({col(j+1)}{b["start"]+12+k}=0,"",{v[1]}/{col(j+1)}{b["start"]+12+k})'
+        block(sw,title,headers,rows,{i:'integer' if metric=='walk' else 'money' for i in range(1,22)},{0:18,**{i:21 for i in range(1,22)}})
     # Weekday MTD averages have explicit exposure counts.
     rows=[]
     for wd in range(7):
@@ -163,9 +164,12 @@ def generate(records,flags,coverage,asof,mode,source_files,reference,*,periods=N
         rows.append([calendar.day_name[wd],len(aa),len(bb),ar,br,f'=IF(B{row}=0,"",D{row}/B{row})',f'=IF(C{row}=0,"",E{row}/C{row})',av,bv,f'=IF(B{row}=0,"",H{row}/B{row})',f'=IF(C{row}=0,"",I{row}/C{row})'])
     table('Weekday pattern',f'{period_label} weekday averages and exposure',['Weekday','Previous days','Current days','Previous revenue total','Current revenue total','Previous revenue/day','Current revenue/day','Previous pet walk-ins','Current pet walk-ins','Previous pets/day','Current pets/day'],rows,{3:'money',4:'money',5:'money',6:'money',9:'decimal',10:'decimal'})
     first={}
+    first_abv={}
     for r in select(start,end,'Vetbuddy'):
         if r['appointment_eligible']:
             key=pet_day(r);first[key]=min(first.get(key,'99:99:99'),r['time'])
+            if not is_unit_abv_tracking_line(r):
+                first_abv[key]=min(first_abv.get(key,'99:99:99'),r['time'])
     month_periods=[];m=start.replace(day=1)
     while m<=end:
         last=m.replace(day=calendar.monthrange(m.year,m.month)[1]);a=max(m,start);b=min(last,end)
@@ -176,45 +180,49 @@ def generate(records,flags,coverage,asof,mode,source_files,reference,*,periods=N
     month_metrics=[]
     for a,b,_ in month_periods:
         v=select(a,b,'Vetbuddy');g=select(a,b,'GoFrugal');vm=metrics(v)
-        month_metrics.append([(b-a).days+1,total(v),total(g),None,visits(v),vm[1],sum(r['service_walkins'] for r in v),visits(g),None,None,None,sum(r['extra_anchor'] for r in v)])
+        abv=summary(v)
+        month_metrics.append([(b-a).days+1,total(v),total(g),None,visits(v),vm[1],sum(r['service_walkins'] for r in v),visits(g),None,None,None,sum(r['extra_anchor'] for r in v),abv['hospital_abv_pet_days'],abv['hospital_abv_customer_days']])
     labels=['Calendar days','Hospital revenue','GoFrugal revenue','Combined revenue','Hospital walk-ins (unique pet-days)','Hospital unique customer-days','PBI-style service quantity (diagnostic)','GoFrugal customer-days','Hospital ABV / unique pet-day','Hospital ABV / customer-day','Combined ADS','Extra PBI quantity (diagnostic)']
+    labels.extend(['Unit ABV eligible pet-days','Unit ABV eligible customer-days'])
     for i,label in enumerate(labels):
         row=5+i;values=[label]
         for j,mm in enumerate(month_metrics,2):
             C=col(j)
-            formulas={3:f'={C}6+{C}7',8:f'=IF({C}9=0,"",{C}6/{C}9)',9:f'=IF({C}10=0,"",{C}6/{C}10)',10:f'={C}8/{C}5'}
+            formulas={3:f'={C}6+{C}7',8:f'=IF({C}17=0,"",{C}6/{C}17)',9:f'=IF({C}18=0,"",{C}6/{C}18)',10:f'={C}8/{C}5'}
             values.append(formulas.get(i,mm[i]))
         mrows.append(values)
     block(mh,'',mheaders,mrows,{i:'money' for i in range(1,len(months)+1)},{0:43,**{i:23 for i in range(1,len(months)+1)}})
-    mh['integer_rows']=[5,9,10,11,12,16]
+    mh['integer_rows']=[5,9,10,11,12,16,17,18]
     for label,categories in [('Clinical unique pet-days',('Clinical',)),('Vaccination unique pet-days',('Vaccination',)),('Clinical + Vaccination (union)',('Clinical','Vaccination'))]:
         mrows.append([label]+[visits([r for r in select(a,b,'Vetbuddy') if r['walkin_category'] in categories]) for a,b,_ in month_periods])
         mh['integer_rows'].append(4+len(mrows))
     # Hourly views: same hours down rows and periods across columns; all bases explicit.
     def hourly_sheet(name,title,periods):
         desc=f'Vetbuddy only | Billing dates {periods[0][0]:%d %b %Y}–{periods[-1][1]:%d %b %Y}. Each column shows its exact dates and calendar-day denominator. Billing time is not arrival time.'
-        s=new(name,title,desc);s['footnote']='Vetbuddy billing time only. Pets are deduplicated per date; each pet-day is assigned to its first positive billed line hour. Billing time is not arrival time.'
+        s=new(name,title,desc);s['footnote']='Vetbuddy billing time only. Pets are deduplicated per date; each pet-day is assigned to its first positive billed line hour. ABV uses the first eligible billed line after removing approved zero-value tracking items.'
         hs=['Billing hour']+[f'{label}\n{a:%d %b}–{b:%d %b %Y}\n{(b-a).days+1} calendar days' for a,b,label in periods];cache=[]
         for a,b,_ in periods:
             vv=select(a,b,'Vetbuddy');rr=[]
             for hour in range(24):
                 lines=[r for r in vv if r['hour']==hour];cnt=sum(a<=d<=b and int(t[:2])==hour for key,t in first.items() for d in [key[-1]])
-                rr.append((total(lines),cnt,cnt))
+                abv_count=sum(a<=key[-1]<=b and int(t[:2])==hour for key,t in first_abv.items())
+                rr.append((total(lines),cnt,abv_count))
             cache.append(rr)
         revenue_block=None;count_block=None
-        for which,title in [(0,'Revenue — SUM in each billing hour (rupees)'),(1,'Walk-ins — unique pets, first bill per pet-day'),(2,'ABV — hourly revenue / first-billed pet-days'),(3,'Unique first-billed pet-days — mean per day')]:
+        for which,title in [(0,'Revenue — SUM in each billing hour (rupees)'),(1,'Walk-ins — unique pets, first bill per pet-day'),(4,'Unit ABV eligible pet-days by first eligible billing hour'),(2,'ABV — hourly revenue / eligible pet-days'),(3,'Unique first-billed pet-days — mean per day')]:
             rows=[]
             for h in range(24):
                 vals=[f'{h:02d}:00–{h:02d}:59']
                 for j,(a,b,_) in enumerate(periods):
                     if which==0:v=cache[j][h][0]
                     elif which==1:v=cache[j][h][1]
+                    elif which==4:v=cache[j][h][2]
                     elif which==2:
                         C=col(j+2);v=f'=IF({C}{count_block["start"]+1+h}=0,"",{C}{revenue_block["start"]+1+h}/{C}{count_block["start"]+1+h})'
-                    else:v=cache[j][h][2]/((b-a).days+1)
+                    else:v=cache[j][h][1]/((b-a).days+1)
                     vals.append(v)
                 rows.append(vals)
-            bb=block(s,title,hs,rows,{i:'integer' if which==1 else 'decimal' if which==3 else 'money' for i in range(1,len(periods)+1)},{0:22,**{i:24 for i in range(1,len(periods)+1)}})
+            bb=block(s,title,hs,rows,{i:'integer' if which in (1,4) else 'decimal' if which==3 else 'money' for i in range(1,len(periods)+1)},{0:22,**{i:24 for i in range(1,len(periods)+1)}})
             totalrow=['All hours']
             for j in range(2,len(periods)+2):
                 C=col(j)
@@ -223,7 +231,7 @@ def generate(records,flags,coverage,asof,mode,source_files,reference,*,periods=N
                 totalrow.append(val)
             bb['rows'].append(totalrow)
             if which==0:revenue_block=bb
-            if which==1:count_block=bb
+            if which==4:count_block=bb
         return s
     hourly_sheet('Hourly MTD',f'Hourly {period_label} — exact comparison periods',[(ps,pe,ps.strftime('%b %Y')+' '+period_label),(cs,ce,cs.strftime('%b %Y')+' '+period_label)])
     hourly_sheet('Hourly history','Hourly history — months side by side',month_periods)
@@ -292,6 +300,16 @@ def generate(records,flags,coverage,asof,mode,source_files,reference,*,periods=N
     for label,actual,expected in [('Previous category revenue',sum(r[2] for r in cat['blocks'][0]['rows']),total(prior)),('Current category revenue',sum(r[3] for r in cat['blocks'][0]['rows']),total(current))]:
         if abs(actual-expected)>.005:raise ValueError(label+' failed to reconcile')
         checks.append(['PASS',label,'Difference '+format(actual-expected,'.2f')])
+    checks.append(['INFO','Unit ABV eligibility','Approved zero-value tracking lines are removed before pet-day or customer-day deduplication. Revenue and headline walk-ins use their existing definitions.'])
+    def other_zero_items(rows):
+        return Counter(r['name'] for r in rows if r['appointment_eligible']
+                       and is_zero_value_line(r) and not is_unit_abv_tracking_line(r))
+
+    previous_zero, current_zero = other_zero_items(pv), other_zero_items(cv)
+    for item in sorted(previous_zero.keys() | current_zero.keys(),
+                       key=lambda item: (-current_zero[item], -previous_zero[item], item)):
+        checks.append(['REVIEW', 'Zero-value Vetbuddy item / '+item,
+                       f'{previous_zero[item]} previous period lines and {current_zero[item]} current period lines. Retained in the ABV calculation pending review.'])
     checks += [[f[0],f[1]+' / '+str(f[2]),f[3]] for f in flags]
     table('Checks and definitions','Checks, coverage and definitions',['Status','Check','Detail'],checks,widths={0:15,1:48,2:120},subtitle=f'Common source coverage: {start:%d %b %Y}–{end:%d %b %Y}. Requested cutoff: {asof:%d %b %Y}.')
     petrows=[]

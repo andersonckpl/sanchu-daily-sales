@@ -72,8 +72,11 @@ def select(records,start,end,source=None):
 def summary(rows):
     vb=[r for r in rows if r['source']=='Vetbuddy'];gf=[r for r in rows if r['source']=='GoFrugal']
     pets=rules.visits(vb)
+    abv_rows=rules.unit_abv_rows(vb)
+    abv_pets=rules.visits(abv_rows)
     return {'revenue':rules.total(rows),'hospital_revenue':rules.total(vb),'retail_revenue':rules.total(gf),
-        'walkins':pets,'hospital_abv':ratio(rules.total(vb),pets)}
+        'walkins':pets,'hospital_abv':ratio(rules.total(vb),abv_pets),
+        'hospital_abv_pet_days':abv_pets,'hospital_abv_customer_days':rules.metrics(abv_rows)[1]}
 
 
 def covered(coverage,start,end):
