@@ -91,10 +91,14 @@ def download_time(path,source,start,end):
     return None # Do not substitute upload/file modification time for download time.
 
 
+def is_daycare(row):
+    subcategory = rules.canonical(row['pbi_sub'] or row['subcategory'])
+    return ''.join(ch for ch in subcategory if ch.isalnum()).startswith('daycare')
+
+
 def day_score(rows):
     value=summary(rows);vb=[r for r in rows if r['source']=='Vetbuddy'];gf=[r for r in rows if r['source']=='GoFrugal']
     def pet_count(predicate):return rules.visits([r for r in vb if predicate(r)])
-    def daycare(r):return ''.join(ch for ch in rules.canonical(r['pbi_sub'] or r['subcategory']) if ch.isalnum()).startswith('daycare')
     consultation_subcategories = {'consultation', 'review', 'night consultation', 'review night', 'night review'}
     consultations = sum(
         r['qty'] for r in vb
@@ -107,8 +111,8 @@ def day_score(rows):
         clinical=pet_count(lambda r:r['walkin_category']=='Clinical'),
         vaccination=pet_count(lambda r:r['walkin_category']=='Vaccination'),
         grooming=pet_count(lambda r:r['walkin_category']=='Saloon'),
-        boarding=pet_count(lambda r:r['walkin_category']=='Boarding' and not daycare(r)),
-        daycare=pet_count(lambda r:r['walkin_category']=='Boarding' and daycare(r)),
+        boarding=pet_count(lambda r:r['walkin_category']=='Boarding' and not is_daycare(r)),
+        daycare=pet_count(lambda r:r['walkin_category']=='Boarding' and is_daycare(r)),
         night=pet_count(lambda r:r['walkin_category']=='Clinical' and rules.canonical(r['pbi_sub'] or r['subcategory'])=='night consultation'),
         pet_store_bills=len({(r['bill'],r['date']) for r in gf if r['visit']}))
     return value

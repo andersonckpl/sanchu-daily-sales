@@ -4,7 +4,7 @@ import re
 from collections import defaultdict
 from datetime import date, timedelta
 
-from daily_sales_dashboard import summary
+from daily_sales_dashboard import is_daycare, summary
 from daily_sales_rules import days, metrics, month_before, pet_day, previous_range, total, visits
 
 MONEY = '#,##0.00;(#,##0.00);"–"'
@@ -75,23 +75,35 @@ def generate(records,flags,coverage,asof,mode,source_files,reference,*,periods=N
                          f'{cs:%d %b}–{aligned_end:%d %b %Y}'],
                         aligned_rows, {1:'money',2:'money'})
         ds['integer_rows'].append(section['start'] + 3)
+    def category_key(row, field):
+        category = row[field]
+        if row['source'] == 'Vetbuddy' and category == 'Boarding' and is_daycare(row):
+            category = 'Day-Care'
+        return row['source'], category
+
     def comparison(name,keys,title,source=None,role=None):
         rr=[r for r in prior+current if (not source or r['source']==source) and (not role or (r['role']=='Doctor')==role)]
         # role=False is handled explicitly by caller through the staff source list.
         if name=='Staff and unassigned':rr=[r for r in rr if r['role']!='Doctor']
-        keys_seen={tuple(r[k] for k in keys) for r in rr};out=[];k=len(keys)
-        if name=='Categories':keys_seen|={('Vetbuddy',r['walkin_category']) for r in rr if r['walkin_category']}
+        def revenue_key(row):
+            return category_key(row, 'category') if name == 'Categories' else tuple(row[k] for k in keys)
+
+        keys_seen={revenue_key(r) for r in rr};out=[];k=len(keys)
+        if name=='Categories':keys_seen|={category_key(r, 'walkin_category') for r in rr if r['walkin_category']}
         for key in keys_seen:
-            a=[r for r in rr if ps<=r['date']<=pe and tuple(r[t] for t in keys)==key];b=[r for r in rr if cs<=r['date']<=ce and tuple(r[t] for t in keys)==key]
-            ac=[r for r in rr if ps<=r['date']<=pe and r['source']=='Vetbuddy' and r['walkin_category']==key[1]] if name=='Categories' and key[0]=='Vetbuddy' else a
-            bc=[r for r in rr if cs<=r['date']<=ce and r['source']=='Vetbuddy' and r['walkin_category']==key[1]] if name=='Categories' and key[0]=='Vetbuddy' else b
+            a=[r for r in rr if ps<=r['date']<=pe and revenue_key(r)==key];b=[r for r in rr if cs<=r['date']<=ce and revenue_key(r)==key]
+            ac=[r for r in pv if category_key(r, 'walkin_category')==key] if name=='Categories' and key[0]=='Vetbuddy' else a
+            bc=[r for r in cv if category_key(r, 'walkin_category')==key] if name=='Categories' and key[0]=='Vetbuddy' else b
             out.append((key,total(a),total(b),visits(ac),visits(bc)))
         out.sort(key=lambda x:x[2]-x[1]);rows=[]
         for key,a,b,av,bv in out:
             row=5+len(rows);A=lambda j:col(j+1)
             rows.append(list(key)+[a,b,f'={A(k+1)}{row}-{A(k)}{row}',f'=IF({A(k)}{row}=0,"",{A(k+2)}{row}/{A(k)}{row})',av,bv,f'=IF({A(k+4)}{row}=0,"",{A(k)}{row}/{A(k+4)}{row})',f'=IF({A(k+5)}{row}=0,"",{A(k+1)}{row}/{A(k+5)}{row})'])
         labels={'source':'Source','category':'Category','doctor':'Attributed person','role':'Role'}
-        return table(name,title,[labels.get(x,x) for x in keys]+['Previous revenue','Current revenue','Change','Change %','Previous walk-ins','Current walk-ins','Previous ABV','Current ABV'],rows,{**{i:'money' for i in [k,k+1,k+2,k+6,k+7]},k+3:'percent',k+4:'integer',k+5:'integer'},{**{i:28 for i in range(k)},**{i:23 for i in range(k,k+8)}},note+' Hospital walk-ins = all positive billed pets, deduplicated by Client ID + pet name + date within each source Plan Category group. Revenue retains the raw Plan Category mapping. A pet can appear in multiple categories or people; hospital totals are deduplicated independently. Retail counts = customer-days.')
+        category_note = (' Boarding and Day-Care use the Daily Sales subcategory split for revenue and walk-ins.'
+                         ' Clinical walk-ins are unique pet-days. Daily Sales consultation/review is billed units.'
+                         if name == 'Categories' else '')
+        return table(name,title,[labels.get(x,x) for x in keys]+['Previous revenue','Current revenue','Change','Change %','Previous walk-ins','Current walk-ins','Previous ABV','Current ABV'],rows,{**{i:'money' for i in [k,k+1,k+2,k+6,k+7]},k+3:'percent',k+4:'integer',k+5:'integer'},{**{i:28 for i in range(k)},**{i:23 for i in range(k,k+8)}},note+' Hospital walk-ins count positive billed pets once per client, pet and date within each group. Revenue uses the source Plan Category.'+category_note+' A pet can appear in multiple groups. Retail counts are customer-days.')
     cat=comparison('Categories',['source','category'],'Category revenue and unique pet walk-ins')
     comparison('Doctors',['doctor'],'Doctor-attributed revenue and ABV per pet-day','Vetbuddy',True)
     comparison('Staff and unassigned',['role','doctor'],'Staff and unassigned attribution','Vetbuddy')
