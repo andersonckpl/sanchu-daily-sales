@@ -1,0 +1,83 @@
+name: Runo all units - 23 November 2026
+
+on:
+  push:
+    branches: [one-time-runo-all-20261123]
+    paths: [.github/workflows/runo-all-units-20261123.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  aggregate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Aggregate call logs without exporting call records
+        env:
+          RUNO_API_KEY: ${{ secrets.RUNO_API_KEY }}
+        run: |
+          python - <<'PY'
+          from collections import Counter, defaultdict
+          from datetime import date, datetime, timedelta
+          import json
+          import os
+          from pathlib import Path
+          from runo_daily.api_check import IST, get, users_map
+          from runo_daily.reference_check import fetch_rows
+          from runo_daily.cloud_build import phone_calls
+          from runo_daily.analysis_engine import analyze
+
+          day = date(2026, 11, 23)
+          key = os.environ['RUNO_API_KEY']
+          users = users_map(get('/user', key))
+          fetched = fetch_rows(day, users, lambda path, params: get(path, key, params), include_phones=True)
+          rows, excluded = phone_calls(fetched)
+          calls = []
+          for row in rows:
+              unit = ' '.join(row['name'].split())
+              start = datetime.fromtimestamp(row['start'], IST).replace(tzinfo=None)
+              calls.append({'id': row['id'], 'group': unit, 'caller_id': row['caller'],
+                            'customer': row['customer'], 'start': start,
+                            'end': start + timedelta(seconds=row['duration']),
+                            'seconds': row['duration'], 'type': row['type'], 'tag': row['tag']})
+          day_calls, missed = analyze(calls, day)
+          assert len(day_calls) == len(rows)
+          units = defaultdict(Counter)
+          hours = defaultdict(Counter)
+          for call in day_calls:
+              row = units[call['group']]
+              row['calls'] += 1
+              row[call['type']] += 1
+              row['answered_inbound'] += call['type'] == 'incoming' and call['tag'] == 'answered'
+          for item in missed:
+              call = item['missed']
+              row = units[call['group']]
+              hour = hours[call['group']][call['start'].hour] + 1
+              hours[call['group']][call['start'].hour] = hour
+              row['overlap'] += item['overlap'] is not None
+              row['attempted'] += item['first'] is not None
+              row['connected'] += item['connected'] is not None
+              row['missing_customer_number'] += not call['customer']
+              row['bucket:' + (item['bucket'] or 'No callback')] += 1
+          assert sum(row['calls'] for row in units.values()) == len(rows)
+          assert sum(row['missed'] for row in units.values()) == len(missed)
+          assert all(sum(hours[name].values()) == row['missed'] for name, row in units.items())
+          result = dict(date=str(day), normalized_calls=len(rows), excluded_untyped=excluded,
+                        units=units, missed_hours=hours,
+                        runo_users_with_no_calls=len(set(users) - {c['caller_id'] for c in day_calls}))
+          Path('runo-all-units-2026-11-23.json').write_text(json.dumps(result, indent=2))
+          print('All-unit Runo aggregates validated.')
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: runo-all-units-2026-11-23
+          path: runo-all-units-2026-11-23.json
+          retention-days: 2
+          if-no-files-found: error
