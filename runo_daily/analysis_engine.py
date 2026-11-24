@@ -140,36 +140,39 @@ def parse_report(source):
         wb.close()
 
 
-def analyze(calls, report_date):
+def analyze(calls, report_date, *, include_customer_returns=True):
     day_calls = sorted((c for c in calls if c["start"].date() == report_date), key=lambda c: (c["start"], c["id"]))
     if not day_calls:
         raise ValueError(f"No selected calls on {report_date}; available dates: " + ", ".join(sorted({str(c['start'].date()) for c in calls})))
     connected_by_line = defaultdict(list)
-    outbound_by_customer = defaultdict(list)
+    responses_by_customer = defaultdict(list)
     for call in calls:
         if call["type"] in ("incoming", "outgoing") and call["seconds"] > 0 and call["caller_id"]:
             connected_by_line[call["caller_id"]].append(call)
-        if call["type"] == "outgoing" and call["customer"]:
-            outbound_by_customer[(call["group"], call["customer"])].append(call)
-    for seq in outbound_by_customer.values():
+        answered_return = (include_customer_returns and call["type"] == "incoming"
+                           and call["tag"] == "answered" and call["seconds"] > 0
+                           and call["start"].date() == report_date)
+        if call["customer"] and (call["type"] == "outgoing" or answered_return):
+            responses_by_customer[(call["group"], call["customer"])].append(call)
+    for seq in responses_by_customer.values():
         seq.sort(key=lambda c: (c["start"], c["id"]))
 
     details = []
     for missed in (c for c in day_calls if c["type"] == "missed"):
         overlap = next((c for c in connected_by_line[missed["caller_id"]]
                         if c["id"] != missed["id"] and c["start"] <= missed["start"] < c["end"]), None)
-        future = (c for c in outbound_by_customer[(missed["group"], missed["customer"])]
-                  if c["start"] > missed["start"]) if missed["customer"] else iter(())
-        first = next(future, None)
-        connected = None
-        if first:
-            if first["seconds"] > 0 and first["tag"] == "answered":
-                connected = first
-            else:
-                connected = next((c for c in future if c["seconds"] > 0 and c["tag"] == "answered"), None)
+        cutoff = missed["start"] + timedelta(minutes=15)
+        responses = [c for c in responses_by_customer[(missed["group"], missed["customer"])]
+                     if c["start"] > missed["start"]
+                     and (c["type"] == "outgoing" or c["start"] <= cutoff)]
+        first = next(iter(responses), None)
+        connected = next((c for c in responses if c["seconds"] > 0 and c["tag"] == "answered"), None)
+        customer_return = next((c for c in responses if c["type"] == "incoming"), None)
+        outbound_attempt = next((c for c in responses if c["type"] == "outgoing"), None)
         minutes = (first["start"] - missed["start"]).total_seconds() / 60 if first else None
         details.append({"missed": missed, "overlap": overlap, "first": first,
                         "connected": connected, "minutes": minutes,
+                        "customer_return": customer_return, "outbound_attempt": outbound_attempt,
                         "bucket": bucket(minutes) if minutes is not None else None})
     return day_calls, details
 
@@ -193,28 +196,36 @@ def make_workbook(day_calls, details, report_date, target):
         return [len(events), sum(d["first"] is not None for d in events),
                 sum(d["connected"] is not None for d in events),
                 *(sum(d["bucket"] == b for d in events) for b in BUCKETS),
-                sum(d["first"] is None for d in events)]
+                sum(d["first"] is None for d in events),
+                sum(d["customer_return"] is not None and d["outbound_attempt"] is None for d in events)]
+
+    def call_totals(calls):
+        return sum(c["type"] in ("incoming", "missed") for c in calls), sum(c["type"] == "outgoing" for c in calls)
 
     summary.append(["Daily Runo Analysis", report_date.strftime("%d %b %Y")])
     summary.append([])
-    summary.append(["Inbound calls"])
-    summary.append(["Site", "Inbound answered", "Missed", "Inbound attempts", "Possible busy overlap"])
+    summary.append(["Call volumes"])
+    summary.append(["Site", "Inbound answered", "Missed", "Total Inbound Calls", "Possible busy overlap",
+                    "Total Outbound Calls", "Total Calls (Inbound + Outbound)"])
     for site in ("Madurai",):
         calls = [c for c in day_calls if c["group"] == site]
         events = [d for d in details if d["missed"]["group"] == site]
-        summary.append([site, inbound(calls), len(events), inbound(calls) + len(events), overlap(events)])
-    summary.append(["Total", inbound(day_calls), len(details), inbound(day_calls) + len(details), overlap(details)])
+        inbound_total, outbound_total = call_totals(calls)
+        summary.append([site, inbound(calls), len(events), inbound_total, overlap(events), outbound_total, inbound_total + outbound_total])
+    inbound_total, outbound_total = call_totals(day_calls)
+    summary.append(["Total", inbound(day_calls), len(details), inbound_total, overlap(details), outbound_total, inbound_total + outbound_total])
     summary.append([])
     summary.append(["Callbacks to missed calls"])
-    summary.append(["Site", "Missed", "Attempted", "Connected", *BUCKETS, "Not seen in export"])
+    summary.append(["Site", "Missed", "Attempted", "Connected", *BUCKETS, "No callback found", "Customer return only"])
     for site in ("Madurai",):
         events = [d for d in details if d["missed"]["group"] == site]
         summary.append([site, *callback_measures(events)])
     summary.append(["Total", *callback_measures(details)])
     summary.append([])
     summary.append(["Busy overlap", "Answered call on the same Caller ID spans the miss; the cause remains unconfirmed."])
-    summary.append(["Callback timing", "First later outbound attempt to the same customer within the site. Attempt and connection are separate counts."])
-    summary.append(["Day boundary", "No callback in this export may include a return call after midnight."])
+    summary.append(["Callback timing", "Matching uses the same customer number and Madurai site. Customer returns must be answered within 15 minutes. Outbound attempts use the existing window."])
+    summary.append(["Customer return only", "Missed calls covered by an answered inbound return with no outbound attempt found. Included in Attempted and Connected."])
+    summary.append(["Day boundary", "Customer returns are checked within the reported IST day. Returns after midnight may be missing."])
 
     phone_lines.append(["Site", "Caller Name", "Line phone", "Inbound answered", "Missed",
                         "Inbound attempts", "Possible busy overlap", "Callback attempted", "Connected callback"])
@@ -252,7 +263,8 @@ def make_workbook(day_calls, details, report_date, target):
                    "Busy overlap?", "Overlapping Call Id", "Overlapping start", "Overlapping end",
                    "First callback start", "First callback gap (min)", "Gap band", "First callback status",
                    "First callback Caller Name", "First callback line phone", "First callback Call Id", "Connected callback start",
-                   "Connected callback gap (min)", "Connected callback Call Id"])
+                   "Connected callback gap (min)", "Connected callback Call Id", "First callback direction",
+                   "Answered customer return (IST)", "Customer return Call Id"])
     for d in details:
         m, o, f, c = (d[k] for k in ("missed", "overlap", "first", "connected"))
         detail.append([m["id"], m["group"], m["name"], m["line_phone"], m["customer"], m["start"], "Yes" if o else "No",
@@ -261,17 +273,22 @@ def make_workbook(day_calls, details, report_date, target):
                        d["bucket"], f["tag"] if f else None, f["name"] if f else None,
                        f["line_phone"] if f else None, f["id"] if f else None, c["start"] if c else None,
                        round((c["start"] - m["start"]).total_seconds() / 60, 2) if c else None,
-                       c["id"] if c else None])
+                       c["id"] if c else None, f["type"] if f else None,
+                       d["customer_return"]["start"] if d["customer_return"] else None,
+                       d["customer_return"]["id"] if d["customer_return"] else None])
 
     evidence.append(["Call Id", "Site", "Caller Name", "Line phone", "Customer Phone", "Call start (IST)",
                      "Call Type", "Call Tag", "Duration (sec)", "Role", "Source row"])
     callback_calls = {c["id"]: c for d in details for c in (d["first"], d["connected"]) if c}
+    customer_returns = {d["customer_return"]["id"] for d in details if d["customer_return"]}
     evidence_calls = sorted({c["id"]: c for c in day_calls if c["type"] in ("incoming", "missed")}.values(),
                             key=lambda c: (c["start"], c["id"]))
     evidence_calls = sorted({c["id"]: c for c in [*evidence_calls, *callback_calls.values()]}.values(),
                             key=lambda c: (c["start"], c["id"]))
     for c in evidence_calls:
-        if c["type"] == "incoming" and c["tag"] == "answered":
+        if c["id"] in customer_returns:
+            role = "Answered customer return"
+        elif c["type"] == "incoming" and c["tag"] == "answered":
             role = "Inbound answered"
         elif c["type"] == "missed":
             role = "Missed inbound"
@@ -286,7 +303,7 @@ def make_workbook(day_calls, details, report_date, target):
         ws.freeze_panes = "A2" if ws != summary else None
         for header_row in ((4, 9) if ws == summary else (1,)):
             for cell in ws[header_row]:
-                if ws == summary and cell.column > (5 if header_row == 4 else 10):
+                if ws == summary and cell.column > (7 if header_row == 4 else 11):
                     continue
                 cell.fill = PatternFill("solid", fgColor="17365D")
                 cell.font = Font(name="Aptos", size=10, bold=True, color="FFFFFF")
@@ -312,20 +329,20 @@ def make_workbook(day_calls, details, report_date, target):
     for row_no in (3, 8):
         summary.cell(row_no, 1).font = Font(name="Aptos", size=11, bold=True, color="17365D")
     for row_no in (6, 11):
-        for cell in summary[row_no][:5 if row_no == 6 else 10]:
+        for cell in summary[row_no][:7 if row_no == 6 else 11]:
             cell.font = Font(name="Aptos", size=10, bold=True, color="17365D")
     summary.column_dimensions["A"].width = 23
     summary.column_dimensions["B"].width = 20
     summary.column_dimensions["C"].width = 18
     summary.column_dimensions["D"].width = 20
     summary.column_dimensions["E"].width = 25
-    for col in range(6, 11):
+    for col in range(6, 12):
         summary.column_dimensions[get_column_letter(col)].width = 18
     hourly.column_dimensions["A"].width = 25
     hourly.column_dimensions["B"].width = 20
     hourly.column_dimensions["C"].width = 20
     detail.column_dimensions["E"].width = 20
-    for col in ("F", "I", "J", "K", "R"):
+    for col in ("F", "I", "J", "K", "R", "V"):
         detail.column_dimensions[col].width = 24
     evidence.column_dimensions["E"].width = 20
     evidence.column_dimensions["F"].width = 24
