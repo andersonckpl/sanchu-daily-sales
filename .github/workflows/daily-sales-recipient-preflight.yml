@@ -1,0 +1,32 @@
+name: Daily Sales recipient check
+on:
+  push:
+    branches: [daily-sales-recipient-preflight]
+    paths: [.github/workflows/daily-sales-recipient-preflight.yml]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Verify approved recipient removal without sending
+        env:
+          SALES_PRIMARY: ${{ secrets.GREEN_API_RECIPIENT_NUMBER }}
+          SALES_ADDITIONAL: ${{ secrets.GREEN_API_ADDITIONAL_NUMBERS }}
+          RUNO_MADURAI: ${{ secrets.GREEN_API_RUNO_ARUN_NUMBER }}
+          RUNO_COIMBATORE: ${{ secrets.GREEN_API_RUNO_COIMBATORE_NUMBER }}
+        run: |
+          python - <<'PY'
+          import os
+          primary = os.environ['SALES_PRIMARY'].strip()
+          extras = os.environ['SALES_ADDITIONAL'].split()
+          arun = os.environ['RUNO_MADURAI'].strip()
+          surendran = os.environ['RUNO_COIMBATORE'].strip()
+          assert primary and len(set([primary, *extras])) == 3, 'Expected three distinct configured Sales recipients'
+          matches = [n for n in set([primary, *extras]) if n.endswith('4392')]
+          assert len(matches) == 1, 'Expected exactly one match'
+          assert matches[0] != arun, 'Removing this Sales chat would not free its quota slot because it also receives Madurai Runo'
+          assert arun in extras, 'Madurai Runo does not match the approved additional roster'
+          print('One Daily Sales recipient matches. Madurai Runo remains in the other two Sales chats.')
+          print('Coimbatore recipient secret is configured.' if surendran else 'Coimbatore recipient secret is pending.')
+          PY
