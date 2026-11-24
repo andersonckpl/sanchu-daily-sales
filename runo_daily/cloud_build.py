@@ -75,11 +75,15 @@ def engine_calls(rows):
 
 def measures(calls, details):
     return {'selected_call_count': len(calls),
+            'total_outbound_calls': sum(c['type'] == 'outgoing' for c in calls),
+            'total_inbound_calls': sum(c['type'] in ('incoming', 'missed') for c in calls),
             'inbound_answered': sum(c['type'] == 'incoming' and c['tag'] == 'answered' for c in calls),
             'missed_inbound': len(details),
             'possible_busy_overlap': sum(d['overlap'] is not None for d in details),
             'callback_attempted': sum(d['first'] is not None for d in details),
-            'callback_connected': sum(d['connected'] is not None for d in details)}
+            'callback_connected': sum(d['connected'] is not None for d in details),
+            'customer_return_only': sum(d['customer_return'] is not None and d['outbound_attempt'] is None
+                                        for d in details)}
 
 
 def build(day, records, output):
@@ -94,7 +98,10 @@ def build(day, records, output):
     reference_verified = None
     if str(day) == reference['date']:
         reference_verified = fingerprints(rows) == reference['fingerprints']
-        if not reference_verified or metrics != reference['analysis_expected']:
+        reference_calls, reference_details = engine.analyze(calls, day, include_customer_returns=False)
+        baseline = measures(reference_calls, reference_details)
+        expected = reference['analysis_expected']
+        if not reference_verified or {key: baseline[key] for key in expected} != expected:
             raise CheckError('supplied_export_or_analysis_comparison_differs')
     output.mkdir(parents=True, exist_ok=True)
     csv_path = output / ('Runo Calls Madurai ' + str(day) + '.csv')
@@ -113,6 +120,12 @@ def build(day, records, output):
             raise CheckError('analysis_workbook_tabs_differ')
         if saved['Summary']['B6'].value != metrics['inbound_answered'] or saved['Summary']['C6'].value != metrics['missed_inbound']:
             raise CheckError('analysis_workbook_totals_differ')
+        summary = saved['Summary']
+        for cell, metric in (('D6', 'total_inbound_calls'), ('F6', 'total_outbound_calls'),
+                             ('G6', 'selected_call_count'), ('C11', 'callback_attempted'),
+                             ('D11', 'callback_connected'), ('K11', 'customer_return_only')):
+            if summary[cell].value != metrics[metric]:
+                raise CheckError('analysis_workbook_totals_differ')
     finally:
         saved.close()
     files = {p.name: {'bytes': p.stat().st_size, 'sha256': hashlib.sha256(p.read_bytes()).hexdigest()}

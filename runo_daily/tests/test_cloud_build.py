@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import datetime
 import unittest
 
 from runo_daily.api_check import CheckError
@@ -51,6 +51,43 @@ class CloudBuildChecks(unittest.TestCase):
     def test_selected_phone_numbers_are_required(self):
         with self.assertRaisesRegex(CheckError, 'phone_mapping'):
             phone_calls([self.row(customer='')])
+
+    def test_answered_return_exactly_15_minutes_later_counts_once_with_outbound(self):
+        start = int(datetime(2026, 11, 23, 10, tzinfo=engine.IST).timestamp())
+        rows, _ = phone_calls([
+            self.row(id='miss', start=start, type='missed', duration=0),
+            self.row(id='out', start=start + 60, type='outgoing', duration=0, tag='unanswered'),
+            self.row(id='return', start=start + 900, name='Sanchu Madurai Petstore'),
+        ])
+        calls = engine_calls(rows)
+        selected, details = engine.analyze(calls, calls[0]['start'].date())
+        result = measures(selected, details)
+        self.assertEqual(details[0]['first']['id'], 'out')
+        self.assertEqual(details[0]['connected']['id'], 'return')
+        self.assertEqual(result['callback_attempted'], 1)
+        self.assertEqual(result['callback_connected'], 1)
+        self.assertEqual(result['customer_return_only'], 0)
+        self.assertEqual(result['selected_call_count'], 3)
+        self.assertEqual(result['total_outbound_calls'], 1)
+
+    def test_only_answered_customer_return_within_window_qualifies(self):
+        start = int(datetime(2026, 11, 23, 10, tzinfo=engine.IST).timestamp())
+        missed = self.row(id='miss', start=start, type='missed', duration=0)
+        candidates = [
+            self.row(id='late', start=start + 901),
+            self.row(id='different_customer', start=start + 6, customer='9000000002'),
+            self.row(id='unanswered', start=start + 7, duration=0, tag='unanswered'),
+        ]
+        for include_valid in (False, True):
+            rows = [missed, *candidates]
+            if include_valid:
+                rows.append(self.row(id='return', start=start + 899))
+            calls = engine_calls(phone_calls(rows)[0])
+            selected, details = engine.analyze(calls, calls[0]['start'].date())
+            result = measures(selected, details)
+            self.assertEqual(result['callback_attempted'], int(include_valid))
+            self.assertEqual(result['callback_connected'], int(include_valid))
+            self.assertEqual(result['customer_return_only'], int(include_valid))
 
 
 if __name__ == '__main__':
