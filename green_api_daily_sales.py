@@ -15,6 +15,7 @@ import github_scorecard as scorecard
 from cloud_delivery_policy import PILOT_DATE, PILOT_TAG, india_now, pilot_verified, send_allowed
 
 PHONE_PATTERN = r'[1-9][0-9]{7,14}'
+DAILY_SALES_REMOVED_SUFFIX = '4392'
 # Treat GitHub installation tokens as opaque HTTP Bearer credentials.
 GITHUB_TOKEN_PATTERN = r'[A-Za-z0-9._~+/-]+=*'
 
@@ -63,6 +64,19 @@ def recipients():
     if any(not re.fullmatch(PHONE_PATTERN, number) for number in extras):
         raise DeliveryHold('Additional numbers must be international digits only, one number per line.')
     return list(dict.fromkeys([primary, *extras]))
+
+
+def daily_sales_recipients(*, is_pilot):
+    numbers = recipients()
+    if is_pilot:
+        if len(numbers) != 3:
+            raise DeliveryHold('The Daily Sales pilot requires three distinct recipients.')
+        return numbers
+
+    retained = [number for number in numbers if not number.endswith(DAILY_SALES_REMOVED_SUFFIX)]
+    if len(retained) != 2 or len(numbers) not in (2, 3):
+        raise DeliveryHold('Expected two Daily Sales recipients after applying the roster change.')
+    return retained
 
 
 def create_tag(token, commit, tag):
@@ -130,10 +144,8 @@ def main():
     media = endpoint('GREEN_API_MEDIA_URL')
     instance = setting('GREEN_API_INSTANCE_ID', r'[0-9]+')
     credential = setting('GREEN_API_TOKEN', r'[A-Za-z0-9_-]+')
-    numbers = recipients()
     is_pilot = delivery_day == PILOT_DATE
-    if len(numbers) != 3:
-        raise DeliveryHold('Daily Sales requires the primary number and two distinct additional numbers.')
+    numbers = daily_sales_recipients(is_pilot=is_pilot)
     report_day = delivery_day - timedelta(days=1)
 
     deadline = monotonic() + 8 * 60
