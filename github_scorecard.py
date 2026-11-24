@@ -93,9 +93,12 @@ def download(today, token):
         return None
     artifacts = request('/actions/runs/' + str(run['id']) + '/artifacts', token)['artifacts']
     artifacts = [a for a in artifacts if a.get('name') == 'cloud-sales-scorecard' and not a.get('expired')]
-    if len(artifacts) != 1:
+    if not artifacts:
         return None
-    artifact = artifacts[0]
+    # A re-run can leave the previous attempt's diagnostic artifact alongside the
+    # new scorecard. Use the newest artifact from this successful run and still
+    # require the exact report date, manifest and image checksum below.
+    artifact = max(artifacts, key=lambda a: (a['created_at'], a['id']))
     if artifact['size_in_bytes'] > MAX_BYTES:
         raise ValueError('Cloud artifact is too large.')
     payload = request('/actions/artifacts/' + str(artifact['id']) + '/zip', token, binary=True)
