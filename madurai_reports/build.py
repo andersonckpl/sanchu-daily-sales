@@ -86,12 +86,13 @@ def parse_month(hospital, retail, masters, start, end):
     roles = rules.roles_file(masters / "doctor_master.csv")
     records = []
     flags = []
+    retail_vow = []
     names = [retail.name]
     cursor = start
     for index, (path, first, last) in enumerate(hospital):
         if first != cursor:
             raise ValueError("Vetbuddy exports have a gap or overlap.")
-        parsed, issues, coverage = rules.parse(path, retail, master, roles)
+        parsed, issues, coverage, excluded = rules.parse(path, retail, master, roles)
         if (coverage["vb_start"], coverage["vb_end"],
                 coverage["gf_start"], coverage["gf_end"]) != (first, last, start, end):
             raise ValueError("Source export dates differ from the requested period.")
@@ -102,18 +103,20 @@ def parse_month(hospital, retail, masters, start, end):
             elif index == 0:
                 row["source_file"] = "Approved Daily Sales adjustment" if row.get("manual_adjustment") else retail.name
                 records.append(row)
+        if index == 0:
+            retail_vow = excluded
         flags.extend(issues)
         names.append(path.name)
         cursor = last + DAY
     if cursor != end + DAY:
         raise ValueError("Vetbuddy exports do not cover the requested end date.")
-    return records, [list(item) for item in dict.fromkeys(map(tuple, flags))], names
+    return records, [list(item) for item in dict.fromkeys(map(tuple, flags))], names, retail_vow
 
 
 def build_workbook(target, periods_to_compare, months, masters, reference, mode):
     ps, pe, cs, ce = periods_to_compare
-    previous, previous_flags, previous_files = months[ps]
-    current, current_flags, current_files = months[cs]
+    previous, previous_flags, previous_files, previous_vow = months[ps]
+    current, current_flags, current_files, current_vow = months[cs]
     records = [row.copy() for row in previous + current]
     flags = list(dict.fromkeys(map(tuple, previous_flags + current_flags)))
     rules.enrich(records, masters / "service_master.csv", flags)
@@ -121,7 +124,7 @@ def build_workbook(target, periods_to_compare, months, masters, reference, mode)
     source_window = dict(vb_start=ps, vb_end=ce, gf_start=ps, gf_end=ce)
     spec = sales.generate(records, flags, source_window,
                           ce, mode, previous_files + current_files, reference,
-                          periods=periods_to_compare)
+                          periods=periods_to_compare, retail_vow=previous_vow + current_vow)
     selected = ([row for row in previous if ps <= row["date"] <= pe]
                 + [row for row in current if cs <= row["date"] <= ce])
     detail = next(sheet for sheet in spec["sheets"] if sheet["name"] == "Source detail")["blocks"][0]

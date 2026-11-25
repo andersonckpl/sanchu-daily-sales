@@ -163,7 +163,12 @@ def parse(vb,gf,master,roles):
     ga,gb=(report_date(x,'GoFrugal report coverage') for x in match.groups())
     head=grows[gh];req={'Customer Code','Bill Dt.','Item Name','Item Amt BeforeGST','Sold Qty'}
     if not req.issubset(head):raise ValueError('GoFrugal input is not the expected 3123 format.')
-    unknown=Counter();gf_count=0
+    po_headers = [header for header in head if re.sub(r'[^a-z0-9]', '', header.casefold()) in {'pono', 'ponumber'}]
+    if len(po_headers) != 1:
+        raise ValueError('GoFrugal 3123 must have one PO No column to separate Madurai Vet on Wheels sales.')
+    po_header = po_headers[0]
+    retail_rows = []
+    vow_po_numbers = defaultdict(set)
     for n,row in enumerate(grows[gh+1:],gh+2):
         if not row or not text(row[0]):continue # Printed report total, never a transaction.
         if len(row)!=len(head):raise ValueError('Malformed GoFrugal row '+str(n))
@@ -171,19 +176,34 @@ def parse(vb,gf,master,roles):
         if text(r['Outlet Name'])!='Sanchu Madurai':continue
         dt=report_date(r['Bill Dt.'],'GoFrugal Bill Dt. at source row '+str(n))
         if not ga<=dt<=gb:raise ValueError('GoFrugal transaction outside report coverage.')
+        bill = text(r['Bill No'])
+        if not bill:raise ValueError('Missing GoFrugal bill at row '+str(n))
+        po_number = text(r[po_header])
+        if 'vow' in po_number.casefold():
+            vow_po_numbers[dt, bill].add(po_number)
+        retail_rows.append((n, dt, bill, r))
+
+    unknown = Counter()
+    vow_lines = defaultdict(list)
+    for n, dt, bill, r in retail_rows:
+        q=amount(r['Sold Qty']);rev=amount(r['Item Amt BeforeGST'])
+        if (dt, bill) in vow_po_numbers:
+            vow_lines[dt, bill].append(dict(row=n, qty=q, revenue=rev))
+            continue
         k=text(r['ItemCode']);broad,cat,sub=master.get(k,('Unmapped','Unmapped','Unmapped'))
         if k not in master:unknown[k]+=1
-        client=text(r['Customer Code']);bill=text(r['Bill No'])
-        if not bill:raise ValueError('Missing GoFrugal bill at row '+str(n))
+        client=text(r['Customer Code'])
         if not client:client='UNKNOWN-INVOICE:'+bill;flags.append(['REVIEW','Missing retail customer ID',str(n),'Invoice used as provisional customer key.'])
-        q=amount(r['Sold Qty']);rev=amount(r['Item Amt BeforeGST'])
         if q<0 and rev>0:flags.append(['REVIEW','Return sign needs review',str(n),'Negative quantity with positive pre-GST amount; source amount retained.'])
         records.append(dict(source='GoFrugal',date=dt,time='',hour=None,client=client,bill=bill,patient='',patient_id='',raw_client=client,item=k,
             name=text(r['Item Name']),category=cat or 'Unmapped',subcategory=sub or 'Unmapped',broad=broad,
             doctor='Not available',role='Not available',qty=q,revenue=rev,sales=rev,returns=0,discount=amount(r.get('Item Disc'))+amount(r.get('Bill Disc'))+amount(r.get('Item Offer Disc')),
             row=n,visit=q>0,raw_category=cat,raw_doctor=''))
-        gf_count+=1
-    if not gf_count or not seen_ids:raise ValueError('One input contains no Madurai transactions.')
+    retail_vow = [dict(date=day, bill=bill, po_numbers=sorted(vow_po_numbers[day, bill]),
+                       revenue=total(lines), qty=sum(row['qty'] for row in lines),
+                       source_rows=[row['row'] for row in lines])
+                  for (day, bill), lines in sorted(vow_lines.items())]
+    if not retail_rows or not seen_ids:raise ValueError('One input contains no Madurai transactions.')
     for k,count in unknown.items():flags.append(['REVIEW','Unmapped item',k,str(count)+' rows retained in Unmapped category. Update master.'])
     if va <= VOW_ADJUSTMENT_DATE <= vb_end:
         for bill, expected in VETBUDDY_INVOICES.items():
@@ -193,22 +213,28 @@ def parse(vb,gf,master,roles):
                 raise ValueError('The 2 November Vetbuddy VOW invoice amounts require review.')
     records = exclude_vow_invoices(records, flags)
     if ga <= VOW_ADJUSTMENT_DATE <= gb:
-        retail_day = [row for row in records if row['source'] == 'GoFrugal'
-                      and row['date'] == VOW_ADJUSTMENT_DATE]
-        if total(retail_day) < GOFRUGAL_EXCLUSION:
-            raise ValueError('The 2 November Madurai GoFrugal adjustment requires review.')
-        records.append(dict(
-            source='GoFrugal', date=VOW_ADJUSTMENT_DATE, time='', hour=None,
-            client='', bill='', patient='', patient_id='', raw_client='', item='',
-            name='2 November VOW revenue exclusion', category='VOW adjustment',
-            subcategory='Untagged retail sales', broad='VOW adjustment',
-            doctor='Not available', role='Not available', qty=0, revenue=-GOFRUGAL_EXCLUSION,
-            sales=-GOFRUGAL_EXCLUSION, returns=0, discount=0, row=0, visit=False,
-            raw_category='VOW adjustment', raw_doctor='', manual_adjustment=True,
-        ))
+        # The historical exclusion has no bill IDs. Credit the net tagged sales
+        # on that date towards the approved amount before applying its balance.
+        tagged = total(row for row in retail_vow if row['date'] == VOW_ADJUSTMENT_DATE)
+        remaining = float(Decimal(GOFRUGAL_EXCLUSION) - Decimal(str(max(0, min(tagged, GOFRUGAL_EXCLUSION)))))
+        if remaining:
+            retail_day = [row for row in records if row['source'] == 'GoFrugal'
+                          and row['date'] == VOW_ADJUSTMENT_DATE]
+            if total(retail_day) < remaining:
+                raise ValueError('The 2 November Madurai GoFrugal adjustment requires review.')
+            records.append(dict(
+                source='GoFrugal', date=VOW_ADJUSTMENT_DATE, time='', hour=None,
+                client='', bill='', patient='', patient_id='', raw_client='', item='',
+                name='2 November VOW revenue exclusion', category='VOW adjustment',
+                subcategory='Untagged retail sales', broad='VOW adjustment',
+                doctor='Not available', role='Not available', qty=0, revenue=-remaining,
+                sales=-remaining, returns=0, discount=0, row=0, visit=False,
+                raw_category='VOW adjustment', raw_doctor='', manual_adjustment=True,
+            ))
         flags.append(['INFO', 'VOW revenue adjustment', str(VOW_ADJUSTMENT_DATE),
-                      'GoFrugal: 3160.00 before GST excluded as approved. Bill and item quantities were retained.'])
-    return records,flags,dict(vb_start=va,vb_end=vb_end,gf_start=ga,gf_end=gb)
+                      f'GoFrugal: {tagged:.2f} tagged VOW sales and {remaining:.2f} legacy adjustment before GST. '
+                      f'The legacy adjustment covers the balance of the approved {GOFRUGAL_EXCLUSION:.2f} and affects revenue only.'])
+    return records,flags,dict(vb_start=va,vb_end=vb_end,gf_start=ga,gf_end=gb),retail_vow
 
 
 

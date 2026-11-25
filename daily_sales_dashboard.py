@@ -41,28 +41,29 @@ def load_sources(vb_files,gf_files):
     groups={'Vetbuddy':[],'GoFrugal':[]};flags=[]
     for source,paths in [('Vetbuddy',vb_files),('GoFrugal',gf_files)]:
         for path in paths:
-            records,issues,span=rules.parse(path if source=='Vetbuddy' else vb_files[0],
+            records,issues,span,vow=rules.parse(path if source=='Vetbuddy' else vb_files[0],
                 path if source=='GoFrugal' else gf_files[0],master,roles)
             a,b=(span['vb_start'],span['vb_end']) if source=='Vetbuddy' else (span['gf_start'],span['gf_end'])
-            groups[source].append((a,b,[r for r in records if r['source']==source],path))
+            groups[source].append((a,b,[r for r in records if r['source']==source],path,vow if source=='GoFrugal' else []))
             flags.extend(issues)
-    combined=[];coverage={};provenance=[]
+    combined=[];coverage={};provenance=[];retail_vow=[]
     for source,exports in groups.items():
         # Later explicit inputs replace whole calendar days covered by older
         # reports. No line-level deduplication: identical billed lines may be real.
         owner={}
-        for i,(a,b,records,path) in enumerate(exports):
+        for i,(a,b,records,path,_) in enumerate(exports):
             owner.update({day:i for day in coverage_days(a,b)})
             provenance.append({'source':source,'file':str(path.resolve()),'from':str(a),'to':str(b),
                 'sha256':hashlib.sha256(path.read_bytes()).hexdigest(),
                 'downloaded_at_IST':download_time(path,source,a,b)})
         coverage[source]=set(owner)
-        for i,(_,_,records,_) in enumerate(exports):
+        for i,(_,_,records,_,vow) in enumerate(exports):
             combined.extend(r for r in records if owner[r['date']]==i)
+            retail_vow.extend(r for r in vow if owner[r['date']]==i)
     flags=list(dict.fromkeys(tuple(x) for x in flags))
     rules.enrich(combined,MASTERS/'service_master.csv',flags)
     service_self_check.resolve(combined,flags)
-    return combined,coverage,flags,provenance
+    return combined,coverage,flags,provenance,retail_vow
 
 
 def select(records,start,end,source=None):
@@ -150,7 +151,7 @@ def required_ads(asof,monthly_target,mtd_revenue):
         'status':'target_achieved' if gap==0 else 'month_closed' if remaining==0 else 'target_missing' if monthly_target is None else 'data_missing' if mtd_revenue is None else 'open'}
 
 
-def build(records,coverage,asof,flags,provenance):
+def build(records,coverage,asof,flags,provenance,*,retail_vow=()):
     if not covered(coverage,asof,asof):raise ValueError('Both sources must cover the report date.')
     pa,pb,ca,cb=rules.previous_range(asof)
     full_start=asof.replace(day=1)
@@ -201,6 +202,8 @@ def build(records,coverage,asof,flags,provenance):
     for when in [asof,asof-timedelta(days=1),weekday]:
         available=covered(coverage,when,when)
         comparison.append({'date':str(when),'available':available,'metrics':day_score(select(records,when,when)) if available else None})
+    daily_vow = select(retail_vow, asof, asof)
+    mtd_vow = select(retail_vow, full_start, asof)
     issues=[]
     missing_ids=[r for r in vb if r['appointment_eligible'] and (not r.get('patient') or not (r.get('raw_client') or r.get('client')))]
     unmapped_items={r['item'] for r in gf if r['category']=='Unmapped'}
@@ -209,7 +212,8 @@ def build(records,coverage,asof,flags,provenance):
     if unmapped_items:issues.append(str(len(unmapped_items))+' retail item codes need mapping.')
     if fallback:issues.append(str(len(fallback))+' billed services have an unrecognized Plan Category; review mapping.')
     if not aligned:issues.append('Aligned MTD comparison unavailable: both sources must cover '+period(pa,pb)+' and '+period(ca,cb)+'.')
-    if not vb or not any(not r.get('manual_adjustment') for r in gf):issues.append('One source has no transaction lines on this date; review before reporting zero.')
+    if not vb or not (daily_vow or any(not r.get('manual_adjustment') for r in gf)):
+        issues.append('One source has no transaction lines on this date; review before reporting zero.')
     # Reconcile every revenue section; category/doctor pet counts are not additive.
     assert abs(sum(x['revenue'] for x in categories)-current['hospital_revenue'])<0.011
     assert abs(sum(x['revenue'] for x in retail)-current['retail_revenue'])<0.011
@@ -225,6 +229,8 @@ def build(records,coverage,asof,flags,provenance):
         'masters':{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in MASTERS.glob('*.csv')},
         'service_mapping_check':service_self_check.report(records,asof,asof),
         'source_flags':[list(x) for x in flags],
+        'gofrugal_vow_excluded': {'daily': {'bills': len(daily_vow), 'revenue': rules.total(daily_vow)},
+                                  'mtd': {'bills': len(mtd_vow), 'revenue': rules.total(mtd_vow)} if mtd is not None else None},
         'november_vow_adjustment':any(r.get('manual_adjustment') for r in select(records,full_start,asof))}
 
 
@@ -245,8 +251,8 @@ def main():
     parser.add_argument('--metrics-only',action='store_true')
     parser.add_argument('--monthly-target',type=Decimal,help='Monthly total revenue target before GST; saves for the report month')
     args=parser.parse_args()
-    records,coverage,flags,sources=load_sources(args.vb,args.gf)
-    data=build(records,coverage,args.date,flags,sources)
+    records,coverage,flags,sources,vow=load_sources(args.vb,args.gf)
+    data=build(records,coverage,args.date,flags,sources,retail_vow=vow)
     data['targets']=target_data(args.date,args.monthly_target)
     data['targets'].update(required_ads(args.date,data['targets']['current_monthly'],data['mtd']['revenue'] if data['mtd'] else None))
     args.output.mkdir(parents=True,exist_ok=True)

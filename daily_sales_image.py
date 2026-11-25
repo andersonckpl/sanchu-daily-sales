@@ -65,7 +65,7 @@ def render(data,target):
     def daily_values(key):return [column['metrics'][key] if column['metrics'] is not None else None for column in data['daily_comparison']]
     y=row('Total Sales',daily_values('revenue'),y,'money',True)
     y=row('Vetbuddy',daily_values('hospital_revenue'),y,'money')
-    y=row('Gofrugal',daily_values('retail_revenue'),y,'money')
+    y=row('GoFrugal (Unit)',daily_values('retail_revenue'),y,'money')
     y+=10;y=row('Pet Walk-ins',daily_values('walkins'),y,emphasis=True)
     y+=12;box(left,y,1132,37,'#dae6eb');text(54,y+8,'Category-wise Activity',19,heavy=True);y+=37
     for label,key in [('Consultation / Review (incl. Night)','consultations'),('Vaccination Walk-ins','vaccination'),('Grooming Walk-ins','grooming'),('Boarding Count','boarding'),('Day-Care Count','daycare'),('Pet Store Bills (Nos)','pet_store_bills'),('Night Walk-ins','night')]:
@@ -91,8 +91,9 @@ def render(data,target):
     y+=21
     y=note('Pet walk-ins count unique pets per day. Categories can overlap. Consultation / Review counts billed units.',y)
     y=note('Boarding/day-care: unique pets billed for those services, not occupancy. Pet Store Bills: GoFrugal sale bills, counted separately.',y)
+    y=note('GoFrugal Unit sales exclude bills with VOW in the PO No.',y)
     if data.get('november_vow_adjustment'):
-        y=note('November MTD excludes Rs. 5,059 of VOW sales from 02 Nov (Vetbuddy Rs. 1,899 and GoFrugal Rs. 3,160).',y)
+        y=note('November MTD deducts the remaining balance of the approved 2 Nov GoFrugal VOW adjustment.',y)
     if targets.get('current_monthly') is None:y=note('Monthly revenue target not supplied; target shown as a dash.',y,'#8c6527')
     else:y=note('ADS target = monthly revenue target / calendar days in its month.',y)
     y=note('Required ADS = remaining target after full MTD sales / remaining calendar days ('+str(remaining)+').',y)
