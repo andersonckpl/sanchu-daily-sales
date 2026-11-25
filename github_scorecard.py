@@ -15,6 +15,13 @@ API = 'https://api.github.com/repos/' + REPO
 WORKFLOW = 'cloud-image-test.yml'
 IST = ZoneInfo('Asia/Kolkata')
 MAX_BYTES = 12 * 1024 * 1024
+SALES_ARTIFACT = 'cloud-sales-scorecard'
+REVIEW_ARTIFACT = 'cloud-daily-review-scorecard'
+
+
+def image_filename(report_day, *, review=False):
+    prefix = 'Madurai Daily Review Scorecard' if review else 'Daily Sales Madurai'
+    return f'{prefix} {report_day}.png'
 
 
 class SafeRedirect(HTTPRedirectHandler):
@@ -60,8 +67,8 @@ def latest_run(runs, today):
     return max(matches, key=lambda r: r['id']) if matches else None
 
 
-def validate_bundle(payload, report_day):
-    image_name = 'Daily Sales Madurai ' + str(report_day) + '.png'
+def validate_bundle(payload, report_day, *, review=False):
+    image_name = image_filename(report_day, review=review)
     with ZipFile(io.BytesIO(payload)) as archive:
         entries = archive.infolist()
         if len(entries) != 2 or {e.filename for e in entries} != {image_name, 'cloud-prepare-result.json'}:
@@ -74,6 +81,8 @@ def validate_bundle(payload, report_day):
             or data.get('ready_for_delivery') is not True or data.get('issue_count') != 0
             or data.get('message_sent') is not False):
         raise ValueError('Cloud report date or delivery validation did not pass.')
+    if review and (data.get('mode') != 'daily_review' or data.get('mtd_start') != str(report_day.replace(day=1))):
+        raise ValueError('Daily Review artifact or MTD period differs.')
     digest = hashlib.sha256(image).hexdigest()
     if data.get('image_sha256') != digest or data.get('image_bytes') != len(image):
         raise ValueError('Cloud image checksum or byte size differs.')
@@ -86,13 +95,14 @@ def validate_bundle(payload, report_day):
     return image, data
 
 
-def download(today, token):
+def download(today, token, *, review=False):
     runs = request('/actions/workflows/' + WORKFLOW + '/runs?branch=main&status=success&per_page=50', token)['workflow_runs']
     run = latest_run(runs, today)
     if run is None:
         return None
     artifacts = request('/actions/runs/' + str(run['id']) + '/artifacts', token)['artifacts']
-    artifacts = [a for a in artifacts if a.get('name') == 'cloud-sales-scorecard' and not a.get('expired')]
+    artifact_name = REVIEW_ARTIFACT if review else SALES_ARTIFACT
+    artifacts = [a for a in artifacts if a.get('name') == artifact_name and not a.get('expired')]
     if not artifacts:
         return None
     # A re-run can leave the previous attempt's diagnostic artifact alongside the
@@ -102,5 +112,5 @@ def download(today, token):
     if artifact['size_in_bytes'] > MAX_BYTES:
         raise ValueError('Cloud artifact is too large.')
     payload = request('/actions/artifacts/' + str(artifact['id']) + '/zip', token, binary=True)
-    image, data = validate_bundle(payload, today - timedelta(days=1))
+    image, data = validate_bundle(payload, today - timedelta(days=1), review=review)
     return image, data, {'github_run_id': run['id'], 'github_artifact_id': artifact['id']}

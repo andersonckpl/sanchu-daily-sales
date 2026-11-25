@@ -1,5 +1,6 @@
 """Deliver a validated Madurai scorecard once via Green API."""
-from datetime import timedelta
+import argparse
+from datetime import time, timedelta
 import hmac
 import json
 import os
@@ -24,9 +25,8 @@ class DeliveryHold(RuntimeError):
     """A safe explanation for a workflow hold."""
 
 
-def authorized_now(delivery_day, pilot_delivered):
-    now = india_now()
-    return now.date() == delivery_day and send_allowed(now, pilot_delivered)
+def review_allowed(now, pilot_delivered):
+    return pilot_delivered and now.date() > PILOT_DATE and time(10) <= now.time() < time(12)
 
 
 def setting(name, pattern):
@@ -102,10 +102,11 @@ def create_tag(token, commit, tag):
     return True
 
 
-def claim_delivery(token, commit, delivery_day, recipient, credential):
+def claim_delivery(token, commit, delivery_day, recipient, credential, *, review=False):
     # Create-only ref is the persistent record. A second run cannot acquire it.
     chat_key = hmac.digest(credential.encode(), recipient.encode(), 'sha256').hex()[:32]
-    return create_tag(token, commit, f'daily-sales-whatsapp-attempt-{delivery_day}-{chat_key}')
+    report = 'daily-review' if review else 'daily-sales'
+    return create_tag(token, commit, f'{report}-whatsapp-attempt-{delivery_day}-{chat_key}')
 
 
 def verify_pilot_receipts(url, outgoing):
@@ -131,12 +132,18 @@ def verify_pilot_receipts(url, outgoing):
         raise DeliveryHold(f'Pilot receipt unconfirmed for {len(pending)} chat(s). Recurring delivery remains paused.')
 
 
-def main():
+def main(*, review=False):
     now = india_now()
     delivery_day = now.date()
     token = setting('GH_TOKEN', GITHUB_TOKEN_PATTERN)
     delivered = delivery_day > PILOT_DATE and pilot_verified(token)
-    if not send_allowed(now, delivered):
+    policy = review_allowed if review else send_allowed
+
+    def can_deliver():
+        current = india_now()
+        return current.date() == delivery_day and policy(current, delivered)
+
+    if not policy(now, delivered):
         print('Outside the authorized delivery window.')
         return
     commit = setting('GITHUB_SHA', r'[a-f0-9]{40}')
@@ -150,10 +157,10 @@ def main():
 
     deadline = monotonic() + 8 * 60
     while True:
-        bundle = scorecard.download(delivery_day, token)
+        bundle = scorecard.download(delivery_day, token, review=review)
         if bundle is not None:
             break
-        if monotonic() >= deadline or not authorized_now(delivery_day, delivered):
+        if monotonic() >= deadline or not can_deliver():
             raise DeliveryHold('The validated scorecard did not become available.')
         print('Waiting for the validated scorecard.', flush=True)
         sleep(30)
@@ -163,16 +170,16 @@ def main():
     if state.get('stateInstance') != 'authorized':
         raise DeliveryHold('Green API instance is not authorized.')
     with TemporaryDirectory() as folder:
-        path = Path(folder) / f'Daily Sales Madurai {report_day}.png'
+        path = Path(folder) / scorecard.image_filename(report_day, review=review)
         path.write_bytes(image)
         failures = 0
         accepted = 0
         outgoing = {}
         for index, number in enumerate(numbers, 1):
-            if not authorized_now(delivery_day, delivered):
+            if not can_deliver():
                 raise DeliveryHold('The delivery window has closed.')
             try:
-                claimed = claim_delivery(token, commit, delivery_day, number, credential)
+                claimed = claim_delivery(token, commit, delivery_day, number, credential, review=review)
             except Exception:
                 print(f'Chat {index}: could not record a delivery attempt.', flush=True)
                 failures += 1
@@ -180,7 +187,7 @@ def main():
             if not claimed:
                 print(f'Chat {index}: a cloud attempt is already recorded.', flush=True)
                 continue
-            if not authorized_now(delivery_day, delivered):
+            if not can_deliver():
                 raise DeliveryHold('The delivery window closed before upload.')
             print(f'Chat {index}: delivery attempt recorded. Sending once.', flush=True)
             try:
@@ -212,8 +219,11 @@ def main():
 
 
 if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--review', action='store_true', help='Send the Madurai Daily Review scorecard')
+    args = parser.parse_args()
     try:
-        main()
+        main(review=args.review)
     except DeliveryHold as error:
         print('Delivery stopped. ' + str(error))
         raise SystemExit(1) from None
