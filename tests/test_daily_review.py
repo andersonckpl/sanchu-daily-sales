@@ -18,8 +18,8 @@ import green_api_daily_sales as sender
 DAY = date(2026, 11, 24)
 
 
-def line(bill, person, category, name, sales=0, *, pet='1', role='Staff', returns=0):
-    return dict(source='Vetbuddy', date=DAY, bill=bill, doctor=person, raw_doctor=person,
+def line(bill, person, category, name, sales=0, *, pet='1', role='Staff', returns=0, day=DAY, time=''):
+    return dict(source='Vetbuddy', date=day, time=time, bill=bill, doctor=person, raw_doctor=person,
                 category=category, role=role, name=name, patient_id=pet, qty=1,
                 sales=sales, returns=returns)
 
@@ -36,6 +36,32 @@ class DailyReviewTests(unittest.TestCase):
         self.assertEqual(doctors['P00194'], (1, Decimal(225)))
         self.assertEqual(doctors['P00169'], (1, Decimal(75)))
         self.assertEqual(total, (2, Decimal(150)))
+
+    def test_doctor_visits_merge_only_within_thirty_minutes_of_the_first_bill(self):
+        first, second = 'Dr Jaianusiya S P00194', 'Dr Santhosh Kumar S P00169'
+        rows = [line('visit-1', first, 'Clinical', 'Consultation', 100, role='Doctor', time='10:00:00'),
+                line('lab', first, 'Diagnostic', 'Tests', 100, role='Doctor', time='10:30:00'),
+                line('visit-2', first, 'Vaccination', 'Vaccine', 100, role='Doctor', time='10:30:01'),
+                line('other-pet', first, 'Clinical', 'Consultation', 100, pet='2', role='Doctor', time='10:02:00'),
+                line('other-doctor', second, 'Clinical', 'Consultation', 100, role='Doctor', time='10:02:00'),
+                line('next-day', first, 'Clinical', 'Consultation', 100, role='Doctor', time='10:02:00', day=DAY.replace(day=25))]
+        doctors, total, *_ = summarize(reversed(rows), DAY, DAY.replace(day=25))
+        self.assertEqual(doctors['P00194'], (4, Decimal(125)))
+        self.assertEqual(doctors['P00169'], (1, Decimal(100)))
+        self.assertEqual(total, (5, Decimal(120)))
+
+    def test_uncertain_pet_or_billing_time_keeps_the_original_invoice(self):
+        doctor = 'Dr Jaianusiya S P00194'
+        rows = [line('regular', doctor, 'Clinical', 'Consultation', 100, role='Doctor', time='10:05:00'),
+                line('two-pets', doctor, 'Diagnostic', 'Test', 100, role='Doctor', time='10:05:00'),
+                line('two-pets', doctor, 'Diagnostic', 'Test', 100, pet='2', role='Doctor', time='10:05:00'),
+                line('missing-pet', doctor, 'Diagnostic', 'Test', 100, pet='', role='Doctor', time='10:05:00'),
+                line('missing-time', doctor, 'Diagnostic', 'Test', 100, role='Doctor'),
+                line('invalid-time', doctor, 'Diagnostic', 'Test', 100, role='Doctor', time='malformed'),
+                line('zero', doctor, 'Clinical', 'Test', 0, role='Doctor', time='12:00:00')]
+        doctors, total, *_ = summarize(rows, DAY, DAY)
+        self.assertEqual(doctors['P00194'], (5, Decimal(120)))
+        self.assertEqual(total, (5, Decimal(120)))
 
     def test_grooming_counts_pets_and_deduplicates_shared_visits(self):
         shyam, vivek = 'A0693-Shyam D A', 'A0709-Kollabathina Vivek'
