@@ -87,8 +87,8 @@ def main():
                 import daily_sales_dashboard as dashboard
                 dashboard.ROOT = root
                 dashboard.MASTERS = root / 'Masters'
-                records, coverage, flags, sources = dashboard.load_sources(vb_files, gf_files)
-                data = dashboard.build(records, coverage, day, flags, sources)
+                records, coverage, flags, sources, retail_vow = dashboard.load_sources(vb_files, gf_files)
+                data = dashboard.build(records, coverage, day, flags, sources, retail_vow=retail_vow)
                 data['targets'] = dashboard.target_data(day, None)
                 data['targets'].update(dashboard.required_ads(day, data['targets']['current_monthly'],
                                       data['mtd']['revenue'] if data['mtd'] else None))
@@ -114,6 +114,7 @@ def main():
                 result.update(status='passed', ready_for_delivery=True, daily=data['daily'],
                               image_sha256=hashlib.sha256(image.read_bytes()).hexdigest(),
                               image_bytes=image.stat().st_size, mtd=data['mtd'],
+                              gofrugal_vow_excluded=data['gofrugal_vow_excluded'],
                               november_vow_adjustment=data['november_vow_adjustment'],
                               service_mapping_check={k: data['service_mapping_check'][k]
                                   for k in ('automatic_services', 'unresolved_qualifying_services')})

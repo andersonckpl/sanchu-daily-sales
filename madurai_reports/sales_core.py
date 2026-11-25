@@ -22,7 +22,7 @@ def col(n):
     return result
 
 
-def generate(records,flags,coverage,asof,mode,source_files,reference,*,periods=None):
+def generate(records,flags,coverage,asof,mode,source_files,reference,*,periods=None,retail_vow=()):
     ps,pe,cs,ce=periods or previous_range(asof)
     completed_month = mode == 'last_month'
     period_label = 'Full month' if completed_month else 'MTD'
@@ -54,7 +54,7 @@ def generate(records,flags,coverage,asof,mode,source_files,reference,*,periods=N
     add('Hospital revenue',previous_summary['hospital_revenue'],current_summary['hospital_revenue']);add('Hospital walk-ins (unique pet-days)',pwalk,cwalk)
     add('Hospital ABV / eligible pet-day','=IF(B22=0,"",B7/B22)','=IF(C22=0,"",C7/C22)')
     add('Hospital unique customer-days',pmet[1],cmet[1]);add('PBI-style service quantity (diagnostic)',sum(r['service_walkins'] for r in pv),sum(r['service_walkins'] for r in cv));add('Hospital bills',pmet[3],cmet[3])
-    add('GoFrugal revenue',previous_summary['retail_revenue'],current_summary['retail_revenue']);add('GoFrugal customer-days',visits(pg),visits(cg))
+    add('GoFrugal Unit revenue',previous_summary['retail_revenue'],current_summary['retail_revenue']);add('GoFrugal customer-days',visits(pg),visits(cg))
     add('GoFrugal ABV / customer-day','=IF(B14=0,"",B13/B14)','=IF(C14=0,"",C13/C14)')
     add('GoFrugal bills',metrics(pg)[3],metrics(cg)[3]);add('Clinical + Vaccination (unique)',visits([r for r in pv if r['walkin_category'] in ('Clinical','Vaccination')]),visits([r for r in cv if r['walkin_category'] in ('Clinical','Vaccination')]))
     add('All billed pet-days (incl. add-ons)',len({pet_day(r) for r in pv if r['visit']}),len({pet_day(r) for r in cv if r['visit']}))
@@ -286,6 +286,22 @@ def generate(records,flags,coverage,asof,mode,source_files,reference,*,periods=N
     for row,r in zip(detail,select(start,end) if mode=='history' else prior+current):row.extend([int(r['appointment_eligible']),r['eligibility_reason'],r['walkin_category']])
     sheets[-1]['blocks'][0]['headers'].extend(['Appointment eligible (1/0)','Eligibility reason','Walk-in category'])
     sheets[-1]['blocks'][0]['widths'].update({20:24,21:75,22:25})
+    vow_sheet = new('GoFrugal VOW', 'Madurai GoFrugal sales excluded from Unit results',
+                    'A PO No containing VOW classifies the whole bill as Vet on Wheels. The 2 November legacy adjustment appears in Checks and definitions.')
+    vow_periods = [(ps, pe), (cs, ce)]
+    vow_summary = []
+    for period_start, period_end in vow_periods:
+        bills = [row for row in retail_vow if period_start <= row['date'] <= period_end]
+        vow_summary.append([period_start, period_end, len(bills), total(bills)])
+    block(vow_sheet, '', ['From', 'Through', 'Tagged bills', 'Excluded sales before GST'], vow_summary,
+          {2:'integer', 3:'money'}, {0:18, 1:18, 2:20, 3:28, 4:28, 5:42})
+    vow_detail = [[row['date'], row['bill'], ', '.join(row['po_numbers']), row['qty'], row['revenue'],
+                   ', '.join(str(number) for number in row['source_rows'])] for row in retail_vow
+                  if any(period_start <= row['date'] <= period_end for period_start, period_end in vow_periods)]
+    detail_block = block(vow_sheet, 'Excluded GoFrugal bills',
+                         ['Date', 'Bill No', 'PO No', 'Net quantity', 'Sales before GST', 'Source CSV rows'],
+                         vow_detail, {3:'quantity', 4:'money'})
+    detail_block['text_columns'] = {2, 3}
     delta=total(current)-total(prior);ins=[['Revenue',f'Combined revenue changed by {delta:,.2f}; see category and quantity breakups.'],['Counting change',f'Hospital walk-ins: {pwalk:,.0f} to {cwalk:,.0f} unique pet-days. Owner/customer-days: {pmet[1]} to {cmet[1]}. No category sums or service quantities enter the hospital pet count.'],['PowerBI reconciliation','May +495 and September +625 revenue differences trace to returned source services. PowerBI counts are service quantities; their differences must not be interpreted as extra unique pets.'],['Product action','Product breakup is sorted by quantity change. Attribution to a team member needs a salesperson field or roster; the current GoFrugal export has neither.']]
     if cs<=PRICE_DATE<=ce:ins.append(['Price interpretation','Coimbatore alignment starts 06-Nov-2026; boarding and zero trimming are exceptions. The current period mixes before/after pricing.'])
     last_month=month_before(cs);last_end=cs-timedelta(days=1)
@@ -331,7 +347,7 @@ def generate(records,flags,coverage,asof,mode,source_files,reference,*,periods=N
         sh['freeze_cols']=freeze.get(sh['name'],1)
     # All multi-block comparison sheets share their first header row; Excel has
     # one fixed pane boundary, not independent sticky headers for each block.
-    order=['Dashboard','Insights','Categories','Clinical and vaccination','PowerBI reconciliation','PowerBI findings','Return review','Pet day workings','Visit workings','Doctors','Staff and unassigned','Daily comparison','Weekly comparison','Same weekdays','Weekday pattern','Hourly MTD','Product breakup','Service breakup','Monthly history','Hourly history','Doctor history','Source detail','Checks and definitions']
+    order=['Dashboard','Insights','Categories','Clinical and vaccination','PowerBI reconciliation','PowerBI findings','Return review','Pet day workings','Visit workings','Doctors','Staff and unassigned','Daily comparison','Weekly comparison','Same weekdays','Weekday pattern','Hourly MTD','Product breakup','Service breakup','Monthly history','Hourly history','Doctor history','Source detail','GoFrugal VOW','Checks and definitions']
     if mode=='history':order=['Monthly history','Weekly comparison','Hourly history','Doctor history']+[x for x in order if x not in ('Monthly history','Weekly comparison','Hourly history','Doctor history')]
     sheets.sort(key=lambda s:order.index(s['name']))
     return dict(sheets=sheets,asof=asof.isoformat(),mode=mode,controls=dict(previous_revenue=total(prior),current_revenue=total(current),hospital_previous_visits=pwalk,hospital_current_visits=cwalk,previous_customers=pmet[1],current_customers=cmet[1]),flags=flags)
@@ -362,8 +378,10 @@ def write_excel(spec,target):
             s.row_dimensions[start].height=60 if t['name'].startswith('Hourly') else 46 if t['name']=='Weekly comparison' else 36
             for i,row in enumerate(bb['rows'],start+1):
                 for j,v in enumerate(row,1):
-                    if isinstance(v,str) and re.fullmatch(r'\d{4}-\d{2}-\d{2}',v):v=date.fromisoformat(v)
+                    source_text = j in bb.get('text_columns', ())
+                    if not source_text and isinstance(v,str) and re.fullmatch(r'\d{4}-\d{2}-\d{2}',v):v=date.fromisoformat(v)
                     c=s.cell(i,j,v);c.font=Font(name='Arial',size=10)
+                    if source_text:c.data_type='s'
                     kind=bb['formats'].get(j-1)
                     if kind:c.number_format=FORMATS[kind]
                     if isinstance(v,date):c.number_format='dd-mmm-yyyy'

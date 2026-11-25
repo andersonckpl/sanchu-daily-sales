@@ -2,7 +2,6 @@
 import csv
 from datetime import date, datetime
 import importlib.util
-import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -95,15 +94,155 @@ class VowExclusionTests(unittest.TestCase):
                     writer=csv.writer(handle)
                     writer.writerow(['From 2026-11-17 to 2026-11-17'])
                     writer.writerow(['Outlet Name','Bill No','ItemCode','Customer Code','Bill Dt.',
-                                     'Item Name','Item Amt BeforeGST','Sold Qty'])
-                    writer.writerow(['Sanchu Madurai','A','I1','R1','2026-11-17','Retail medicine',20,1])
+                                     'Item Name','Item Amt BeforeGST','Sold Qty','PO No'])
+                    writer.writerow(['Sanchu Madurai','A','I1','R1','2026-11-17','Retail medicine',20,1,''])
                 with patch.object(engine,'excel_rows',return_value=vb), \
                      patch.object(engine,'period_vb',return_value=(date(2026,11,17),date(2026,11,17))):
-                    records,flags,span=engine.parse(Path('unused.xls'),path,{'I1':('Goods','Retail','Medicine')},{})
+                    records,flags,span,vow=engine.parse(Path('unused.xls'),path,{'I1':('Goods','Retail','Medicine')},{})
                 self.assertEqual([(r['source'],r['bill']) for r in records],[('Vetbuddy','B'),('GoFrugal','A')])
                 self.assertEqual(engine.total(records),50)
                 self.assertEqual(len([f for f in flags if f[1]=='VOW invoice excluded']),1)
                 self.assertEqual(span['vb_start'],date(2026,11,17))
+                self.assertEqual(vow, [])
+
+
+class GoFrugalVowTests(unittest.TestCase):
+    header = ['Outlet Name', 'Bill No', 'ItemCode', 'Customer Code', 'Bill Dt.',
+              'Item Name', 'Item Amt BeforeGST', 'Sold Qty', 'PO No']
+    masters = {'I1': ('Goods', 'Retail', 'Medicine')}
+    engine = ENGINES[0]
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+
+    def retail(self, first, last, rows, *, header=None):
+        path = self.root / f'retail_{first}_{last}.csv'
+        with path.open('w', newline='', encoding='utf-8') as handle:
+            writer = csv.writer(handle)
+            writer.writerow([f'From {first} to {last}'])
+            writer.writerow(self.header if header is None else header)
+            writer.writerows(rows)
+        return path
+
+    @staticmethod
+    def line(day, bill, revenue, po='', *, outlet='Sanchu Madurai', qty=1, item='I1'):
+        return [outlet, bill, item, 'R1', day, 'Retail medicine', revenue, qty, po]
+
+    def hospital(self, first, last, rows):
+        from openpyxl import Workbook
+
+        path = self.root / f'hospital_{first}_{last}.xlsx'
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.append([self.engine.CLINIC, f'From {first:%b %d, %Y} To {last:%b %d, %Y}'])
+        sheet.append(['Sr No.', 'Date', 'Client ID', 'Invoice #', 'Services and Goods', 'Net Sales',
+                      'Net Return', 'Qty', 'Doctor', 'Plan Category', 'Plan SubCategory', 'Patient'])
+        for index, (day, bill, revenue) in enumerate(rows, 1):
+            sheet.append([index, day, '1', bill, 'Consultation', revenue, 0, 1,
+                          'Dr Test', 'Treatment', 'Consultation', 'Fido'])
+        workbook.save(path)
+        workbook.close()
+        return path
+
+    def test_bill_split_matches_po_and_preserves_dates_outlet_and_return_sign(self):
+        first, last = date(2026, 11, 17), date(2026, 11, 18)
+        hospital = self.hospital(first, last, [(first, 'A', 50)])
+        retail = self.retail(first, last, [
+            self.line(first, 'A', 120, ' voW Madurai ', item='UNKNOWN'),
+            self.line(first, 'A', -20, qty=-1),
+            self.line(first, 'B', 30, 'Regular', outlet='Sanchu Madurai'),
+            self.line(first, 'B', 100, 'VOW', outlet='Sanchu Coimbatore'),
+            self.line(last, 'A', 90),
+            self.line(last, 'C', 60, 'MDUVOW123'),
+        ], header=self.header[:-1] + ['P.O. No.'])
+        unit, flags, _, excluded = self.engine.parse(hospital, retail, self.masters, {})
+        self.assertEqual([(row['source'], row['date'], row['bill']) for row in unit],
+                         [('Vetbuddy', first, 'A'), ('GoFrugal', first, 'B'), ('GoFrugal', last, 'A')])
+        self.assertEqual(self.engine.total(unit), 170)
+        self.assertEqual(self.engine.total(excluded), 160)
+        self.assertEqual(excluded[0]['source_rows'], [3, 4])
+        self.assertEqual(excluded[0]['po_numbers'], ['voW Madurai'])
+        self.assertEqual(excluded[0]['qty'], 0)
+        self.assertEqual(flags, [])
+
+    def test_november_2_exclusion_is_applied_only_once(self):
+        day = date(2026, 11, 2)
+        hospital = self.hospital(day, day, [(day, bill, revenue)
+                                            for bill, revenue in self.engine.VETBUDDY_INVOICES.items()])
+        for tagged, legacy in [(0, 3160), (1060.55, 2099.45), (3160, 0), (3300, 0)]:
+            with self.subTest(tagged=tagged):
+                lines = [self.line(day, 'UNIT', 5000)]
+                if tagged:
+                    lines.append(self.line(day, 'VOW', tagged, 'VOW'))
+                retail = self.retail(day, day, lines)
+                unit, flags, _, excluded = self.engine.parse(hospital, retail, self.masters, {})
+                self.assertEqual(self.engine.total(excluded), tagged)
+                self.assertAlmostEqual(self.engine.total(unit), 5000 - legacy, places=2)
+                self.assertEqual([r['revenue'] for r in unit if r.get('manual_adjustment')],
+                                 [-legacy] if legacy else [])
+                self.assertIn(f'{legacy:.2f} legacy adjustment', flags[-1][3])
+
+    def test_missing_po_column_fails_before_unit_sales_are_reported(self):
+        day = date(2026, 11, 17)
+        hospital = self.hospital(day, day, [(day, 'A', 50)])
+        retail = self.retail(day, day, [self.line(day, 'R', 100)[:-1]], header=self.header[:-1])
+        with self.assertRaisesRegex(ValueError, 'one PO No column'):
+            self.engine.parse(hospital, retail, self.masters, {})
+
+    def test_daily_scorecard_and_workbook_keep_vow_out_of_unit_totals(self):
+        from daily_sales_dashboard import build, load_sources
+        from daily_sales_image import render
+        from madurai_reports.build import build_workbook, parse_month
+        from openpyxl import load_workbook
+        from PIL import Image
+
+        masters = self.root / 'Masters'
+        masters.mkdir()
+        (masters / 'item_master.csv').write_text('Item Code,Generic,KOM,Generic Category\nI1,Goods,Retail,Medicine\n')
+        (masters / 'service_master.csv').write_text(
+            'Service name,PowerBI plan,PowerBI subcategory,Count as service walk-in\n'
+            'Consultation,Clinical,Consultation,1\n')
+        previous, previous_end = date(2026, 12, 1), date(2026, 12, 31)
+        current, day = date(2027, 1, 1), date(2027, 1, 2)
+        prev_hospital = self.hospital(previous, previous_end, [(previous, 'H0', 40)])
+        prev_retail = self.retail(previous, previous_end, [self.line(previous, 'R0', 60)])
+        curr_hospital = self.hospital(current, day, [(day, 'H1', 50)])
+        curr_retail = self.retail(current, day, [self.line(current, 'R1', 70), self.line(day, 'R2', 90, '=VOW')])
+        with patch('daily_sales_dashboard.MASTERS', masters):
+            unit, coverage, flags, sources, vow = load_sources([prev_hospital, curr_hospital], [prev_retail, curr_retail])
+            scorecard = build(unit, coverage, day, flags, sources, retail_vow=vow)
+        self.assertTrue(scorecard['ready_for_delivery'])
+        self.assertEqual(scorecard['daily']['retail_revenue'], 0)
+        self.assertEqual(scorecard['daily_comparison'][0]['metrics']['pet_store_bills'], 0)
+        self.assertEqual(scorecard['mtd']['retail_revenue'], 70)
+        self.assertEqual(scorecard['gofrugal_vow_excluded']['daily'], {'bills': 1, 'revenue': 90})
+        image_path = self.root / 'Daily Sales.png'
+        render(scorecard, image_path)
+        with Image.open(image_path) as image:
+            self.assertEqual(image.format, 'PNG')
+            image.verify()
+
+        months = {
+            previous: parse_month([(prev_hospital, previous, previous_end)], prev_retail,
+                                  masters, previous, previous_end),
+            current: parse_month([(curr_hospital, current, day)], curr_retail, masters, current, day),
+        }
+        for mode in ('mtd', 'last_month'):
+            with self.subTest(workbook=mode):
+                target = self.root / f'{mode}.xlsx'
+                build_workbook(target, (previous, date(2026, 12, 2), current, day), months, masters, [], mode)
+                workbook = load_workbook(target, read_only=True)
+                try:
+                    self.assertEqual(workbook['Dashboard']['C5'].value, 120)
+                    self.assertEqual(workbook['Dashboard']['C13'].value, 70)
+                    self.assertEqual(workbook['GoFrugal VOW']['D6'].value, 90)
+                    self.assertEqual(workbook['GoFrugal VOW']['C11'].value, '=VOW')
+                    self.assertEqual(workbook['GoFrugal VOW']['C11'].data_type, 's')
+                    self.assertTrue(all(row[4] != 'R2' for row in workbook['Source detail'].values))
+                finally:
+                    workbook.close()
 
 
 if __name__=='__main__':
