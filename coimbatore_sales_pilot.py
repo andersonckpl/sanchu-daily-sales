@@ -80,13 +80,15 @@ def split(hospital, retail, start, end):
             raw_category = rules.text(row["Plan Category"])
             subcategory = rules.text(row["Plan SubCategory"])
             client = rules.text(row["Client ID"])
+            sales = rules.amount(row["Net Sales"])
+            returns = rules.amount(row["Net Return"])
             target.append({
                 "source": "Vetbuddy", "date": day, "bill": bill, "name": name,
                 "qty": qty, "visit": qty > 0, "patient": rules.text(row["Patient"]),
                 "client": client, "raw_client": client, "row": 0,
                 "raw_category": raw_category, "subcategory": subcategory,
                 "category": rules.service_group(raw_category, subcategory),
-                "revenue": rules.amount(row["Net Sales"]) - rules.amount(row["Net Return"]),
+                "sales": sales, "returns": returns, "revenue": sales - returns,
             })
     for (day, bill), lines in retail.items():
         vow = any(rules.text(row["Customer Code"]).upper() in CODES or
