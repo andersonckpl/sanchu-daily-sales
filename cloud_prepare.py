@@ -32,6 +32,30 @@ def ranges(start, end):
         start = last + timedelta(days=1)
 
 
+def prepare_daily_review(records, coverage, day, output):
+    from daily_review_scorecard import render
+    from github_scorecard import image_filename
+
+    start = day.replace(day=1)
+    if any(value not in coverage['Vetbuddy'] for value in (start + timedelta(days=n) for n in range(day.day))):
+        raise ValueError('Daily Review requires complete Vetbuddy month-to-date coverage.')
+    with tempfile.TemporaryDirectory(prefix='madurai-daily-review-') as folder:
+        staged = Path(folder)
+        image = staged / image_filename(day, review=True)
+        size = render(records, day, image)
+        payload = image.read_bytes()
+        if not 0 < len(payload) <= 10_000_000:
+            raise ValueError('Daily Review PNG exceeds the output limit.')
+        result = {
+            'mode': 'daily_review', 'report_date': str(day), 'mtd_start': str(start),
+            'status': 'passed', 'ready_for_delivery': True, 'issue_count': 0,
+            'message_sent': False, 'image_size': size, 'image_bytes': len(payload),
+            'image_sha256': hashlib.sha256(payload).hexdigest(),
+        }
+        (staged / 'cloud-prepare-result.json').write_text(json.dumps(result, indent=2) + '\n')
+        shutil.copytree(staged, output)
+
+
 def main():
     os.umask(0o077)
     output = ROOT / 'cloud-output'
@@ -39,6 +63,9 @@ def main():
     if output.exists():
         shutil.rmtree(output)
     output.mkdir(mode=0o700)
+    review_output = ROOT / 'cloud-review-output'
+    if review_output.exists():
+        shutil.rmtree(review_output)
     result = {'mode': 'cloud_prepare_only', 'status': 'starting',
               'whatsapp_opened': False, 'message_sent': False,
               'schedule_installed': False, 'raw_reports_uploaded': False}
@@ -118,6 +145,14 @@ def main():
                               november_vow_adjustment=data['november_vow_adjustment'],
                               service_mapping_check={k: data['service_mapping_check'][k]
                                   for k in ('automatic_services', 'unresolved_qualifying_services')})
+                try:
+                    prepare_daily_review(records, coverage, day, review_output)
+                    if allowed_day(datetime.now(ZoneInfo('Asia/Kolkata')).date(), pilot_delivered) != day:
+                        raise RuntimeError('India date changed during the Daily Review build.')
+                    print('Daily Review scorecard prepared and validated.')
+                except Exception as exc:
+                    shutil.rmtree(review_output, ignore_errors=True)
+                    print('Daily Review scorecard held (' + type(exc).__name__ + ').')
         print('Cloud scorecard prepared and validated. No WhatsApp message sent.')
         return 0
     except Exception as exc:

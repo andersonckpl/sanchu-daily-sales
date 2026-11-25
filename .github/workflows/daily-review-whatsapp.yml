@@ -1,0 +1,38 @@
+name: Madurai Daily Review WhatsApp
+
+on:
+  schedule:
+    - cron: '30 4 * * *' # 10:00 IST.
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: madurai-daily-review-whatsapp
+  cancel-in-progress: false
+
+jobs:
+  deliver:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.11'
+      - name: Install image validation dependency
+        run: python -m pip install --disable-pip-version-check 'Pillow==11.3.0'
+      - name: Deliver the validated Daily Review to Daily Sales recipients
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GREEN_API_URL: ${{ secrets.GREEN_API_URL }}
+          GREEN_API_MEDIA_URL: ${{ secrets.GREEN_API_MEDIA_URL }}
+          GREEN_API_INSTANCE_ID: ${{ secrets.GREEN_API_INSTANCE_ID }}
+          GREEN_API_TOKEN: ${{ secrets.GREEN_API_TOKEN }}
+          GREEN_API_RECIPIENT_NUMBER: ${{ secrets.GREEN_API_RECIPIENT_NUMBER }}
+          GREEN_API_ADDITIONAL_NUMBERS: ${{ secrets.GREEN_API_ADDITIONAL_NUMBERS }}
+        run: python green_api_daily_sales.py --review
