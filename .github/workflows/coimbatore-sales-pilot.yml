@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: '35 3 24-30 11 *' # 09:05 IST. Python also gates the exact pilot year and dates.
   workflow_dispatch:
+    inputs:
+      send_to_test_number:
+        description: Send the validated scorecard to the configured test number
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -27,6 +32,7 @@ jobs:
         id: gate
         env:
           EVENT_NAME: ${{ github.event_name }}
+          MANUAL_SEND: ${{ inputs.send_to_test_number }}
           GREEN_API_TEST_NUMBER: ${{ secrets.GREEN_API_TEST_NUMBER }}
         run: |
           python3 - <<'PY'
@@ -38,11 +44,15 @@ jobs:
           now = datetime.now(IST)
           scheduled = os.environ['EVENT_NAME'] == 'schedule'
           allowed = authorized(now)
-          if scheduled and allowed and not re.fullmatch(r'[1-9][0-9]{7,14}', os.environ['GREEN_API_TEST_NUMBER'].strip()):
+          manual_send = os.environ['EVENT_NAME'] == 'workflow_dispatch' and os.environ['MANUAL_SEND'] == 'true'
+          if manual_send and not allowed:
+              raise SystemExit('Manual sending is outside the Coimbatore pilot delivery window.')
+          send = (scheduled or manual_send) and allowed
+          if send and not re.fullmatch(r'[1-9][0-9]{7,14}', os.environ['GREEN_API_TEST_NUMBER'].strip()):
               raise SystemExit('The configured Green API test recipient is unavailable.')
           with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
               print('build=' + str(not scheduled or allowed).lower(), file=out)
-              print('send=' + str(scheduled and allowed).lower(), file=out)
+              print('send=' + str(send).lower(), file=out)
               print('day=' + str(now.date()), file=out)
           PY
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
