@@ -66,8 +66,9 @@ def extract(path, start, day):
         records.append(dict(source='Vetbuddy', date=d, bill=bill,
                             name=rules.text(r['Services and Goods']),
                             groomer=rules.text(r['Doctor']).partition('-')[0].strip(),
-                            qty=rules.amount(r['Qty']),
-                            revenue=rules.amount(r['Net Sales']) - rules.amount(r['Net Return']),
+                            qty=Decimal(str(rules.amount(r['Qty']))),
+                            revenue=(Decimal(str(rules.amount(r['Net Sales']))) -
+                                     Decimal(str(rules.amount(r['Net Return'])))),
                             row=serial))
     if coverage != {start + DAY * i for i in range((day - start).days + 1)}:
         raise ValueError('The export is missing a billing day.')
