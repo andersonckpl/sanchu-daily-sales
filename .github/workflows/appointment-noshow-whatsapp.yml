@@ -39,7 +39,7 @@ jobs:
           python-version: '3.11'
       - name: Install dependencies
         run: |
-          python -m pip install --disable-pip-version-check playwright==1.56.0 xlrd==2.0.2 openpyxl==3.1.5
+          python -m pip install --disable-pip-version-check -r requirements.txt
           command -v google-chrome >/dev/null || python -m playwright install --with-deps chrome
       - name: Build both unit workbooks and deliver on the daily schedule
         env:
