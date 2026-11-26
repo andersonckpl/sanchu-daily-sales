@@ -32,11 +32,16 @@ class DailyReviewTests(unittest.TestCase):
                 line('shared', first, 'Saloon', 'C', 500, role='Doctor'),
                 line('shared', second, 'Vaccination', 'D', 75, role='Doctor'),
                 line('charge', first, 'Clinical', 'E', 100, pet='3', role='Doctor'),
-                line('refund', first, 'Clinical', 'E', pet='3', role='Doctor', returns=100)]
+                line('refund', first, 'Clinical', 'E', pet='3', role='Doctor', returns=100),
+                line('shared', second, 'Clinical', 'Vaccine Cold Chain Storage Charges', 30, role='Doctor'),
+                line('shared', second, 'Clinical', 'Vaccination Disposable Charges', 50, role='Doctor', returns=10),
+                line('shared', second, 'Clinical', 'One time Pet Registration', 200, role='Doctor'),
+                line('registration', second, 'Clinical', 'One time Pet Registration', 200, pet='4', role='Doctor')]
         doctors, total, *_ = summarize(rows, DAY, DAY)
-        self.assertEqual(doctors['P00194'], (1, Decimal(225)))
-        self.assertEqual(doctors['P00169'], (1, Decimal(75)))
-        self.assertEqual(total, (1, Decimal(300)))
+        self.assertEqual(doctors['Clinical']['P00194'], (1, Decimal(225)))
+        self.assertEqual(doctors['Clinical']['P00169'], (0, None))
+        self.assertEqual(doctors['Vaccination']['P00169'], (1, Decimal(145)))
+        self.assertEqual(total, {'Clinical': (1, Decimal(225)), 'Vaccination': (1, Decimal(145))})
 
     def test_doctor_pet_days_count_shared_invoices_and_repeat_bills(self):
         first, second = 'Dr Jaianusiya S P00194', 'Dr Santhosh Kumar S P00169'
@@ -45,11 +50,14 @@ class DailyReviewTests(unittest.TestCase):
                 line('visit-2', first, 'Vaccination', 'Vaccine', 100, role='Doctor', time='19:00:00'),
                 line('visit-2', first, 'Clinical', 'Consultation', 100, pet='2', role='Doctor', time='19:00:00'),
                 line('other-doctor', second, 'Clinical', 'Consultation', 100, role='Doctor', time='10:02:00'),
+                line('night', 'Dr Mohan Raj S P00168', 'Clinical', 'Consultation', 100, role='Doctor'),
                 line('next-day', first, 'Clinical', 'Consultation', 100, role='Doctor', time='10:02:00', day=DAY.replace(day=25))]
         doctors, total, *_ = summarize(reversed(rows), DAY, DAY.replace(day=25))
-        self.assertEqual(doctors['P00194'], (3, Decimal(500) / 3))
-        self.assertEqual(doctors['P00169'], (1, Decimal(100)))
-        self.assertEqual(total, (3, Decimal(200)))
+        self.assertEqual(doctors['Clinical']['P00194'], (3, Decimal(400) / 3))
+        self.assertEqual(doctors['Clinical']['P00169'], (1, Decimal(100)))
+        self.assertEqual(doctors['Clinical']['Night Doctors'], (1, Decimal(200)))
+        self.assertEqual(doctors['Vaccination']['P00194'], (1, Decimal(100)))
+        self.assertEqual(total, {'Clinical': (3, Decimal(200)), 'Vaccination': (1, Decimal(100))})
 
     def test_doctor_revenue_requires_pet_id_but_not_billing_time(self):
         doctor = 'Dr Jaianusiya S P00194'
@@ -57,8 +65,8 @@ class DailyReviewTests(unittest.TestCase):
                 line('invalid-time', doctor, 'Diagnostic', 'Test', 100, role='Doctor', time='malformed'),
                 line('zero', doctor, 'Clinical', 'Test', pet='', role='Doctor')]
         doctors, total, *_ = summarize(rows, DAY, DAY)
-        self.assertEqual(doctors['P00194'], (1, Decimal(200)))
-        self.assertEqual(total, (1, Decimal(200)))
+        self.assertEqual(doctors['Clinical']['P00194'], (1, Decimal(200)))
+        self.assertEqual(total['Clinical'], (1, Decimal(200)))
         for pet in ('', '0'):
             with self.subTest(pet=pet), self.assertRaisesRegex(ValueError, 'require a pet ID'):
                 summarize([line('missing-pet', doctor, 'Diagnostic', 'Test', 100, pet=pet, role='Doctor')], DAY, DAY)

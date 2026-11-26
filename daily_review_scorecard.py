@@ -24,7 +24,12 @@ GROOMERS = {
     'A0764': 'Abinaya L',
     'A0761': 'Sasikumar K',
 }
-DOCTOR_CATEGORIES = {'Clinical', 'Diagnostic', 'Vaccination'}
+ABV_SECTIONS = ('Clinical', 'Vaccination')
+DOCTOR_CATEGORIES = {*ABV_SECTIONS, 'Diagnostic'}
+VACCINE_ADD_ONS = {'vaccine cold chain storage charges', 'vaccination disposable charges'}
+REGISTRATION = 'one time pet registration'
+NIGHT_DOCTORS = ('P00168', 'P00169')
+NIGHT_TOTAL = 'Night Doctors'
 
 
 def money(value):
@@ -51,18 +56,20 @@ def summarize(records, start, end):
     visits = defaultdict(set)
     converted = defaultdict(set)
     unit_pets = set()
-    doctor_pet_days = defaultdict(Decimal)
+    doctor_pet_days = {section: defaultdict(Decimal) for section in ABV_SECTIONS}
     doctor_names = DOCTORS.copy()
     grooming = []
+    records = [row for row in records if row['source'] == 'Vetbuddy' and start <= row['date'] <= end]
+    vaccine_bills = {(row['date'], row['bill']) for row in records
+                     if row['category'] == 'Vaccination' and row['bill']}
     for row in records:
         day = row['date']
-        if row['source'] != 'Vetbuddy' or not start <= day <= end:
-            continue
         if row['category'] == 'Saloon' and row['qty'] > 0:
             if not row['patient_id'] or not row['bill']:
                 raise ValueError('Grooming lines require a pet ID and an invoice number.')
             grooming.append(row)
-        if row['role'] == 'Doctor' and row['category'] in DOCTOR_CATEGORIES:
+        item = canonical(row['name']).replace('-', ' ')
+        if row['role'] == 'Doctor' and row['category'] in DOCTOR_CATEGORIES and item != REGISTRATION:
             name = row['doctor'].strip()
             code = re.search(r'\bP\d+$', name)
             key = code.group() if code else name
@@ -78,7 +85,10 @@ def summarize(records, start, end):
             pet_id = str(row.get('patient_id') or '').strip()
             if not pet_id or pet_id == '0':
                 raise ValueError('Doctor sales lines with net value require a pet ID.')
-            doctor_pet_days[key, day, pet_id] += net
+            vaccination = row['category'] == 'Vaccination' or (
+                (day, row['bill']) in vaccine_bills and item in VACCINE_ADD_ONS)
+            section = 'Vaccination' if vaccination else 'Clinical'
+            doctor_pet_days[section][key, day, pet_id] += net
 
     combo_pets = {(row['date'], row['bill'], row['patient_id']) for row in grooming
                   if canonical(row['name']) == 'combo'}
@@ -93,20 +103,30 @@ def summarize(records, start, end):
             if (row['date'], row['bill'], row['patient_id']) in combo_pets:
                 converted[code].add(pet_day)
 
-    totals = defaultdict(Decimal)
-    counts = Counter()
-    unit_doctor_pet_days = defaultdict(Decimal)
-    for (code, day, pet_id), subtotal in doctor_pet_days.items():
-        totals[code] += subtotal
-        counts[code] += int(subtotal != 0)
-        unit_doctor_pet_days[day, pet_id] += subtotal
-    doctors = {code: (counts[code], totals[code] / counts[code] if counts[code] else None)
-               for code in doctor_names}
-    count = sum(subtotal != 0 for subtotal in unit_doctor_pet_days.values())
-    doctor_abv = (count, sum(unit_doctor_pet_days.values()) / count if count else None)
+    doctors, doctor_abv = {}, {}
+    for section, pet_days in doctor_pet_days.items():
+        totals = defaultdict(Decimal)
+        counts = Counter()
+        unit_pet_days = defaultdict(Decimal)
+        night_pet_days = defaultdict(Decimal)
+        for (code, day, pet_id), subtotal in pet_days.items():
+            totals[code] += subtotal
+            counts[code] += int(subtotal != 0)
+            unit_pet_days[day, pet_id] += subtotal
+            if code in NIGHT_DOCTORS:
+                night_pet_days[day, pet_id] += subtotal
+        doctors[section] = {code: (counts[code], totals[code] / counts[code] if counts[code] else None)
+                            for code in doctor_names}
+        doctors[section][NIGHT_TOTAL] = pet_day_abv(night_pet_days.values())
+        doctor_abv[section] = pet_day_abv(unit_pet_days.values())
     groomers = {code: (len(visits[code]), len(converted[code])) for code in GROOMERS}
     grooming_total = tuple(len(set().union(*bucket.values())) for bucket in (visits, converted))
     return doctors, doctor_abv, groomers, grooming_total, len(unit_pets), doctor_names
+
+
+def pet_day_abv(subtotals):
+    count = sum(subtotal != 0 for subtotal in subtotals)
+    return count, sum(subtotals) / count if count else None
 
 
 SCALE = 2
@@ -136,9 +156,10 @@ def render(records, report_day, output):
     day = summarize(records, report_day, report_day)
     mtd = summarize(records, report_day.replace(day=1), report_day)
     doctor_names = mtd[-1]
-    extra = 44 * (len(doctor_names) - len(DOCTORS))
+    extra = 44 * (len(doctor_names) - len(DOCTORS) + 1)
+    panel_step = 513 + extra
     offset = 0
-    image = Image.new('RGB', (WIDTH * SCALE, (HEIGHT + extra) * SCALE), PALETTE['bg'])
+    image = Image.new('RGB', (WIDTH * SCALE, (HEIGHT + extra + panel_step) * SCALE), PALETTE['bg'])
     draw = ImageDraw.Draw(image)
 
     def rect(x1, y1, x2, y2, fill, radius=0):
@@ -168,41 +189,53 @@ def render(records, report_day, output):
     daily_doctors, daily_abv, daily_groomers, daily_combo, daily_unit_pets, _ = day
     mtd_doctors, mtd_abv, mtd_groomers, mtd_combo, _, _ = mtd
     cards = [
-        (42, 'Doctors’ ABV per Pet', money(daily_abv[1]), f'{daily_abv[0]} eligible pets', 'mint', 'green'),
-        (642, 'Grooming combo conversion', rate(daily_combo[1], daily_combo[0]),
+        *((42 + i * 398, f'{section} ABV', money(daily_abv[section][1]),
+           f'{daily_abv[section][0]} eligible pets', 'mint', 'green')
+          for i, section in enumerate(ABV_SECTIONS)),
+        (838, 'Grooming combo conversion', rate(daily_combo[1], daily_combo[0]),
          f'{daily_combo[1]} of {daily_combo[0]} roster visits', 'cream', 'amber'),
     ]
     for x, title, value, detail, background, foreground in cards:
-        rect(x, 226, x + 576, 365, background, 20)
-        text(x + 26, 256, title, 25, foreground, 'Bold', max_width=490)
-        text(x + 24, 312, value, 54, foreground, 'Bold', max_width=342)
-        text(x + 550, 325, detail, 22, foreground, 'SemiBold', align='r', max_width=270)
+        rect(x, 226, x + 380, 365, background, 20)
+        text(x + 24, 254, title, 25, foreground, 'Bold', max_width=332)
+        text(x + 24, 299, value, 45, foreground, 'Bold', max_width=332)
+        text(x + 24, 340, detail, 21, foreground, 'SemiBold', max_width=332)
 
-    rect(42, 386, 1218, 879 + extra, 'white', 23)
-    text(72, 425, 'Doctors’ ABV per Pet', 39, weight='Bold')
-    text(1181, 427, 'Net sales per billed pet per day', 23, 'muted', 'SemiBold', align='r')
-    rect(64, 462, 1196, 540, 'pale', 10)
-    rect(439, 466, 796, 536, 'mint', 8)
-    text(77, 513, 'Doctor', 24, weight='Bold')
-    text(619, 483, date_label, 19, 'green', 'Bold', align='m')
-    text(991, 483, 'MTD', 19, 'green', 'Bold', align='m')
     cols = (560, 765, 919, 1168)
-    for x, label in zip(cols, ('Pet-days', 'ABV', 'Pet-days', 'ABV')):
-        text(x, 517, label, 22, 'muted', 'SemiBold', align='r')
-    for i, (code, name) in enumerate(doctor_names.items()):
-        top = 545 + i * 44
-        if i % 2:
-            rect(65, top, 1195, top + 43, 'pale', 5)
-        text(77, top + 21, name, 27, weight='SemiBold', max_width=350)
-        previous, current = daily_doctors.get(code, (0, None)), mtd_doctors[code]
+    day_codes = [code for code in doctor_names if code not in NIGHT_DOCTORS]
+    for panel, section in enumerate(ABV_SECTIONS):
+        offset = panel * panel_step
+        rect(42, 386, 1218, 879 + extra, 'white', 23)
+        text(72, 425, f'{section} ABV', 39, weight='Bold')
+        text(1181, 427, 'Net sales per billed pet per day', 23, 'muted', 'SemiBold', align='r')
+        rect(64, 462, 1196, 540, 'pale', 10)
+        rect(439, 466, 796, 536, 'mint', 8)
+        text(77, 513, 'Doctor', 24, weight='Bold')
+        text(619, 483, date_label, 19, 'green', 'Bold', align='m')
+        text(991, 483, 'MTD', 19, 'green', 'Bold', align='m')
+        for x, label in zip(cols, ('Pet-days', 'ABV', 'Pet-days', 'ABV')):
+            text(x, 517, label, 22, 'muted', 'SemiBold', align='r')
+        for i, code in enumerate([*day_codes, NIGHT_TOTAL, *NIGHT_DOCTORS]):
+            top = 545 + i * 44
+            subtotal = code == NIGHT_TOTAL
+            if subtotal or i % 2:
+                rect(65, top, 1195, top + 43, 'mint' if subtotal else 'pale', 5)
+            name = NIGHT_TOTAL if subtotal else doctor_names[code]
+            x = 103 if code in NIGHT_DOCTORS else 77
+            text(x, top + 21, name, 25, 'green' if subtotal else 'ink',
+                 'Bold' if subtotal else 'SemiBold', max_width=320)
+            previous = daily_doctors[section].get(code, (0, None))
+            current = mtd_doctors[section][code]
+            for x, value in zip(cols, (str(previous[0]), money(previous[1]), str(current[0]), money(current[1]))):
+                text(x, top + 21, value, 25, 'green' if subtotal else 'ink', 'SemiBold', align='r')
+        offset += extra
+        rect(65, 813, 1195, 861, 'mint', 8)
+        text(77, 837, 'Unit total', 27, 'green', 'Bold')
+        previous, current = daily_abv[section], mtd_abv[section]
         for x, value in zip(cols, (str(previous[0]), money(previous[1]), str(current[0]), money(current[1]))):
-            text(x, top + 21, value, 25, 'muted' if value == '—' else 'ink', 'SemiBold', align='r')
-    offset = extra
-    rect(65, 813, 1195, 861, 'mint', 8)
-    text(77, 837, 'Total', 27, 'green', 'Bold')
-    for x, value in zip(cols, (str(daily_abv[0]), money(daily_abv[1]), str(mtd_abv[0]), money(mtd_abv[1]))):
-        text(x, 837, value, 27, 'green', 'Bold', align='r')
+            text(x, 837, value, 27, 'green', 'Bold', align='r')
 
+    offset = extra + panel_step
     rect(42, 899, 1218, 1326, 'white', 23)
     text(72, 939, 'Groomers’ Combo Conversion', 37, weight='Bold', max_width=750)
     text(1181, 942, 'Pet visits', 22, 'muted', 'SemiBold', align='r')
@@ -234,13 +267,13 @@ def render(records, report_day, output):
     text(53, 1354, f'{report_day:%d %b} grooming walk-ins  {daily_unit_pets} unit-wide · {daily_combo[0]} on roster · {daily_unit_pets - daily_combo[0]} outside roster',
          23, 'green', 'Bold', max_width=1154)
     line(53, 1377, 1207, 1377)
-    text(53, 1400, 'Doctors’ ABV uses their own Clinical, Diagnostics and Vaccination lines, net of returns and before GST.',
+    text(53, 1400, 'Clinical includes diagnostics. Vaccination includes cold-chain and disposable charges on vaccine bills.',
          19, 'muted', max_width=1154)
-    text(53, 1426, 'Each doctor counts a pet once per day. Unit totals count shared pets once. Zero-net pet-days are excluded.',
+    text(53, 1426, 'ABV is before GST, net of returns, and excludes registration fees and zero-net pet-days.',
          19, 'muted', max_width=1154)
-    text(53, 1452, 'Grooming counts each pet ID once per groomer per day. Team totals deduplicate shared visits.',
+    text(53, 1452, 'Each ABV section counts one pet per day per doctor. Night and unit totals deduplicate shared pets.',
          19, 'muted', max_width=1154)
-    text(53, 1478, 'Combo counts the exact item. Vet on Wheels is excluded.',
+    text(53, 1478, 'Grooming deduplicates pets daily per groomer and for the team. Exact Combo item only. Vet on Wheels excluded.',
          19, 'muted', max_width=1154)
 
     image.save(output, format='PNG', optimize=True)
@@ -249,4 +282,3 @@ def render(records, report_day, output):
             raise ValueError('Daily Review output is not the expected PNG.')
         saved.verify()
     return list(image.size)
-
