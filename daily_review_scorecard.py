@@ -1,6 +1,5 @@
 """Render Madurai's daily Doctors’ ABV and Groomers’ Combo Conversion."""
 from collections import Counter, defaultdict
-from datetime import datetime, time, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from functools import lru_cache
 from pathlib import Path
@@ -26,7 +25,6 @@ GROOMERS = {
     'A0761': 'Sasikumar K',
 }
 DOCTOR_CATEGORIES = {'Clinical', 'Diagnostic', 'Vaccination'}
-DOCTOR_VISIT_WINDOW = timedelta(minutes=30)
 
 
 def money(value):
@@ -49,45 +47,11 @@ def rate(converted, visits):
     return f'{percent}%'
 
 
-def doctor_visit_counts(invoices, billing_details):
-    counts = Counter()
-    close_bills = defaultdict(list)
-    for (doctor, day, bill), subtotal in invoices.items():
-        if subtotal == 0:
-            continue
-        details = billing_details[doctor, day, bill]
-        if len(details) != 1:
-            counts[doctor] += 1
-            continue
-        pet_id, billed_at = next(iter(details))
-        if not pet_id or not billed_at:
-            counts[doctor] += 1
-            continue
-        try:
-            stamp = datetime.combine(day, time.fromisoformat(billed_at))
-        except ValueError:
-            counts[doctor] += 1
-            continue
-        if stamp.tzinfo is not None:
-            counts[doctor] += 1
-            continue
-        close_bills[doctor, day, pet_id].append(stamp)
-
-    for (doctor, _, _), stamps in close_bills.items():
-        visit_start = None
-        for stamp in sorted(stamps):
-            if visit_start is None or stamp - visit_start > DOCTOR_VISIT_WINDOW:
-                counts[doctor] += 1
-                visit_start = stamp
-    return counts
-
-
 def summarize(records, start, end):
     visits = defaultdict(set)
     converted = defaultdict(set)
     unit_pets = set()
-    invoices = defaultdict(Decimal)
-    billing_details = defaultdict(set)
+    doctor_pet_days = defaultdict(Decimal)
     doctor_names = DOCTORS.copy()
     grooming = []
     for row in records:
@@ -102,17 +66,19 @@ def summarize(records, start, end):
             name = row['doctor'].strip()
             code = re.search(r'\bP\d+$', name)
             key = code.group() if code else name
-            if not key or not row['bill']:
-                raise ValueError('Doctor sales lines require attribution and an invoice number.')
+            if not key:
+                raise ValueError('Doctor sales lines require doctor attribution.')
             display = name[:code.start()].strip() if code else name
             if doctor_names.setdefault(key, display) != display and key not in DOCTORS:
                 raise ValueError('Doctor attribution differs across source lines.')
-            invoice_key = (key, day, row['bill'])
-            net = Decimal(str(row['sales'])) - Decimal(str(row['returns']))
-            invoices[invoice_key] += net.quantize(PAISE, rounding=ROUND_HALF_UP)
+            net = (Decimal(str(row['sales'])) - Decimal(str(row['returns']))).quantize(
+                PAISE, rounding=ROUND_HALF_UP)
+            if not net:
+                continue
             pet_id = str(row.get('patient_id') or '').strip()
-            billed_at = str(row.get('time') or '').strip()
-            billing_details[invoice_key].add((pet_id, billed_at))
+            if not pet_id or pet_id == '0':
+                raise ValueError('Doctor sales lines with net value require a pet ID.')
+            doctor_pet_days[key, day, pet_id] += net
 
     combo_pets = {(row['date'], row['bill'], row['patient_id']) for row in grooming
                   if canonical(row['name']) == 'combo'}
@@ -128,13 +94,16 @@ def summarize(records, start, end):
                 converted[code].add(pet_day)
 
     totals = defaultdict(Decimal)
-    for (code, _, _), subtotal in invoices.items():
+    counts = Counter()
+    unit_doctor_pet_days = defaultdict(Decimal)
+    for (code, day, pet_id), subtotal in doctor_pet_days.items():
         totals[code] += subtotal
-    counts = doctor_visit_counts(invoices, billing_details)
+        counts[code] += int(subtotal != 0)
+        unit_doctor_pet_days[day, pet_id] += subtotal
     doctors = {code: (counts[code], totals[code] / counts[code] if counts[code] else None)
                for code in doctor_names}
-    count = sum(counts.values())
-    doctor_abv = (count, sum(totals.values()) / count if count else None)
+    count = sum(subtotal != 0 for subtotal in unit_doctor_pet_days.values())
+    doctor_abv = (count, sum(unit_doctor_pet_days.values()) / count if count else None)
     groomers = {code: (len(visits[code]), len(converted[code])) for code in GROOMERS}
     grooming_total = tuple(len(set().union(*bucket.values())) for bucket in (visits, converted))
     return doctors, doctor_abv, groomers, grooming_total, len(unit_pets), doctor_names
@@ -199,7 +168,7 @@ def render(records, report_day, output):
     daily_doctors, daily_abv, daily_groomers, daily_combo, daily_unit_pets, _ = day
     mtd_doctors, mtd_abv, mtd_groomers, mtd_combo, _, _ = mtd
     cards = [
-        (42, 'Doctors’ ABV', money(daily_abv[1]), f'{daily_abv[0]} eligible visits', 'mint', 'green'),
+        (42, 'Doctors’ ABV per Pet', money(daily_abv[1]), f'{daily_abv[0]} eligible pets', 'mint', 'green'),
         (642, 'Grooming combo conversion', rate(daily_combo[1], daily_combo[0]),
          f'{daily_combo[1]} of {daily_combo[0]} roster visits', 'cream', 'amber'),
     ]
@@ -210,15 +179,15 @@ def render(records, report_day, output):
         text(x + 550, 325, detail, 22, foreground, 'SemiBold', align='r', max_width=270)
 
     rect(42, 386, 1218, 879 + extra, 'white', 23)
-    text(72, 425, 'Doctors’ ABV', 39, weight='Bold')
-    text(1181, 427, 'Net sales per eligible visit', 23, 'muted', 'SemiBold', align='r')
+    text(72, 425, 'Doctors’ ABV per Pet', 39, weight='Bold')
+    text(1181, 427, 'Net sales per billed pet per day', 23, 'muted', 'SemiBold', align='r')
     rect(64, 462, 1196, 540, 'pale', 10)
     rect(439, 466, 796, 536, 'mint', 8)
     text(77, 513, 'Doctor', 24, weight='Bold')
     text(619, 483, date_label, 19, 'green', 'Bold', align='m')
     text(991, 483, 'MTD', 19, 'green', 'Bold', align='m')
     cols = (560, 765, 919, 1168)
-    for x, label in zip(cols, ('Visits', 'ABV', 'Visits', 'ABV')):
+    for x, label in zip(cols, ('Pet-days', 'ABV', 'Pet-days', 'ABV')):
         text(x, 517, label, 22, 'muted', 'SemiBold', align='r')
     for i, (code, name) in enumerate(doctor_names.items()):
         top = 545 + i * 44
@@ -267,7 +236,7 @@ def render(records, report_day, output):
     line(53, 1377, 1207, 1377)
     text(53, 1400, 'Doctors’ ABV uses their own Clinical, Diagnostics and Vaccination lines, net of returns and before GST.',
          19, 'muted', max_width=1154)
-    text(53, 1426, 'Same doctor, pet ID and date: bills within 30 minutes of the first bill count as one visit. Zero-value bills are excluded.',
+    text(53, 1426, 'Each doctor counts a pet once per day. Unit totals count shared pets once. Zero-net pet-days are excluded.',
          19, 'muted', max_width=1154)
     text(53, 1452, 'Grooming counts each pet ID once per groomer per day. Team totals deduplicate shared visits.',
          19, 'muted', max_width=1154)

@@ -25,43 +25,43 @@ def line(bill, person, category, name, sales=0, *, pet='1', role='Staff', return
 
 
 class DailyReviewTests(unittest.TestCase):
-    def test_doctor_service_scope_and_invoice_level_netting(self):
+    def test_doctor_service_scope_and_pet_day_netting(self):
         first, second = 'Dr Jaianusiya S P00194', 'Dr Santhosh Kumar S P00169'
         rows = [line('shared', first, 'Clinical', 'A', 200, role='Doctor', returns=25),
                 line('shared', first, 'Diagnostic', 'B', 50, role='Doctor'),
                 line('shared', first, 'Saloon', 'C', 500, role='Doctor'),
                 line('shared', second, 'Vaccination', 'D', 75, role='Doctor'),
-                line('zero', first, 'Clinical', 'E', 100, role='Doctor', returns=100)]
+                line('charge', first, 'Clinical', 'E', 100, pet='3', role='Doctor'),
+                line('refund', first, 'Clinical', 'E', pet='3', role='Doctor', returns=100)]
         doctors, total, *_ = summarize(rows, DAY, DAY)
         self.assertEqual(doctors['P00194'], (1, Decimal(225)))
         self.assertEqual(doctors['P00169'], (1, Decimal(75)))
-        self.assertEqual(total, (2, Decimal(150)))
+        self.assertEqual(total, (1, Decimal(300)))
 
-    def test_doctor_visits_merge_only_within_thirty_minutes_of_the_first_bill(self):
+    def test_doctor_pet_days_count_shared_invoices_and_repeat_bills(self):
         first, second = 'Dr Jaianusiya S P00194', 'Dr Santhosh Kumar S P00169'
         rows = [line('visit-1', first, 'Clinical', 'Consultation', 100, role='Doctor', time='10:00:00'),
                 line('lab', first, 'Diagnostic', 'Tests', 100, role='Doctor', time='10:30:00'),
-                line('visit-2', first, 'Vaccination', 'Vaccine', 100, role='Doctor', time='10:30:01'),
-                line('other-pet', first, 'Clinical', 'Consultation', 100, pet='2', role='Doctor', time='10:02:00'),
+                line('visit-2', first, 'Vaccination', 'Vaccine', 100, role='Doctor', time='19:00:00'),
+                line('visit-2', first, 'Clinical', 'Consultation', 100, pet='2', role='Doctor', time='19:00:00'),
                 line('other-doctor', second, 'Clinical', 'Consultation', 100, role='Doctor', time='10:02:00'),
                 line('next-day', first, 'Clinical', 'Consultation', 100, role='Doctor', time='10:02:00', day=DAY.replace(day=25))]
         doctors, total, *_ = summarize(reversed(rows), DAY, DAY.replace(day=25))
-        self.assertEqual(doctors['P00194'], (4, Decimal(125)))
+        self.assertEqual(doctors['P00194'], (3, Decimal(500) / 3))
         self.assertEqual(doctors['P00169'], (1, Decimal(100)))
-        self.assertEqual(total, (5, Decimal(120)))
+        self.assertEqual(total, (3, Decimal(200)))
 
-    def test_uncertain_pet_or_billing_time_keeps_the_original_invoice(self):
+    def test_doctor_revenue_requires_pet_id_but_not_billing_time(self):
         doctor = 'Dr Jaianusiya S P00194'
-        rows = [line('regular', doctor, 'Clinical', 'Consultation', 100, role='Doctor', time='10:05:00'),
-                line('two-pets', doctor, 'Diagnostic', 'Test', 100, role='Doctor', time='10:05:00'),
-                line('two-pets', doctor, 'Diagnostic', 'Test', 100, pet='2', role='Doctor', time='10:05:00'),
-                line('missing-pet', doctor, 'Diagnostic', 'Test', 100, pet='', role='Doctor', time='10:05:00'),
-                line('missing-time', doctor, 'Diagnostic', 'Test', 100, role='Doctor'),
+        rows = [line('missing-time', doctor, 'Diagnostic', 'Test', 100, role='Doctor'),
                 line('invalid-time', doctor, 'Diagnostic', 'Test', 100, role='Doctor', time='malformed'),
-                line('zero', doctor, 'Clinical', 'Test', 0, role='Doctor', time='12:00:00')]
+                line('zero', doctor, 'Clinical', 'Test', pet='', role='Doctor')]
         doctors, total, *_ = summarize(rows, DAY, DAY)
-        self.assertEqual(doctors['P00194'], (5, Decimal(120)))
-        self.assertEqual(total, (5, Decimal(120)))
+        self.assertEqual(doctors['P00194'], (1, Decimal(200)))
+        self.assertEqual(total, (1, Decimal(200)))
+        for pet in ('', '0'):
+            with self.subTest(pet=pet), self.assertRaisesRegex(ValueError, 'require a pet ID'):
+                summarize([line('missing-pet', doctor, 'Diagnostic', 'Test', 100, pet=pet, role='Doctor')], DAY, DAY)
 
     def test_grooming_counts_pets_and_deduplicates_shared_visits(self):
         shyam, vivek = 'A0693-Shyam D A', 'A0709-Kollabathina Vivek'
