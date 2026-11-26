@@ -2,8 +2,8 @@ name: Madurai Daily Review WhatsApp
 
 on:
   schedule:
-    - cron: '30 4 * * *' # 10:00 IST.
-    - cron: '7 5 * * *' # 10:37 IST backup if the first trigger is delayed or missed.
+    - cron: '30 3 * * *' # 09:00 IST.
+    - cron: '7 4 * * *' # 09:37 IST backup if the first trigger is delayed or missed.
   workflow_dispatch:
 
 permissions:
