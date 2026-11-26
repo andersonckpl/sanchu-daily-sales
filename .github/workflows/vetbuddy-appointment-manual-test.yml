@@ -1,0 +1,38 @@
+name: VetBuddy Appointment Status manual validation
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'vetbuddy_appointments_export.py'
+      - '.github/workflows/vetbuddy-appointment-manual-test.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  validate-export:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'test/vetbuddy-appointment-export' && github.event.pull_request.user.login == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Install the appointment export dependencies
+        run: |
+          python -m pip install --disable-pip-version-check playwright==1.56.0 xlrd==2.0.2
+          python -m playwright install --with-deps chrome
+      - name: Download and validate the 25 November report without retaining it
+        env:
+          SANCHU_CLOUD_DOWNLOAD_TEST: '1'
+          VETBUDDY_USERNAME: ${{ secrets.VETBUDDY_USERNAME }}
+          VETBUDDY_PASSWORD: ${{ secrets.VETBUDDY_PASSWORD }}
+        run: |
+          umask 077
+          appt_tmp="$(mktemp -d)"
+          trap 'rm -rf -- "$appt_tmp"' EXIT
+          python vetbuddy_appointments_export.py "$appt_tmp/appointments.xls" --date 2026-11-25
