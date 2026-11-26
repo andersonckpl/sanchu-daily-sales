@@ -94,8 +94,8 @@ class DailyReviewTests(unittest.TestCase):
                 github_scorecard.validate_bundle(archive.getvalue(), DAY)
 
     def test_schedule_gate_and_review_delivery_use_the_same_roster_once(self):
-        before = datetime(2026, 11, 25, 9, 59, tzinfo=IST)
-        due = datetime(2026, 11, 25, 10, tzinfo=IST)
+        before = datetime(2026, 11, 25, 8, 59, tzinfo=IST)
+        due = datetime(2026, 11, 25, 9, tzinfo=IST)
         self.assertFalse(sender.review_allowed(before, True))
         self.assertFalse(sender.review_allowed(due, False))
         self.assertFalse(sender.review_allowed(due.replace(hour=12), True))

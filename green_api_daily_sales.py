@@ -26,7 +26,7 @@ class DeliveryHold(RuntimeError):
 
 
 def review_allowed(now, pilot_delivered):
-    return pilot_delivered and now.date() > PILOT_DATE and time(10) <= now.time() < time(12)
+    return pilot_delivered and now.date() > PILOT_DATE and time(9) <= now.time() < time(12)
 
 
 def setting(name, pattern):
