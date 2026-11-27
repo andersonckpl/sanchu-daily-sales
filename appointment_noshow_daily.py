@@ -29,8 +29,8 @@ ROUTING = {
 }
 
 
-def appointments(path, day):
-    validate(path, day.replace(day=1), day)
+def appointments(path, day, daily_only=False):
+    validate(path, day if daily_only else day.replace(day=1), day)
     book = xlrd.open_workbook(path, on_demand=True)
     try:
         sheet = book.sheet_by_name('Sheet1')
@@ -171,6 +171,7 @@ def main():
     parser.add_argument('export', type=Path)
     parser.add_argument('report_day', type=date.fromisoformat)
     parser.add_argument('--send', action='store_true')
+    parser.add_argument('--daily-only', action='store_true', help='Require the single-day export')
     args = parser.parse_args()
     try:
         config = delivery_config()
@@ -178,7 +179,7 @@ def main():
         if not key:
             raise ValueError('Runo API key is unavailable.')
         sources = runo_sources(args.report_day, key)
-        results = summarize(appointments(args.export, args.report_day), args.report_day, sources)
+        results = summarize(appointments(args.export, args.report_day, args.daily_only), args.report_day, sources)
         paths = {}
         for unit in UNITS:
             path = args.export.parent / f'{unit}_No_Show_Followup_{args.report_day}.xlsx'
