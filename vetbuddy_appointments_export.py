@@ -24,7 +24,7 @@ REQUIRED = {
 }
 
 
-def validate(path, first, last):
+def validate(path, first, last, *, allow_extra_days=False):
     import xlrd
 
     book = xlrd.open_workbook(path, on_demand=True)
@@ -38,6 +38,7 @@ def validate(path, first, last):
         if not REQUIRED <= columns.keys():
             raise vetbuddy.StopRun('Appointment Status workbook has missing columns.')
         counts = Counter()
+        extra_days = Counter()
         seen = set()
         for row in range(7, sheet.nrows):
             match = CLINICS.fullmatch(sheet.cell_value(row, columns['Clinic']).strip())
@@ -46,16 +47,26 @@ def validate(path, first, last):
             appt = str(sheet.cell_value(row, columns['Appointment ID'])).strip().removesuffix('.0')
             slot = sheet.cell_value(row, columns['Appointment Time'])
             day = datetime.strptime(slot[:11].strip(), '%b %d %Y').date()
-            if not appt.isdigit() or appt in seen or not first <= day <= last:
-                raise vetbuddy.StopRun('Appointment export has a duplicate ID or an invalid row date.')
+            unit = match[1].title()
+            if not first <= day <= last:
+                if not allow_extra_days:
+                    raise vetbuddy.StopRun('Appointment export contains an appointment outside the requested dates.')
+                extra_days[unit] += 1
+                continue
+            if not appt.isdigit() or appt in seen:
+                raise vetbuddy.StopRun('Appointment export contains a duplicate or invalid appointment ID.')
             seen.add(appt)
-            counts[match[1].title()] += 1
+            counts[unit] += 1
+        if extra_days:
+            if not {'Madurai', 'Coimbatore'} <= counts.keys():
+                raise vetbuddy.StopRun('Single-day export with extra dates lacks in-range appointments for a unit.')
+            print(f'Ignored {sum(extra_days.values())} appointment rows outside the selected date.')
         return dict(counts)
     finally:
         book.release_resources()
 
 
-def export(context, first, last, destination):
+def export(context, first, last, destination, *, allow_extra_days=False):
     tab = context.new_page()
     tab.goto(vetbuddy.HOME_URL, wait_until='domcontentloaded', timeout=90000)
     vetbuddy.recover_login(context, tab)
@@ -115,7 +126,7 @@ def export(context, first, last, destination):
     with tempfile.TemporaryDirectory(dir=destination.parent) as folder:
         path = Path(folder) / 'appointment-status.xls'
         pending.value.save_as(path)
-        counts = validate(path, first, last)
+        counts = validate(path, first, last, allow_extra_days=allow_extra_days)
         os.replace(path, destination)
     return counts
 
@@ -124,6 +135,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('destination', type=Path)
     parser.add_argument('--date', type=date.fromisoformat)
+    parser.add_argument('--daily-only', action='store_true', help='Export only the report day')
     args = parser.parse_args()
     day = args.date or datetime.now(IST).date() - timedelta(days=1)
     args.destination.parent.mkdir(parents=True, exist_ok=True)
@@ -137,12 +149,21 @@ def main():
             browser = playwright.chromium.launch(channel='chrome', headless=True)
             try:
                 context = browser.new_context(accept_downloads=True, viewport={'width': 1600, 'height': 1000})
-                counts = export(context, day.replace(day=1), day, args.destination)
+                first = day if args.daily_only else day.replace(day=1)
+                counts = export(context, first, day, args.destination, allow_extra_days=args.daily_only)
             finally:
                 browser.close()
         print(f'Appointment Status verified through {day} ({counts}).')
     except Exception as exc:
         # Playwright exceptions can contain page URLs or request data.
+        if isinstance(exc, vetbuddy.StopRun) and str(exc) in {
+            'Export date, clinic, status or type filters differ from the request.',
+            'Appointment Status workbook has missing columns.',
+            'Appointment export contains a duplicate or invalid appointment ID.',
+            'Appointment export contains an appointment outside the requested dates.',
+            'Single-day export with extra dates lacks in-range appointments for a unit.',
+        }:
+            print(str(exc))
         print(f'Appointment export failed ({type(exc).__name__}) at stage: {vetbuddy.CURRENT_STEP}.')
         raise SystemExit(1) from None
 
