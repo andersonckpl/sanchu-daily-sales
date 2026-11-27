@@ -30,7 +30,8 @@ ROUTING = {
 
 
 def appointments(path, day, daily_only=False):
-    validate(path, day if daily_only else day.replace(day=1), day)
+    validate(path, day if daily_only else day.replace(day=1), day,
+             allow_extra_days=daily_only)
     book = xlrd.open_workbook(path, on_demand=True)
     try:
         sheet = book.sheet_by_name('Sheet1')
