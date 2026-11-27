@@ -46,8 +46,10 @@ def validate(path, first, last):
             appt = str(sheet.cell_value(row, columns['Appointment ID'])).strip().removesuffix('.0')
             slot = sheet.cell_value(row, columns['Appointment Time'])
             day = datetime.strptime(slot[:11].strip(), '%b %d %Y').date()
-            if not appt.isdigit() or appt in seen or not first <= day <= last:
-                raise vetbuddy.StopRun('Appointment export has a duplicate ID or an invalid row date.')
+            if not appt.isdigit() or appt in seen:
+                raise vetbuddy.StopRun('Appointment export contains a duplicate or invalid appointment ID.')
+            if not first <= day <= last:
+                raise vetbuddy.StopRun('Appointment export contains an appointment outside the requested dates.')
             seen.add(appt)
             counts[match[1].title()] += 1
         return dict(counts)
@@ -124,6 +126,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('destination', type=Path)
     parser.add_argument('--date', type=date.fromisoformat)
+    parser.add_argument('--daily-only', action='store_true', help='Export only the report day')
     args = parser.parse_args()
     day = args.date or datetime.now(IST).date() - timedelta(days=1)
     args.destination.parent.mkdir(parents=True, exist_ok=True)
@@ -137,12 +140,20 @@ def main():
             browser = playwright.chromium.launch(channel='chrome', headless=True)
             try:
                 context = browser.new_context(accept_downloads=True, viewport={'width': 1600, 'height': 1000})
-                counts = export(context, day.replace(day=1), day, args.destination)
+                first = day if args.daily_only else day.replace(day=1)
+                counts = export(context, first, day, args.destination)
             finally:
                 browser.close()
         print(f'Appointment Status verified through {day} ({counts}).')
     except Exception as exc:
         # Playwright exceptions can contain page URLs or request data.
+        if isinstance(exc, vetbuddy.StopRun) and str(exc) in {
+            'Export date, clinic, status or type filters differ from the request.',
+            'Appointment Status workbook has missing columns.',
+            'Appointment export contains a duplicate or invalid appointment ID.',
+            'Appointment export contains an appointment outside the requested dates.',
+        }:
+            print(str(exc))
         print(f'Appointment export failed ({type(exc).__name__}) at stage: {vetbuddy.CURRENT_STEP}.')
         raise SystemExit(1) from None
 
