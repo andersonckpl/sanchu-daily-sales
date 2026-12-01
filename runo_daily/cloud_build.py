@@ -22,7 +22,7 @@ except ImportError:
 ROOT = Path(__file__).resolve().parent
 
 
-def phone_calls(rows):
+def phone_calls(rows, *, allow_missing_outbound_customer=False):
     result = []
     excluded = 0
     for original in rows:
@@ -50,8 +50,10 @@ def phone_calls(rows):
             raise CheckError('missed_call_fields_conflict')
         if row['tag'] == 'unanswered' and row['duration'] != 0:
             raise CheckError('unanswered_call_duration_conflicts')
-        if row['selected'] and (not row.get('customer') or not row.get('line_phone')):
-            raise CheckError('selected_call_phone_mapping_missing')
+        if row['selected']:
+            customer_required = not (allow_missing_outbound_customer and row['type'] == 'outgoing')
+            if not row.get('line_phone') or (customer_required and not row.get('customer')):
+                raise CheckError('selected_call_phone_mapping_missing')
         result.append(row)
     return sorted(result, key=lambda r: (r['start'], r['id'])), excluded
 

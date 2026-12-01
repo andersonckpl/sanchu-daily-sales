@@ -64,7 +64,7 @@ def runo_sources(day, key):
         raise ValueError('Missing or ambiguous Runo unit lines.')
     raw = fetch_rows(day, users, lambda path, params: get(path, key, params), include_phones=True)
     selected = [dict(row, selected=True) for row in raw if canonical(row['name']) in lines]
-    calls, _ = phone_calls(selected)
+    calls, _ = phone_calls(selected, allow_missing_outbound_customer=True)
     outgoing = {unit: [] for unit in UNITS}
     for row in calls:
         if row['type'] == 'outgoing':
@@ -84,13 +84,18 @@ def write_workbook(path, day, unit, results):
     sheet.sheet_view.showGridLines = False
     sheet.append([f'{unit} | No Show Follow-up', day.isoformat()])
     sheet.append(['Unique clients', 'No-show appointments', 'Attempted', 'Connected',
-                  'Attempted & not connected', 'No attempt', 'Phone review', 'Client ID missing'])
+                  'Attempted & not connected', 'No attempt', 'Phone review', 'Client ID missing',
+                  'Callback pending'])
     connected = counts['Attempted & connected']
     unconnected = counts['Attempted & not connected']
     missing = sum(not row[1] for row in rows)
-    sheet.append([len(rows) - missing, sum(row[2] for row in rows), connected + unconnected,
-                  connected, unconnected, counts['Team did not attempt'], counts['Phone needs review'], missing])
-    sheet.append([f"Runo outbound coverage: {coverage['available']}/{coverage['reported']}"])
+    attempted_pending = counts['Attempted · outcome pending']
+    pending = attempted_pending + counts['Pending · incomplete call log']
+    sheet.append([len(rows) - missing, sum(row[2] for row in rows),
+                  connected + unconnected + attempted_pending, connected, unconnected,
+                  counts['Team did not attempt'], counts['Phone needs review'], missing, pending])
+    sheet.append([f"Runo outbound coverage: {coverage['available']}/{coverage['reported']}",
+                  f"Unusable outbound numbers: {coverage['unmatchable']}"])
     sheet.append([])
     sheet.append(HEADERS)
     for row in rows:
@@ -186,7 +191,9 @@ def main():
             path = args.export.parent / f'{unit}_No_Show_Followup_{args.report_day}.xlsx'
             write_workbook(path, args.report_day, unit, results)
             paths[unit] = path
-            print(f'{unit} workbook validated using {results["units"][unit]["available"]} outbound calls.')
+            coverage = results['units'][unit]
+            print(f"{unit} workbook validated with {coverage['available']}/{coverage['reported']} "
+                  f"matchable outbound calls ({coverage['unmatchable']} unusable numbers).")
         if args.send:
             deliver(args.report_day, paths, config)
     except (ValueError, RuntimeError) as error:

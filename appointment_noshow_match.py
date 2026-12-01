@@ -22,15 +22,22 @@ def summarize(no_shows, day, call_sources):
     for unit in UNITS:
         rows, reported, source_name = call_sources[unit]
         assert len({r[0] for r in rows}) == len(rows) <= reported
-        complete = len(rows) == reported
-        data['units'][unit] = {'available': len(rows), 'reported': reported, 'source': source_name}
+        unmatchable = 0
         calls = defaultdict(list)
         for _, name, raw_phone, start, tag, duration in rows:
             assert name in {f'Sanchu {unit}', f'Sanchu {unit} Petstore'} and start.date() == day
             assert tag in {'answered', 'unanswered', 'personal'} and duration >= 0
             number = phone_number(raw_phone)
-            assert number, f'{unit} outgoing row has no usable phone'
+            if not number:
+                unmatchable += 1
+                continue
             calls[number].append((start, tag, duration))
+        available = len(rows) - unmatchable
+        complete = available == reported
+        data['units'][unit] = {
+            'available': available, 'reported': reported, 'source': source_name,
+            'unmatchable': unmatchable,
+        }
         groups = defaultdict(list)
         for u, appt, slot, raw_phone, client_id, pet_id in no_shows:
             if u == unit:
