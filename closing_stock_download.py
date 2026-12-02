@@ -89,16 +89,22 @@ def select_all_shops(browser, frame, report_id):
     standard.wait_for(timeout=20000)
     placeholder = frame.locator('input[placeholder="Select Shop Name"]:visible')
     if report_id == '3130':
-        print('Opening Purchase Return Standard filters.', flush=True)
+        print('Opening Purchase Return Standard filters after date selection.', flush=True)
         toggle = standard.locator('a')
-        if standard.evaluate("el => el.parentElement.classList.contains('collapsed')"):
-            if toggle.count() == 1 and toggle.is_visible():
-                toggle.click()
-            else:
-                standard.click()
+        panel_heading = standard.locator('xpath=..')
+        for control in (toggle, panel_heading, standard):
+            if confirmed() or placeholder.is_visible():
+                break
+            if panel_heading.evaluate("el => el.classList.contains('collapsed')"):
+                control.click()
+            try:
+                placeholder.wait_for(timeout=3000)
+            except Exception:
+                if not panel_heading.evaluate("el => el.classList.contains('collapsed')"):
+                    break
         if not confirmed() and not placeholder.is_visible():
             try:
-                placeholder.wait_for(timeout=8000)
+                placeholder.wait_for(timeout=4000)
             except Exception:
                 details = frame.evaluate(r'''() => {
                     const heading = [...document.querySelectorAll('h4')].find(
@@ -352,12 +358,14 @@ def main():
                 frame = open_report(browser, context, tab, rid)
                 print('Report page opened.', flush=True)
                 if rid != '13033':
+                    if rid == '3130':
+                        last_month(browser, frame, first, end)
                     select_all_shops(browser, frame, rid)
                     if rid == '3434':
                         set_stock_filter(browser, frame, opening_day if kind == 'Opening' else end)
                     elif rid == '3332':
                         os_entry(browser, frame, export_budget)
-                    else:
+                    elif rid != '3130':
                         last_month(browser, frame, first, end)
                     browser.apply_and_wait(frame, export_budget())
                 target = stage / f'{rid}_{kind + "_" if kind else ""}{first:%Y-%m}.xls'
