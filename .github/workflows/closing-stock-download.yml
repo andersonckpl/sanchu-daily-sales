@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: '30 2 2-5 * *' # 08:00 IST on the 2nd through the 5th.
   workflow_dispatch:
+    inputs:
+      stock_only:
+        description: 'Test only the two report 3434 snapshots and closing CSV'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -54,13 +59,18 @@ jobs:
           GOFRUGAL_USERNAME: ${{ secrets.GOFRUGAL_USERNAME }}
           GOFRUGAL_PASSWORD: ${{ secrets.GOFRUGAL_PASSWORD }}
           SANCHU_CLOUD_DOWNLOAD_TEST: '1'
+          STOCK_ONLY: ${{ inputs.stock_only }}
         run: |
           set -euo pipefail
           args=()
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then args+=(--trial); fi
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            args+=(--trial)
+            if [[ "$STOCK_ONLY" == true ]]; then args+=(--stock-only); fi
+          fi
           python cloud_delivery_policy.py python -u closing_stock_download.py \
             --output "$RUNNER_TEMP/closing-stock-files" "${args[@]}"
       - name: Encrypt the validated exports with the Mac sync key
+        if: ${{ !inputs.stock_only }}
         env:
           RECIPIENT: ${{ vars.MADURAI_REPORTS_AGE_RECIPIENT }}
         run: |
@@ -72,6 +82,7 @@ jobs:
           age --encrypt --recipient "$RECIPIENT" --output "$RUNNER_TEMP/closing-stock.age" "$RUNNER_TEMP/closing-stock.zip"
           python "$GITHUB_WORKSPACE/cloud_delivery_policy.py"
       - name: Publish the encrypted export bundle
+        if: ${{ !inputs.stock_only }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: ${{ github.event_name == 'schedule' && 'closing-stock-downloads' || 'closing-stock-download-trial' }}
