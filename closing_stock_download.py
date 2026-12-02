@@ -1,0 +1,322 @@
+"""Fetch the previous month’s GoFrugal exports in GitHub Actions."""
+import argparse
+from collections import defaultdict
+import csv
+from datetime import datetime, time, timedelta
+import os
+from pathlib import Path
+import re
+import sys
+from tempfile import TemporaryDirectory
+from time import monotonic
+from urllib.parse import unquote, urlsplit
+from zoneinfo import ZoneInfo
+
+import closing_stock_validation as validate
+
+IST = ZoneInfo('Asia/Kolkata')
+DAYS = (2, 3, 4, 5)
+PORTAL = 'https://sanchuhq.gofrugal.com/RayMedi_HQ/index.do'
+
+
+def window(now):
+    if now.day not in DAYS or not time(8) <= now.time() < time(10):
+        raise RuntimeError('Allowed window is 08:00–10:00 IST on the 2nd through the 5th.')
+    return previous_month(now)
+
+
+def previous_month(now):
+    end = now.date().replace(day=1) - timedelta(days=1)
+    return end.replace(day=1), end
+
+
+def budget(browser, run_day, *, trial_deadline=None):
+    now = datetime.now(IST)
+    if now.date() != run_day:
+        raise RuntimeError('The original run date has ended.')
+    if trial_deadline is None:
+        window(now)
+        left = (now.replace(hour=10, minute=0, second=0, microsecond=0) - now).total_seconds()
+    else:
+        left = trial_deadline - monotonic()
+    if left <= 0:
+        raise RuntimeError('The download window has ended.')
+    return browser.ExportBudget(min(left, 480))
+
+
+def only(browser, locator, label):
+    return browser.one(locator, label)
+
+
+def open_report(browser, context, tab, report_id):
+    tab.goto(PORTAL, wait_until='domcontentloaded', timeout=45000)
+    search = tab.get_by_role('navigation').get_by_role('textbox')
+    deadline = monotonic() + 90
+    while not search.first.is_visible():
+        if monotonic() >= deadline:
+            raise RuntimeError(f'GoFrugal Home did not load for {report_id}.')
+        login = browser.login_frame(context)
+        if login and not browser.AUTH_SUBMITTED:
+            browser.automatic_login(login)
+        tab.wait_for_timeout(250)
+    only(browser, search, 'GoFrugal report search').fill(report_id)
+    result = tab.get_by_role('listbox').get_by_role('option')
+    result.first.wait_for(state='visible', timeout=15000)
+    only(browser, result, 'matching report search result').click()
+    deadline = monotonic() + 45
+    while monotonic() < deadline:
+        for frame in tab.frames:
+            address = urlsplit(frame.url)
+            if (address.scheme == 'https' and address.hostname == browser.HOST
+                    and re.search(r'\breportid=' + report_id + r'(?:&|$)', unquote(frame.url), re.I)
+                    and (frame.get_by_text('Main Filters', exact=True).first.is_visible()
+                         or frame.locator('[title="Export Reports"]').first.is_visible())):
+                return frame
+        tab.wait_for_timeout(200)
+    raise RuntimeError(f'Report {report_id} did not reach its filters or results.')
+
+
+def select_all_shops(browser, frame, report_id):
+    if report_id in ('30000004', '30000005', '40000256'):
+        return  # These reports have no Standard shop-selection widget.
+    if not browser.all_shops_confirmed(browser.shop_snapshot(frame)):
+        standard = frame.get_by_role('heading', name=re.compile(r'^Standard\b'))
+        placeholder = frame.locator('input[placeholder="Select Shop Name"]:visible')
+        if not placeholder.is_visible():
+            only(browser, standard, 'Standard filters').click()
+        if not browser.all_shops_confirmed(browser.shop_snapshot(frame)):
+            placeholder.wait_for(timeout=10000)
+            placeholder.click()
+            option = frame.get_by_text('All Shop Name', exact=True)
+            only(browser, option, 'All Shop Name option').click()
+        if not browser.all_shops_confirmed(browser.shop_snapshot(frame)):
+            raise RuntimeError('Could not confirm All Shop Name.')
+        if standard.is_visible():
+            standard.click()  # Collapse before applying the report filters.
+
+
+def last_month(browser, frame, first, end):
+    field = frame.locator('.sr-dateFilterName input[readonly]:visible')
+    if not field.is_visible():
+        only(browser, frame.get_by_role('heading', name=re.compile(r'^Date\b')), 'Date fields').click()
+    field.wait_for(timeout=10000)
+    field.click()
+    enable = frame.get_by_text('Enable From Date', exact=True)
+    if enable.is_visible() and len(browser.visible(frame.locator('select.dropDown'))) == 2:
+        enable.click()
+    only(browser, frame.get_by_role('button', name='Last Month', exact=True), 'Last Month').click()
+    apply = frame.locator('button.btn-sm:visible').filter(has_text=re.compile(r'^\s*Apply\s*$'))
+    if apply.is_visible():
+        apply.click()
+    expected = [v.strftime('%d-%m-%Y') for v in (first, end)]
+    if re.findall(r'\d{2}-\d{2}-\d{4}', field.input_value()) != expected:
+        raise RuntimeError('GoFrugal filter did not select the full previous month.')
+
+
+def set_stock_filter(browser, frame, day):
+    field = frame.locator('.sr-dateFilterName input[readonly]:visible')
+    if not field.is_visible():
+        only(browser, frame.get_by_role('heading', name=re.compile(r'^Date\b')), 'Date fields').click()
+    field.wait_for(timeout=10000)
+    field.click()
+    selects = frame.locator('select.dropDown:visible')
+    selects.nth(1).wait_for(timeout=10000)
+    if selects.count() == 4:
+        browser.select_calendar_range(frame, day, day)
+    else:
+        selects.nth(1).select_option(label=str(day.year))
+        selects.first.select_option(label=day.strftime('%b'))
+        frame.locator('td.clickable:not(.off):visible').filter(
+            has_text=re.compile(r'^\s*' + str(day.day) + r'\s*$')).click()
+    calendar_apply = frame.locator('button.btn-sm:visible').filter(has_text=re.compile(r'^\s*Apply\s*$'))
+    if calendar_apply.is_visible():
+        calendar_apply.click()
+    if re.findall(r'\d{2}-\d{2}-\d{4}', field.input_value()) != [day.strftime('%d-%m-%Y')]:
+        raise RuntimeError('GoFrugal filter did not select the requested stock snapshot day.')
+    frame.get_by_role('heading', name=re.compile(r'^Advanced\b')).click()
+    frame.get_by_text('Select column', exact=True).click()
+    frame.locator('li[data-value="Closing Qty"]').click()
+    frame.get_by_text('Select condition', exact=True).click()
+    only(browser, frame.get_by_text('is not', exact=True), 'Closing Qty exclusion').click()
+    qty = frame.get_by_role('textbox', name='Enter Value', exact=True)
+    qty.press_sequentially('0')
+    qty.press('Tab')
+    if qty.input_value() != '0':
+        raise RuntimeError('Closing Qty exclusion did not accept zero.')
+
+
+def os_entry(browser, frame, export_budget):
+    browser.apply_and_wait(frame, export_budget())
+    frame.get_by_role('listitem', name='Filters', exact=True).click()
+    frame.get_by_role('heading', name=re.compile(r'^Advanced\b')).click()
+    frame.get_by_text('Select column', exact=True).click()
+    frame.locator('li[data-value="Trans Date"]').click()
+    frame.get_by_text('Select condition', exact=True).click()
+    only(browser, frame.get_by_text('Last Month', exact=True), 'Last Month condition').click()
+
+
+def export(browser, frame, target, remaining):
+    panel = frame.locator('.sr-exportDiv').filter(has_text=re.compile(
+        r'\bExport as ' + target.suffix[1:] + r'(?!\w)', re.I))
+    control = panel.get_by_role('button', name='Export', exact=True)
+    if not control.is_visible():
+        frame.locator('[title="Export Reports"]').click(timeout=remaining.milliseconds())
+        control.wait_for(state='visible', timeout=min(15000, remaining.milliseconds()))
+    received = []
+    ctx = frame.page.context
+    attached = []
+
+    listener = received.append
+
+    def attach_page(page):
+        page.on('download', listener)
+        attached.append(page)
+
+    for p in ctx.pages:
+        attach_page(p)
+    ctx.on('page', attach_page)
+    try:
+        control.click(timeout=remaining.milliseconds())
+        while not received:
+            remaining.remaining()
+            browser.pump(ctx)
+        item = received[0]
+        if Path(item.suggested_filename).suffix.lower() != target.suffix:
+            raise RuntimeError('GoFrugal suggested an unexpected download format.')
+        with browser.limited_save(remaining.remaining()):
+            item.save_as(str(target))
+    finally:
+        ctx.remove_listener('page', attach_page)
+        for p in attached:
+            p.remove_listener('download', listener)
+
+
+def csv_snapshot(path, end):
+    with path.open(encoding='utf-8-sig', newline='') as f:
+        rows = csv.reader(f)
+        titles = []
+        for row in rows:
+            if {'OUTLET NAME', 'Itemcode', 'Closing Qty', 'Stk Val WithoutTax'} <= set(row):
+                cols = {v: i for i, v in enumerate(row)}
+                break
+            titles.extend(row)
+        else:
+            raise RuntimeError('Closing 3434 CSV headers are absent.')
+        title = ' '.join(titles)
+        if (not re.search(r'As\s+On\s+' + end.strftime('%d-%m-%Y'), title, re.I)
+                or 'All Shop Name' not in title):
+            raise RuntimeError('Closing 3434 CSV does not verify month-end and all shops.')
+        data = defaultdict(lambda: [validate.ZERO, validate.ZERO])
+        for row in rows:
+            if len(row) <= max(cols[k] for k in ('OUTLET NAME', 'Itemcode', 'Closing Qty', 'Stk Val WithoutTax')):
+                continue
+            outlet, item = (validate.label(row[cols[k]]) for k in ('OUTLET NAME', 'Itemcode'))
+            if not outlet or not item:
+                continue
+            qty = validate.number(row[cols['Closing Qty']], 'Closing Qty')
+            if not qty:
+                raise RuntimeError('Closing 3434 CSV contains zero-quantity detail.')
+            entry = data[outlet, item]
+            entry[0] += qty
+            entry[1] += validate.number(row[cols['Stk Val WithoutTax']], 'Stk Val WithoutTax')
+    return data
+
+
+def verify_batch(folder, csv_file, first, end):
+    reports = validate.read_inputs(folder)
+    opening, closing = validate.validate_dates(reports, first, end)
+    for rid, sources in reports.items():
+        if rid not in ('13033', '30000004', '30000005', '40000256'):
+            if any('All Shop Name' not in report[1] for report in sources):
+                raise RuntimeError(f'Report {rid} does not verify All Shop Name.')
+    os_report = reports['3332'][0]
+    columns = validate.columns(os_report, ('Outlet Name', 'Trans Date'))
+    for row in os_report[3]:
+        if validate.label(row[columns['Outlet Name']]):
+            day = validate.field_date(row[columns['Trans Date']], os_report[4])
+            if not first <= day <= end:
+                raise RuntimeError('OS Entry export includes a transaction outside the previous month.')
+    master, by_name = validate.load_master(reports['13033'][0])
+    for report in (opening, closing):
+        stock, lines = validate.aggregate_snapshot(report)
+        raw_lines = sum(bool(validate.label(row[report[2][validate.header('Outlet Name')]]))
+                        for row in report[3])
+        if not stock or lines != raw_lines:
+            raise RuntimeError('A 3434 XLS has empty stock or zero-quantity detail.')
+    for definition in validate.MOVEMENTS:
+        report = reports[definition[0]][0]
+        validate.movement_totals(report, definition, master, by_name, first, end)
+    validate.transit_statuses(reports['40000256'][0])
+    if csv_snapshot(csv_file, end) != stock:
+        raise RuntimeError('The closing CSV differs from the closing XLS by outlet, item, quantity or value.')
+
+
+def main():
+    from cloud_credentials import browser_options, credentials
+    import gofrugal_download as browser
+    from playwright.sync_api import sync_playwright
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--trial', action='store_true')
+    args = parser.parse_args()
+    os.umask(0o077)
+    now = datetime.now(IST)
+    if now.day not in DAYS:
+        raise RuntimeError('The GoFrugal month-end workflow runs on the 2nd through the 5th IST.')
+    first, end = previous_month(now) if args.trial else window(now)
+    opening_day = first - timedelta(days=1)
+    run_day = now.date()
+    credentials('GOFRUGAL').clear()
+    args.output.mkdir(parents=True, exist_ok=False)
+    stage = args.output / 'xls'
+    stage.mkdir()
+    stock_csv = args.output / f'3434_Stock_{end}.csv'
+    trial_deadline = monotonic() + 6600 if args.trial else None
+
+    def export_budget():
+        return budget(browser, run_day, trial_deadline=trial_deadline)
+
+    order = [(code, '') for code in validate.EXPECTED if code != '3434']
+    order.extend((('3434', 'Opening'), ('3434', 'Closing')))
+    with TemporaryDirectory(prefix='gofrugal-month-end-') as tmp, sync_playwright() as p:
+        browser.ROOT = browser.PRIVATE = Path(tmp)
+        context = p.chromium.launch_persistent_context(
+            tmp, channel='chrome', headless=True, accept_downloads=True, **browser_options())
+        try:
+            context.set_default_timeout(15000)
+            tab = context.pages[0] if context.pages else context.new_page()
+            for rid, kind in order:
+                export_budget()
+                print(f'Downloading {rid} {kind}'.strip(), flush=True)
+                frame = open_report(browser, context, tab, rid)
+                print('Report page opened.', flush=True)
+                if rid != '13033':
+                    select_all_shops(browser, frame, rid)
+                    if rid == '3434':
+                        set_stock_filter(browser, frame, opening_day if kind == 'Opening' else end)
+                    elif rid == '3332':
+                        os_entry(browser, frame, export_budget)
+                    else:
+                        last_month(browser, frame, first, end)
+                    browser.apply_and_wait(frame, export_budget())
+                target = stage / f'{rid}_{kind + "_" if kind else ""}{first:%Y-%m}.xls'
+                print('Requesting XLS.', flush=True)
+                export(browser, frame, target, export_budget())
+                print(f'{rid} XLS captured.', flush=True)
+                if kind == 'Closing':
+                    export(browser, frame, stock_csv, export_budget())
+            verify_batch(stage, stock_csv, first, end)
+            export_budget()
+        finally:
+            context.close()
+    print(f'Validated 13 XLS files and 1 closing 3434 CSV for {first:%Y-%m}.', flush=True)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as error:
+        print(str(error) if isinstance(error, (RuntimeError, ValueError)) else
+              f'Month-end download stopped ({type(error).__name__}).', file=sys.stderr)
+        sys.exit(1)

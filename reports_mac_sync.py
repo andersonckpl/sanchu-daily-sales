@@ -22,6 +22,7 @@ ROOT = Path.home() / 'Library/Application Support/SanchuReports'
 OUTPUT = Path.home() / 'Documents/Automations/Reports'
 DEPENDENCIES = (
     'github_scorecard.py', 'madurai_reports/mac_sync.py', 'runo_daily/mac_download.py',
+    'closing_stock_mac_sync.py',
 )
 
 
@@ -163,6 +164,11 @@ def sync(*, refresh=False):
                 print(f'{label}: waiting for the current GitHub artifact.', flush=True)
         except Exception as error:
             print(f'{label}: will retry ({type(error).__name__}).', file=sys.stderr, flush=True)
+    try:
+        from closing_stock_mac_sync import sync_closing_stock
+        sync_closing_stock(today, OUTPUT)
+    except Exception as error:
+        print(f'Closing stock: will retry ({type(error).__name__}).', file=sys.stderr, flush=True)
     return len(finished) == len(jobs)
 
 

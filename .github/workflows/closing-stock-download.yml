@@ -1,0 +1,81 @@
+name: GoFrugal month-end downloads
+
+on:
+  schedule:
+    - cron: '30 2 2-5 * *' # 08:00 IST on the 2nd through the 5th.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: closing-stock-download
+  cancel-in-progress: false
+
+jobs:
+  download:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 115
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Check report date, cutoff and encryption recipient
+        env:
+          RECIPIENT: ${{ vars.MADURAI_REPORTS_AGE_RECIPIENT }}
+        run: |
+          python - <<'PY'
+          from datetime import datetime, time
+          import os
+          import re
+          from zoneinfo import ZoneInfo
+          now = datetime.now(ZoneInfo('Asia/Kolkata'))
+          if now.day not in (2, 3, 4, 5):
+              raise SystemExit('Run on the 2nd through the 5th IST.')
+          if os.environ['GITHUB_EVENT_NAME'] == 'schedule' and not time(8) <= now.time() < time(10):
+              raise SystemExit('Scheduled run reached the runner outside 08:00–10:00 IST.')
+          if not re.fullmatch(r'age1[acdefghjklmnpqrstuvwxyz023456789]{58}', os.environ['RECIPIENT']):
+              raise SystemExit('Configure the existing Mac reports age recipient first.')
+          PY
+      - name: Install export dependencies
+        run: |
+          python -m pip install --disable-pip-version-check -r requirements.txt
+          command -v google-chrome >/dev/null || python -m playwright install --with-deps chrome
+          if ! command -v age >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends age
+          fi
+      - name: Download and verify the 13 XLS reports and closing CSV
+        env:
+          GOFRUGAL_USERNAME: ${{ secrets.GOFRUGAL_USERNAME }}
+          GOFRUGAL_PASSWORD: ${{ secrets.GOFRUGAL_PASSWORD }}
+          SANCHU_CLOUD_DOWNLOAD_TEST: '1'
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then args+=(--trial); fi
+          python cloud_delivery_policy.py python -u closing_stock_download.py \
+            --output "$RUNNER_TEMP/closing-stock-files" "${args[@]}"
+      - name: Encrypt the validated exports with the Mac sync key
+        env:
+          RECIPIENT: ${{ vars.MADURAI_REPORTS_AGE_RECIPIENT }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python cloud_delivery_policy.py
+          cd "$RUNNER_TEMP/closing-stock-files"
+          zip -q -r "$RUNNER_TEMP/closing-stock.zip" xls 3434_Stock_*.csv
+          age --encrypt --recipient "$RECIPIENT" --output "$RUNNER_TEMP/closing-stock.age" "$RUNNER_TEMP/closing-stock.zip"
+          python "$GITHUB_WORKSPACE/cloud_delivery_policy.py"
+      - name: Publish the encrypted export bundle
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ github.event_name == 'schedule' && 'closing-stock-downloads' || 'closing-stock-download-trial' }}
+          path: ${{ runner.temp }}/closing-stock.age
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
