@@ -208,45 +208,53 @@ def last_month(frame, first, end):
     print('Previous-month date range confirmed.', flush=True)
 
 
-def advanced_button(label):
-    button = label.locator(
-        'xpath=ancestor-or-self::*[self::button or @role="button" or @data-toggle="dropdown"][1]')
-    return button if button.count() == 1 else label
+def advanced_column(frame, name):
+    frame.get_by_text('Select column', exact=True).filter(visible=True).click()
+    item = frame.locator(f'li[data-value="{name}"]:visible')
+    item.wait_for(timeout=7000)
+    link = item.locator('a:visible, button:visible, [role="option"]:visible')
+    (link if link.count() == 1 else item).click()
 
 
 def advanced_condition(frame, wanted):
     label = frame.get_by_text('Select condition', exact=True).filter(visible=True)
-    label.wait_for(timeout=5000)
-    trigger = advanced_button(label)
-    trigger.click()
+    label.wait_for(timeout=7000)
+    selection = label.locator(
+        'xpath=ancestor::span[contains(concat(" ", normalize-space(@class), " "),'
+        ' " select2-selection--single ")][1]')
+    container = selection.locator(
+        'xpath=ancestor::span[contains(concat(" ", normalize-space(@class), " "),'
+        ' " select2-container ")][1]')
+    native = container.locator('xpath=preceding-sibling::select[1]')
     wording = (r'^\s*is\s+not(?:\s+equal(?:\s+to)?)?\s*$' if wanted == 'is not'
                else r'^\s*last\s+month\s*$')
-    option = frame.get_by_text(re.compile(wording, re.I)).filter(visible=True)
+    pattern = re.compile(wording, re.I)
+    if native.count() == 1 and native.is_enabled():
+        match = native.locator('option').filter(has_text=pattern)
+        if match.count() == 1:
+            native.select_option(label=match.text_content().strip(), timeout=5000)
+            return
+
+    open_menu = frame.locator('.select2-container--open .select2-results:visible')
+    selection.click()
+    if not open_menu.is_visible():
+        selection.press('Space')
+    options = open_menu.get_by_text(pattern).filter(visible=True)
     try:
-        option.click(timeout=5000)
+        options.click(timeout=7000)
     except Exception:
-        state = label.evaluate(r"""el => {
-            const safe = /^(?:(?:is|not|equal|equals|to|than|less|greater|between|like|start|end|with|contains|does|empty|blank|select|condition|last|this|next|month|week|year|day|today|yesterday|tomorrow|or|and|closing|qty|trans|date)\s*)+$/i;
-            const concise = node => {
-                const text = node.children.length === 0 ? node.textContent.trim() : '';
-                return {tag: node.tagName, cls: String(node.className).slice(0, 95),
-                        role: node.getAttribute('role'), expanded: node.getAttribute('aria-expanded'),
-                        shown: Boolean(node.getClientRects().length),
-                        label: text.length < 40 && safe.test(text) ? text : null};
-            };
-            const ancestors = [];
-            for (let item = el; item && ancestors.length < 5; item = item.parentElement)
-                ancestors.push(item);
-            const menus = [...document.querySelectorAll('[role=listbox], .dropdown-menu, select')]
-                .filter(menu => menu.getClientRects().length || ancestors.at(-1)?.contains(menu))
-                .slice(0, 12);
-            return {controls: ancestors.map(item => ({
-                        item: concise(item), children: [...item.children].slice(0, 9).map(concise)
-                    })), menus: menus.map(menu => ({item: concise(menu),
-                        options: [...menu.querySelectorAll('li,option,button,[role=option]')]
-                            .slice(0, 20).map(concise)}))};
+        state = selection.evaluate(r"""el => {
+            const container = el.closest('.select2-container');
+            const original = container?.previousElementSibling;
+            const safe = /^(?:(?:is|not|equal|equals|to|than|less|greater|between|like|start|end|with|contains|does|empty|blank|select|condition|last|this|next|month|week|year|day|today|yesterday|tomorrow|or|and)\s*)+$/i;
+            const labels = nodes => [...nodes].map(node => node.textContent.trim())
+                .filter(label => label.length < 45 && safe.test(label)).slice(0, 25);
+            return {classes: container?.className, original: original?.tagName,
+                    disabled: original?.disabled, optionCount: original?.options?.length,
+                    labels: labels(original?.options || []),
+                    menu: labels(document.querySelectorAll('.select2-results__option'))};
         }""")
-        print(f'Advanced condition menu for {wanted}: {state}', flush=True)
+        print(f'Advanced condition for {wanted}: {state}', flush=True)
         raise
 
 
@@ -275,8 +283,7 @@ def set_stock_date(browser, frame, day):
 
 def exclude_zero_stock(frame):
     frame.get_by_role('heading', name=re.compile(r'^Advanced\b')).click()
-    frame.get_by_text('Select column', exact=True).click()
-    frame.locator('li[data-value="Closing Qty"]:visible').click()
+    advanced_column(frame, 'Closing Qty')
     advanced_condition(frame, 'is not')
     qty = frame.get_by_role('textbox', name='Enter Value', exact=True)
     qty.press_sequentially('0')
@@ -289,8 +296,7 @@ def os_entry(browser, frame, export_budget):
     browser.apply_and_wait(frame, export_budget())
     frame.get_by_role('listitem', name='Filters', exact=True).click()
     frame.get_by_role('heading', name=re.compile(r'^Advanced\b')).click()
-    frame.get_by_text('Select column', exact=True).click()
-    frame.locator('li[data-value="Trans Date"]:visible').click()
+    advanced_column(frame, 'Trans Date')
     advanced_condition(frame, 'Last Month')
 
 
