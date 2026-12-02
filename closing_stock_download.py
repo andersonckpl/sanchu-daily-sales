@@ -87,9 +87,25 @@ def select_all_shops(browser, frame, report_id):
 
     standard = frame.get_by_role('heading', name=re.compile(r'^Standard\b'))
     standard.wait_for(timeout=20000)
-    if not confirmed() and standard.evaluate("el => el.parentElement.classList.contains('collapsed')"):
-        standard.click()
     placeholder = frame.locator('input[placeholder="Select Shop Name"]:visible')
+    if report_id == '3130':
+        print('Opening Purchase Return Standard filters.', flush=True)
+        toggle = frame.locator('a').filter(has_text=re.compile(r'^\s*Standard\s*\*?\s*$', re.I))
+        if standard.evaluate("el => el.parentElement.classList.contains('collapsed')"):
+            if toggle.count() == 1 and toggle.is_visible():
+                toggle.click()
+            else:
+                standard.click()
+        if not confirmed() and not placeholder.is_visible():
+            # The report view can reset its first accordion click while loading.
+            if standard.evaluate("el => el.parentElement.classList.contains('collapsed')"):
+                if toggle.count() == 1 and toggle.is_visible():
+                    toggle.click()
+                else:
+                    standard.click()
+            placeholder.wait_for(timeout=12000)
+    elif not confirmed() and standard.evaluate("el => el.parentElement.classList.contains('collapsed')"):
+        standard.click()
     deadline = monotonic() + 5
     while not confirmed() and monotonic() < deadline:
         if placeholder.is_visible():
@@ -113,7 +129,7 @@ def select_all_shops(browser, frame, report_id):
         })""")
         print(f'Purchase Return shop controls: {details}', flush=True)
         raise RuntimeError('Purchase Return needs an explicit All Shop Name selection.')
-    if standard.is_visible() and not standard.evaluate("el => el.parentElement.classList.contains('collapsed')"):
+    if report_id != '3130' and standard.is_visible() and not standard.evaluate("el => el.parentElement.classList.contains('collapsed')"):
         standard.click()
     print('Checking All Shop Name again in the downloaded report header.', flush=True)
 
