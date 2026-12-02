@@ -103,7 +103,29 @@ def select_all_shops(browser, frame, report_id):
                     toggle.click()
                 else:
                     standard.click()
-            placeholder.wait_for(timeout=12000)
+            try:
+                placeholder.wait_for(timeout=8000)
+            except Exception:
+                details = frame.evaluate(r'''() => {
+                    const heading = [...document.querySelectorAll('h4')].find(
+                        el => /^Standard/.test(el.innerText.trim()));
+                    const input = [...document.querySelectorAll('input[placeholder]')].find(
+                        el => /shop/i.test(el.placeholder));
+                    const compact = el => !el ? null : ({
+                        tag: el.tagName, cls: String(el.className).slice(0, 90),
+                        visible: Boolean(el.getClientRects().length),
+                        expanded: el.getAttribute('aria-expanded')
+                    });
+                    return {heading: compact(heading), parent: compact(heading?.parentElement),
+                        standardLink: compact(heading?.querySelector('a')),
+                        standardParentLink: compact(heading?.parentElement?.querySelector('a')),
+                        input: compact(input), placeholder: input?.placeholder,
+                        inputParent: compact(input?.parentElement),
+                        inputGrandparent: compact(input?.parentElement?.parentElement),
+                        panel: compact(input?.closest('.panel-collapse'))};
+                }''')
+                print(f'Purchase Return accordion state: {details}', flush=True)
+                raise
     elif not confirmed() and standard.evaluate("el => el.parentElement.classList.contains('collapsed')"):
         standard.click()
     deadline = monotonic() + 5
