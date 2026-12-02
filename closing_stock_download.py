@@ -4,7 +4,9 @@ from collections import defaultdict
 import csv
 from datetime import datetime, time, timedelta
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+import shutil
+import zipfile
 import re
 import sys
 from tempfile import TemporaryDirectory
@@ -294,6 +296,8 @@ def set_stock_date(browser, frame, day):
             }""", arg=[month, year], timeout=5000)
         browser.pick_day(frame, 0, day.day)
     wanted = [day.strftime('%d-%m-%Y')]
+    # Let GoFrugal settle the date click before deciding whether Apply is needed.
+    frame.page.wait_for_timeout(650)
     if date_values(frame) not in ([wanted], [wanted * 2]):
         apply = calendar_apply(frame)
         if apply.is_visible():
@@ -341,10 +345,28 @@ def export(browser, frame, target, remaining):
             remaining.remaining()
             browser.pump(ctx)
         item = received[0]
-        if Path(item.suggested_filename).suffix.lower() != target.suffix:
+        suffix = Path(item.suggested_filename).suffix.lower()
+        if suffix == target.suffix:
+            with browser.limited_save(remaining.remaining()):
+                item.save_as(str(target))
+        elif suffix == '.zip':
+            archive = target.with_suffix('.go-frugal-export.zip')
+            try:
+                with browser.limited_save(remaining.remaining()):
+                    item.save_as(str(archive))
+                with zipfile.ZipFile(archive) as package:
+                    matches = [entry for entry in package.infolist()
+                               if not entry.is_dir() and PurePosixPath(entry.filename).suffix.lower() == target.suffix]
+                    if len(matches) != 1 or matches[0].file_size > 160 * 1024 * 1024:
+                        raise RuntimeError('GoFrugal ZIP does not contain one usable stock export.')
+                    with package.open(matches[0]) as source, target.open('wb') as output:
+                        shutil.copyfileobj(source, output)
+            finally:
+                archive.unlink(missing_ok=True)
+        else:
+            safe_suffix = suffix if re.fullmatch(r'\.[a-z0-9]{1,8}', suffix) else 'unknown'
+            print(f'Requested {target.suffix}; GoFrugal suggested {safe_suffix}.', flush=True)
             raise RuntimeError('GoFrugal suggested an unexpected download format.')
-        with browser.limited_save(remaining.remaining()):
-            item.save_as(str(target))
     finally:
         ctx.remove_listener('page', attach_page)
         for p in attached:
@@ -450,6 +472,10 @@ def download_report(browser, context, tab, rid, kind, first, end, opening_day,
             print(f'Reopening {rid} {kind} to retry its filters.'.replace('  ', ' '), flush=True)
     if rid != '13033':
         browser.apply_and_wait(frame, export_budget())
+    if kind == 'Closing':
+        print('Requesting closing 3434 CSV.', flush=True)
+        export(browser, frame, stock_csv, export_budget())
+        print('Closing 3434 CSV captured.', flush=True)
     target = stage / f'{rid}_{kind + "_" if kind else ""}{first:%Y-%m}.xls'
     print('Requesting XLS.', flush=True)
     export(browser, frame, target, export_budget())
@@ -458,8 +484,6 @@ def download_report(browser, context, tab, rid, kind, first, end, opening_day,
         if 'All Shop Name' not in report[1]:
             raise RuntimeError(f'{rid} XLS does not verify All Shop Name.')
     print(f'{rid} XLS captured.', flush=True)
-    if kind == 'Closing':
-        export(browser, frame, stock_csv, export_budget())
 
 
 def main():
@@ -493,7 +517,7 @@ def main():
 
     order = [('3130', '')] + [(code, '') for code in validate.EXPECTED if code not in ('3130', '3434')]
     snapshots = [('3434', 'Opening'), ('3434', 'Closing')]
-    order = snapshots if args.stock_only else order + snapshots
+    order = list(reversed(snapshots)) if args.stock_only else order + snapshots
     with TemporaryDirectory(prefix='gofrugal-month-end-') as tmp, sync_playwright() as p:
         browser.ROOT = browser.PRIVATE = Path(tmp)
         context = p.chromium.launch_persistent_context(
