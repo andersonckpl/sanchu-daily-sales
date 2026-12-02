@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   schedule:
     # 07:07 IST, allowing the scorecard to finish before the 08:00 Mac sync.
-    - cron: '37 1 * * *'
+    - cron: '41 1 * * *' # 07:11 IST, after the early data jobs.
 
 permissions:
   contents: read
@@ -104,9 +104,13 @@ jobs:
           GOFRUGAL_USERNAME: ${{ secrets.GOFRUGAL_USERNAME }}
           GOFRUGAL_PASSWORD: ${{ secrets.GOFRUGAL_PASSWORD }}
           SANCHU_CLOUD_MASTER_KEY: ${{ secrets.SANCHU_CLOUD_MASTER_KEY }}
-        run: python cloud_prepare.py
-      - name: Retain image and small validation summary for one day
+        run: python cloud_delivery_policy.py python cloud_prepare.py
+      - name: Check the morning window before publishing
+        id: publish_window
         if: always()
+        run: python cloud_delivery_policy.py
+      - name: Retain image and small validation summary for one day
+        if: always() && steps.publish_window.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: cloud-sales-scorecard

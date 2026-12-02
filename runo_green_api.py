@@ -5,7 +5,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 
-from cloud_delivery_policy import PILOT_DATE, india_now, pilot_verified
+from cloud_delivery_policy import (
+    PILOT_DATE, MorningWindowClosed, india_now, morning_window_open, pilot_verified, require_morning_delivery,
+)
 from green_api_daily_sales import (
     DeliveryHold, GITHUB_TOKEN_PATTERN, PHONE_PATTERN, create_tag, endpoint,
     green_request, recipients, setting,
@@ -21,7 +23,8 @@ def main():
     now = india_now()
     token = setting('GH_TOKEN', GITHUB_TOKEN_PATTERN)
     if not check_only and (
-        now.date() <= PILOT_DATE or now.time() < RUNO_SEND_TIME or not pilot_verified(token)
+        now.date() <= PILOT_DATE or not morning_window_open(now)
+        or now.time() < RUNO_SEND_TIME or not pilot_verified(token)
     ):
         print('Runo cloud delivery is outside its authorized window.')
         return
@@ -60,11 +63,13 @@ def main():
         path.write_bytes(files[filename])
         if india_now().date() != now.date():
             raise DeliveryHold('The IST date changed before delivery.')
+        require_morning_delivery(india_now())
         if not create_tag(token, commit, f'daily-runo-whatsapp-attempt-{report_day}'):
             print('A Runo send attempt is already recorded for this workbook.')
             return
         if india_now().date() != now.date():
             raise DeliveryHold('The IST date changed before upload.')
+        require_morning_delivery(india_now())
         print('Recorded the Runo send attempt. Uploading the workbook once.', flush=True)
         response = green_request(
             f'{media}/waInstance{instance}/sendFileByUpload/{credential}',
@@ -78,7 +83,7 @@ def main():
 if __name__ == '__main__':
     try:
         main()
-    except DeliveryHold as error:
+    except (DeliveryHold, MorningWindowClosed) as error:
         print('Runo delivery stopped. ' + str(error))
         raise SystemExit(1) from None
     except Exception as error:

@@ -2,7 +2,7 @@ name: Coimbatore Runo WhatsApp
 
 on:
   schedule:
-    - cron: '17 23 * * *' # 04:47 IST, with time for Actions scheduling delays.
+    - cron: '43 23 * * *' # 05:13 IST.
   workflow_dispatch:
     inputs:
       check_only:
@@ -51,9 +51,12 @@ jobs:
         run: |
           day="$(TZ=Asia/Kolkata date -d yesterday +%F)"
           report="$RUNNER_TEMP/Coimbatore Daily Runo Analysis $day.xlsx"
-          python -m runo_daily.coimbatore_report build "$report" "$day"
+          python cloud_delivery_policy.py python -m runo_daily.coimbatore_report build "$report" "$day"
           echo "day=$day" >> "$GITHUB_OUTPUT"
           echo "path=$report" >> "$GITHUB_OUTPUT"
+      - name: Check the morning window before publishing
+        if: steps.recipient.outputs.configured == 'true'
+        run: python cloud_delivery_policy.py
       - name: Keep the private Coimbatore workbook for one day
         if: steps.recipient.outputs.configured == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.check_only)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -77,4 +80,4 @@ jobs:
         run: |
           mode=send
           if [ "$CHECK_ONLY" = true ]; then mode=check; fi
-          python -m runo_daily.coimbatore_report "$mode" "$REPORT_PATH" "$REPORT_DATE"
+          python cloud_delivery_policy.py python -m runo_daily.coimbatore_report "$mode" "$REPORT_PATH" "$REPORT_DATE"

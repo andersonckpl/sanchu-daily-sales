@@ -96,6 +96,7 @@ def main():
 
 
 def deliver(target, day, *, check_only):
+    from cloud_delivery_policy import require_morning_delivery
     from green_api_daily_sales import (
         DeliveryHold, GITHUB_TOKEN_PATTERN, PHONE_PATTERN, create_tag, endpoint, green_request, setting,
     )
@@ -115,9 +116,11 @@ def deliver(target, day, *, check_only):
         raise DeliveryHold('Coimbatore workbook is no longer for yesterday in IST.')
     token = setting('GH_TOKEN', GITHUB_TOKEN_PATTERN)
     commit = setting('GITHUB_SHA', r'[a-f0-9]{40}')
+    require_morning_delivery(datetime.now(IST))
     if not create_tag(token, commit, f'coimbatore-runo-whatsapp-attempt-{day}'):
         print('A Coimbatore WhatsApp send attempt is already recorded for this date.')
         return
+    require_morning_delivery(datetime.now(IST))
     response = green_request(
         f'{media}/waInstance{instance}/sendFileByUpload/{credential}',
         ['--form-string', f'chatId={number}@c.us', '--form',

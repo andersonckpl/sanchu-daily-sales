@@ -2,7 +2,7 @@ name: Daily appointment no-show WhatsApp
 
 on:
   schedule:
-    - cron: '30 3 * * *'
+    - cron: '11 0 * * *' # 05:41 IST.
   workflow_dispatch:
     inputs:
       send:
@@ -68,9 +68,9 @@ jobs:
           appt_tmp="$(mktemp -d)"
           trap 'rm -rf -- "$appt_tmp"' EXIT
           report_day="$(TZ=Asia/Kolkata date -d yesterday +%F)"
-          python vetbuddy_appointments_export.py "$appt_tmp/appointments.xls" --date "$report_day" --daily-only
+          python cloud_delivery_policy.py python vetbuddy_appointments_export.py "$appt_tmp/appointments.xls" --date "$report_day" --daily-only
           if [ "$SEND_REPORTS" = true ]; then
-            python appointment_noshow_daily.py "$appt_tmp/appointments.xls" "$report_day" --daily-only --send
+            python cloud_delivery_policy.py python appointment_noshow_daily.py "$appt_tmp/appointments.xls" "$report_day" --daily-only --send
           else
-            python appointment_noshow_daily.py "$appt_tmp/appointments.xls" "$report_day" --daily-only
+            python cloud_delivery_policy.py python appointment_noshow_daily.py "$appt_tmp/appointments.xls" "$report_day" --daily-only
           fi

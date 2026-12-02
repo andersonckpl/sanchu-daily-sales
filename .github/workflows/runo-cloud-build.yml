@@ -9,7 +9,7 @@ on:
         default: ''
         type: string
   schedule:
-    - cron: '0 0 * * *' # 05:30 IST, aiming to finish before 06:00.
+    - cron: '26 23 * * *' # 04:56 IST.
 
 permissions:
   contents: read
@@ -39,12 +39,16 @@ jobs:
           REPORT_DATE: ${{ inputs.report_date }}
         run: |
           if [ -n "$REPORT_DATE" ]; then
-            python runo_daily/cloud_build.py --date "$REPORT_DATE"
+            python cloud_delivery_policy.py python runo_daily/cloud_build.py --date "$REPORT_DATE"
           else
-            python runo_daily/cloud_build.py
+            python cloud_delivery_policy.py python runo_daily/cloud_build.py
           fi
-      - name: Keep private workbook, selected-unit CSV and result for two days
+      - name: Check the morning window before publishing
+        id: publish_window
         if: always()
+        run: python cloud_delivery_policy.py
+      - name: Keep private workbook, selected-unit CSV and result for two days
+        if: always() && steps.publish_window.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: runo-daily-output

@@ -2,8 +2,8 @@ name: Daily Sales WhatsApp (Green API)
 
 on:
   schedule:
-    - cron: '30 3 * * *' # 09:00 IST after the pilot.
-    - cron: '40 4 20 11 *' # 10:10 IST pilot.
+    - cron: '2 2 * * *' # 07:32 IST first attempt.
+    - cron: '13 3 * * *' # 08:43 IST backup.
   workflow_dispatch:
 
 permissions:
@@ -39,7 +39,7 @@ jobs:
           cron = os.environ['TRIGGER_CRON']
           correct_trigger = (not cron or
                              (now.date() == PILOT_DATE and cron == '40 4 20 11 *') or
-                             (now.date() > PILOT_DATE and cron == '30 3 * * *'))
+                             (now.date() > PILOT_DATE and cron in {'2 2 * * *', '13 3 * * *'}))
           delivered = correct_trigger and now.date() > PILOT_DATE and pilot_verified(os.environ['GH_TOKEN'])
           active = correct_trigger and send_allowed(now, delivered)
           recipient_set = bool(re.fullmatch(r'[1-9][0-9]{7,14}', os.environ['GREEN_API_RECIPIENT_NUMBER'].strip()))
@@ -67,4 +67,4 @@ jobs:
           GREEN_API_TOKEN: ${{ secrets.GREEN_API_TOKEN }}
           GREEN_API_RECIPIENT_NUMBER: ${{ secrets.GREEN_API_RECIPIENT_NUMBER }}
           GREEN_API_ADDITIONAL_NUMBERS: ${{ secrets.GREEN_API_ADDITIONAL_NUMBERS }}
-        run: python green_api_daily_sales.py
+        run: python cloud_delivery_policy.py python green_api_daily_sales.py

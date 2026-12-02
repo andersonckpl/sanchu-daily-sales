@@ -145,6 +145,7 @@ def delivery_config():
 
 
 def deliver(day, paths, config):
+    from cloud_delivery_policy import require_morning_delivery
     from green_api_daily_sales import GITHUB_TOKEN_PATTERN, create_tag, green_request, setting
 
     if day != datetime.now(IST).date() - timedelta(days=1):
@@ -154,11 +155,13 @@ def deliver(day, paths, config):
     commit = setting('GITHUB_SHA', r'[a-f0-9]{40}')
     failed = []
     for unit, path in paths.items():
+        require_morning_delivery(datetime.now(IST))
         try:
             tag = f'appointment-noshow-{unit.lower()}-whatsapp-attempt-{day}'
             if not create_tag(token, commit, tag):
                 print(f'{unit} already has a delivery attempt for {day}.')
                 continue
+            require_morning_delivery(datetime.now(IST))
             response = green_request(endpoint_url, [
                 '--form-string', f'chatId={recipients[unit]}@c.us',
                 '--form', f'file=@{path};type=application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -197,7 +200,8 @@ def main():
         if args.send:
             deliver(args.report_day, paths, config)
     except (ValueError, RuntimeError) as error:
-        if str(error).startswith(('Coimbatore approved', 'Madurai approved', 'Check WhatsApp', 'WhatsApp instance')):
+        if str(error).startswith(('Coimbatore approved', 'Madurai approved', 'Check WhatsApp', 'WhatsApp instance',
+                                  'Daily report delivery')):
             print(str(error))
         else:
             print(f'Appointment report job stopped ({type(error).__name__}).')

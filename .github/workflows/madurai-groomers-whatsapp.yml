@@ -2,7 +2,7 @@ name: Madurai Groomers Dashboard to Arun
 
 on:
   schedule:
-    - cron: '13 2 * * *' # Prepare at 07:43 IST. Delivery opens at 08:00.
+    - cron: '17 2 * * *' # 07:47 IST preparation; delivery opens at 08:00.
   workflow_dispatch:
     inputs:
       check_only:
@@ -58,4 +58,4 @@ jobs:
           GREEN_API_RUNO_ARUN_NUMBER: ${{ secrets.GREEN_API_RUNO_ARUN_NUMBER }}
           GROOMERS_CHECK_ONLY: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.check_only) }}
           GH_TOKEN: ${{ github.token }}
-        run: python madurai_groomers_daily.py
+        run: python cloud_delivery_policy.py python madurai_groomers_daily.py

@@ -9,7 +9,7 @@ on:
         default: false
   schedule:
     # 06:17 IST, allowing the Mac sync to collect both workbooks around 08:00.
-    - cron: '47 0 * * *'
+    - cron: '53 0 * * *' # 06:23 IST, with a buffer for GoFrugal sync.
 
 permissions:
   contents: read
@@ -47,7 +47,9 @@ jobs:
           MADURAI_REPORTS_PBI_REFERENCE: ${{ secrets.MADURAI_REPORTS_PBI_REFERENCE }}
           MADURAI_REPORTS_AGE_RECIPIENT: ${{ vars.MADURAI_REPORTS_AGE_RECIPIENT }}
           MADURAI_REPORTS_VALIDATE_ONLY: ${{ inputs.validation_only == true }}
-        run: python -m madurai_reports.build
+        run: python cloud_delivery_policy.py python -m madurai_reports.build
+      - name: Check the morning window before publishing
+        run: python cloud_delivery_policy.py
       - name: Publish only the encrypted workbooks
         if: ${{ inputs.validation_only != true }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

@@ -17,7 +17,7 @@ from openpyxl import load_workbook
 from xlsxwriter.utility import xl_col_to_name
 
 import daily_sales_rules as rules
-from cloud_delivery_policy import india_now
+from cloud_delivery_policy import MorningWindowClosed, india_now, require_morning_delivery
 from green_api_daily_sales import (
     GITHUB_TOKEN_PATTERN, PHONE_PATTERN, create_tag, endpoint,
     green_request, recipients, setting,
@@ -204,11 +204,13 @@ def deliver(path, day):
         sleep(15)
     if india_now().date() != day + DAY:
         raise ValueError('The report date is no longer yesterday in India.')
+    require_morning_delivery(india_now())
     if not create_tag(setting('GH_TOKEN', GITHUB_TOKEN_PATTERN),
                       setting('GITHUB_SHA', r'[a-f0-9]{40}'),
                       f'madurai-groomers-whatsapp-attempt-{day}'):
         print('A send attempt is already recorded for this report date.')
         return
+    require_morning_delivery(india_now())
     result = green_request(f'{media}/waInstance{instance}/sendFileByUpload/{token}', [
         '--form-string', f'chatId={arun}@c.us',
         '--form', f'file=@{path};type=application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -243,6 +245,9 @@ def main():
 if __name__ == '__main__':
     try:
         main()
+    except MorningWindowClosed as error:
+        print(f'Madurai Groomers workflow stopped: {error}', file=sys.stderr)
+        raise SystemExit(1) from None
     except Exception as error:
         print(f'Madurai Groomers workflow stopped ({type(error).__name__}).', file=sys.stderr)
         raise SystemExit(1) from None

@@ -13,7 +13,10 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 import github_scorecard as scorecard
-from cloud_delivery_policy import PILOT_DATE, PILOT_TAG, india_now, pilot_verified, send_allowed
+from cloud_delivery_policy import (
+    PILOT_DATE, PILOT_TAG, REVIEW_DELIVERY_TIME, india_now, morning_window_open,
+    pilot_verified, send_allowed,
+)
 
 PHONE_PATTERN = r'[1-9][0-9]{7,14}'
 DAILY_SALES_REMOVED_SUFFIX = '4392'
@@ -26,7 +29,8 @@ class DeliveryHold(RuntimeError):
 
 
 def review_allowed(now, pilot_delivered):
-    return pilot_delivered and now.date() > PILOT_DATE and time(9) <= now.time() < time(12)
+    return (pilot_delivered and now.date() > PILOT_DATE and morning_window_open(now)
+            and now.time() >= REVIEW_DELIVERY_TIME)
 
 
 def setting(name, pattern):
