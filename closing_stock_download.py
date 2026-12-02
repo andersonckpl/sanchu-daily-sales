@@ -78,39 +78,52 @@ def open_report(browser, context, tab, report_id):
 
 def select_all_shops(browser, frame, report_id):
     if report_id in ('30000004', '30000005', '40000256'):
-        return  # These reports have no Standard shop-selection widget.
-    if not browser.all_shops_confirmed(browser.shop_snapshot(frame)):
-        standard = frame.get_by_role('heading', name=re.compile(r'^Standard\b'))
-        placeholder = frame.locator('input[placeholder="Select Shop Name"]:visible')
-        if not placeholder.is_visible():
-            only(browser, standard, 'Standard filters').click()
-        if not browser.all_shops_confirmed(browser.shop_snapshot(frame)):
-            placeholder.wait_for(timeout=10000)
+        return
+
+    def confirmed():
+        return ['All Shop Name'] in browser.shop_snapshot(frame)
+
+    standard = frame.get_by_role('heading', name=re.compile(r'^Standard\b'))
+    standard.wait_for(timeout=20000)
+    if standard.evaluate("el => el.parentElement.classList.contains('collapsed')"):
+        standard.click()
+    placeholder = frame.locator('input[placeholder="Select Shop Name"]:visible')
+    deadline = monotonic() + 20
+    while not confirmed() and monotonic() < deadline:
+        if placeholder.is_visible():
             placeholder.click()
-            option = frame.get_by_text('All Shop Name', exact=True)
-            only(browser, option, 'All Shop Name option').click()
-        if not browser.all_shops_confirmed(browser.shop_snapshot(frame)):
-            raise RuntimeError('Could not confirm All Shop Name.')
-        if standard.is_visible():
-            standard.click()  # Collapse before applying the report filters.
+            menu = frame.get_by_text('All Shop Name', exact=True)
+            menu.first.wait_for(timeout=10000)
+            only(browser, menu, 'All Shop Name option').click()
+        else:
+            frame.page.wait_for_timeout(200)
+    if not confirmed():
+        raise RuntimeError(f'Report {report_id} did not confirm All Shop Name.')
+    if not standard.evaluate("el => el.parentElement.classList.contains('collapsed')"):
+        standard.click()
+    print('All shops confirmed.', flush=True)
 
 
 def last_month(browser, frame, first, end):
     field = frame.locator('.sr-dateFilterName input[readonly]:visible')
     if not field.is_visible():
         only(browser, frame.get_by_role('heading', name=re.compile(r'^Date\b')), 'Date fields').click()
-    field.wait_for(timeout=10000)
+    field.wait_for(timeout=15000)
+    print('Date field visible.', flush=True)
     field.click()
     enable = frame.get_by_text('Enable From Date', exact=True)
     if enable.is_visible() and len(browser.visible(frame.locator('select.dropDown'))) == 2:
         enable.click()
-    only(browser, frame.get_by_role('button', name='Last Month', exact=True), 'Last Month').click()
+    preset = frame.get_by_role('button', name='Last Month', exact=True)
+    preset.wait_for(timeout=10000)
+    only(browser, preset, 'Last Month').click()
     apply = frame.locator('button.btn-sm:visible').filter(has_text=re.compile(r'^\s*Apply\s*$'))
     if apply.is_visible():
         apply.click()
     expected = [v.strftime('%d-%m-%Y') for v in (first, end)]
     if re.findall(r'\d{2}-\d{2}-\d{4}', field.input_value()) != expected:
         raise RuntimeError('GoFrugal filter did not select the full previous month.')
+    print('Previous-month date range confirmed.', flush=True)
 
 
 def set_stock_filter(browser, frame, day):
