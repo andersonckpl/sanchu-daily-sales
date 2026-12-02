@@ -90,19 +90,13 @@ def select_all_shops(browser, frame, report_id):
     placeholder = frame.locator('input[placeholder="Select Shop Name"]:visible')
     if report_id == '3130':
         print('Opening Purchase Return Standard filters.', flush=True)
-        toggle = frame.locator('a').filter(has_text=re.compile(r'^\s*Standard\s*\*?\s*$', re.I))
+        toggle = standard.locator('a')
         if standard.evaluate("el => el.parentElement.classList.contains('collapsed')"):
             if toggle.count() == 1 and toggle.is_visible():
                 toggle.click()
             else:
                 standard.click()
         if not confirmed() and not placeholder.is_visible():
-            # The report view can reset its first accordion click while loading.
-            if standard.evaluate("el => el.parentElement.classList.contains('collapsed')"):
-                if toggle.count() == 1 and toggle.is_visible():
-                    toggle.click()
-                else:
-                    standard.click()
             try:
                 placeholder.wait_for(timeout=8000)
             except Exception:
