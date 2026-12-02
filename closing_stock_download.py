@@ -246,21 +246,16 @@ def advanced_condition(frame, wanted):
             native.select_option(label=match.text_content().strip(), timeout=5000)
             return
 
-    open_menu = frame.locator('.select2-results:visible')
+    open_menu = frame.locator('.select2-container--open .select2-results:visible')
+    selection.click()
     options = open_menu.get_by_text(pattern).filter(visible=True)
     try:
-        arrow = selection.locator('.select2-selection__arrow')
-        arrow.click()
         try:
-            open_menu.wait_for(timeout=2300)
+            open_menu.wait_for(timeout=2500)
         except Exception:
-            selection.press('Enter')
-            open_menu.wait_for(timeout=3500)
-        options.wait_for(timeout=4000)
-        search = frame.locator('.select2-search__field:visible')
-        if search.count() == 1:
-            search.fill(wanted)
-            options.wait_for(timeout=4000)
+            expanded = container.evaluate("el => el.classList.contains('select2-container--open')")
+            if not expanded:
+                selection.press('Space')
         options.click(timeout=7000)
     except Exception:
         state = selection.evaluate(r"""el => {
@@ -297,8 +292,7 @@ def set_stock_date(browser, frame, day):
                     controls[0].selectedOptions[0]?.textContent.trim() === month &&
                     controls[1].selectedOptions[0]?.textContent.trim() === year;
             }""", arg=[month, year], timeout=5000)
-        frame.locator('td.clickable:not(.off):visible').filter(
-            has_text=re.compile(r'^\s*' + str(day.day) + r'\s*$')).click()
+        browser.pick_day(frame, 0, day.day)
     wanted = [day.strftime('%d-%m-%Y')]
     if date_values(frame) not in ([wanted], [wanted * 2]):
         apply = calendar_apply(frame)
@@ -310,17 +304,6 @@ def set_stock_date(browser, frame, day):
                 confirm_dates(frame, day)
                 return
     confirm_dates(frame, day)
-
-
-def exclude_zero_stock(frame):
-    frame.get_by_role('heading', name=re.compile(r'^Advanced\b')).click()
-    advanced_column(frame, 'Closing Qty')
-    advanced_condition(frame, 'is not')
-    qty = frame.get_by_role('textbox', name='Enter Value', exact=True)
-    qty.press_sequentially('0')
-    qty.press('Tab')
-    if qty.input_value() != '0':
-        raise RuntimeError('Closing Qty exclusion did not accept zero.')
 
 
 def os_entry(browser, frame, export_budget):
@@ -369,10 +352,14 @@ def export(browser, frame, target, remaining):
 
 
 def csv_snapshot(path, end):
-    with path.open(encoding='utf-8-sig', newline='') as f:
-        rows = csv.reader(f)
+    filtered = path.with_suffix('.filtered')
+    with path.open(encoding='utf-8-sig', newline='') as source, \
+            filtered.open('w', encoding='utf-8-sig', newline='') as target:
+        rows = csv.reader(source)
+        writer = csv.writer(target)
         titles = []
         for row in rows:
+            writer.writerow(row)
             if {'OUTLET NAME', 'Itemcode', 'Closing Qty', 'Stk Val WithoutTax'} <= set(row):
                 cols = {v: i for i, v in enumerate(row)}
                 break
@@ -386,17 +373,31 @@ def csv_snapshot(path, end):
         data = defaultdict(lambda: [validate.ZERO, validate.ZERO])
         for row in rows:
             if len(row) <= max(cols[k] for k in ('OUTLET NAME', 'Itemcode', 'Closing Qty', 'Stk Val WithoutTax')):
+                writer.writerow(row)
                 continue
             outlet, item = (validate.label(row[cols[k]]) for k in ('OUTLET NAME', 'Itemcode'))
             if not outlet or not item:
+                writer.writerow(row)
                 continue
             qty = validate.number(row[cols['Closing Qty']], 'Closing Qty')
             if not qty:
-                raise RuntimeError('Closing 3434 CSV contains zero-quantity detail.')
+                continue
+            writer.writerow(row)
             entry = data[outlet, item]
             entry[0] += qty
             entry[1] += validate.number(row[cols['Stk Val WithoutTax']], 'Stk Val WithoutTax')
-    return data
+    return data, filtered
+
+
+def verify_snapshots(opening, closing, csv_file, end):
+    opening_stock, _ = validate.aggregate_snapshot(opening)
+    closing_stock, _ = validate.aggregate_snapshot(closing)
+    if not opening_stock or not closing_stock:
+        raise RuntimeError('A 3434 XLS has no nonzero stock.')
+    csv_stock, filtered = csv_snapshot(csv_file, end)
+    if csv_stock != closing_stock:
+        raise RuntimeError('The closing CSV differs from the closing XLS after ignoring zero quantities.')
+    filtered.replace(csv_file)
 
 
 def verify_batch(folder, csv_file, first, end):
@@ -414,18 +415,11 @@ def verify_batch(folder, csv_file, first, end):
             if not first <= day <= end:
                 raise RuntimeError('OS Entry export includes a transaction outside the previous month.')
     master, by_name = validate.load_master(reports['13033'][0])
-    for report in (opening, closing):
-        stock, lines = validate.aggregate_snapshot(report)
-        raw_lines = sum(bool(validate.label(row[report[2][validate.header('Outlet Name')]]))
-                        for row in report[3])
-        if not stock or lines != raw_lines:
-            raise RuntimeError('A 3434 XLS has empty stock or zero-quantity detail.')
     for definition in validate.MOVEMENTS:
         report = reports[definition[0]][0]
         validate.movement_totals(report, definition, master, by_name, first, end)
     validate.transit_statuses(reports['40000256'][0])
-    if csv_snapshot(csv_file, end) != stock:
-        raise RuntimeError('The closing CSV differs from the closing XLS by outlet, item, quantity or value.')
+    verify_snapshots(opening, closing, csv_file, end)
 
 
 def configure_report(browser, frame, rid, kind, first, end, opening_day, export_budget):
@@ -436,8 +430,6 @@ def configure_report(browser, frame, rid, kind, first, end, opening_day, export_
     select_all_shops(browser, frame, rid)
     if rid == '3138':
         last_month(frame, first, end)
-    elif rid == '3434':
-        exclude_zero_stock(frame)
     elif rid == '3332':
         os_entry(browser, frame, export_budget)
 
@@ -478,7 +470,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--trial', action='store_true')
+    parser.add_argument('--stock-only', action='store_true')
     args = parser.parse_args()
+    if args.stock_only and not args.trial:
+        parser.error('--stock-only requires --trial')
     os.umask(0o077)
     now = datetime.now(IST)
     if now.day not in DAYS:
@@ -497,12 +492,12 @@ def main():
         return budget(browser, run_day, trial_deadline=trial_deadline)
 
     order = [('3130', '')] + [(code, '') for code in validate.EXPECTED if code not in ('3130', '3434')]
-    order.extend((('3434', 'Opening'), ('3434', 'Closing')))
+    snapshots = [('3434', 'Opening'), ('3434', 'Closing')]
+    order = snapshots if args.stock_only else order + snapshots
     with TemporaryDirectory(prefix='gofrugal-month-end-') as tmp, sync_playwright() as p:
         browser.ROOT = browser.PRIVATE = Path(tmp)
         context = p.chromium.launch_persistent_context(
-            tmp, channel='chrome', headless=True, accept_downloads=True,
-            **{**browser_options(), 'viewport': {'width': 1680, 'height': 1300}})
+            tmp, channel='chrome', headless=True, accept_downloads=True, **browser_options())
         try:
             context.set_default_timeout(15000)
             tab = context.pages[0] if context.pages else context.new_page()
@@ -523,11 +518,18 @@ def main():
             if failures:
                 print('Unverified GoFrugal exports: ' + ', '.join(failures), flush=True)
                 raise RuntimeError('One or more GoFrugal exports failed.')
-            verify_batch(stage, stock_csv, first, end)
+            if args.stock_only:
+                snapshots = [validate.read_report(path.name, path.read_bytes())
+                             for path in sorted(stage.glob('3434_*.xls'))]
+                opening, closing = validate.validate_dates({'3434': snapshots}, first, end)
+                verify_snapshots(opening, closing, stock_csv, end)
+            else:
+                verify_batch(stage, stock_csv, first, end)
             export_budget()
         finally:
             context.close()
-    print(f'Validated 13 XLS files and 1 closing 3434 CSV for {first:%Y-%m}.', flush=True)
+    count = 2 if args.stock_only else 13
+    print(f'Validated {count} XLS files and 1 closing 3434 CSV for {first:%Y-%m}.', flush=True)
 
 
 if __name__ == '__main__':
