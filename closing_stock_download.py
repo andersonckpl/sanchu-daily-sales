@@ -246,16 +246,21 @@ def advanced_condition(frame, wanted):
             native.select_option(label=match.text_content().strip(), timeout=5000)
             return
 
-    open_menu = frame.locator('.select2-container--open .select2-results:visible')
-    selection.click()
+    open_menu = frame.locator('.select2-results:visible')
     options = open_menu.get_by_text(pattern).filter(visible=True)
     try:
+        arrow = selection.locator('.select2-selection__arrow')
+        arrow.click()
         try:
-            open_menu.wait_for(timeout=2500)
+            open_menu.wait_for(timeout=2300)
         except Exception:
-            expanded = container.evaluate("el => el.classList.contains('select2-container--open')")
-            if not expanded:
-                selection.press('Space')
+            selection.press('Enter')
+            open_menu.wait_for(timeout=3500)
+        options.wait_for(timeout=4000)
+        search = frame.locator('.select2-search__field:visible')
+        if search.count() == 1:
+            search.fill(wanted)
+            options.wait_for(timeout=4000)
         options.click(timeout=7000)
     except Exception:
         state = selection.evaluate(r"""el => {
@@ -496,7 +501,8 @@ def main():
     with TemporaryDirectory(prefix='gofrugal-month-end-') as tmp, sync_playwright() as p:
         browser.ROOT = browser.PRIVATE = Path(tmp)
         context = p.chromium.launch_persistent_context(
-            tmp, channel='chrome', headless=True, accept_downloads=True, **browser_options())
+            tmp, channel='chrome', headless=True, accept_downloads=True,
+            **{**browser_options(), 'viewport': {'width': 1680, 'height': 1300}})
         try:
             context.set_default_timeout(15000)
             tab = context.pages[0] if context.pages else context.new_page()
