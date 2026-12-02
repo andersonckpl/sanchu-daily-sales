@@ -248,10 +248,14 @@ def advanced_condition(frame, wanted):
 
     open_menu = frame.locator('.select2-container--open .select2-results:visible')
     selection.click()
-    if not open_menu.is_visible():
-        selection.press('Space')
     options = open_menu.get_by_text(pattern).filter(visible=True)
     try:
+        try:
+            open_menu.wait_for(timeout=2500)
+        except Exception:
+            expanded = container.evaluate("el => el.classList.contains('select2-container--open')")
+            if not expanded:
+                selection.press('Space')
         options.click(timeout=7000)
     except Exception:
         state = selection.evaluate(r"""el => {
@@ -419,34 +423,35 @@ def verify_batch(folder, csv_file, first, end):
         raise RuntimeError('The closing CSV differs from the closing XLS by outlet, item, quantity or value.')
 
 
+def configure_report(browser, frame, rid, kind, first, end, opening_day, export_budget):
+    if rid == '3434':
+        set_stock_date(browser, frame, opening_day if kind == 'Opening' else end)
+    elif rid not in ('3138', '3332'):
+        last_month(frame, first, end)
+    select_all_shops(browser, frame, rid)
+    if rid == '3138':
+        last_month(frame, first, end)
+    elif rid == '3434':
+        exclude_zero_stock(frame)
+    elif rid == '3332':
+        os_entry(browser, frame, export_budget)
+
+
 def download_report(browser, context, tab, rid, kind, first, end, opening_day,
                     stage, stock_csv, export_budget):
-    try:
-        frame = open_report(browser, context, tab, rid)
-    except RuntimeError:
-        export_budget()
-        print(f'Retrying GoFrugal Home search for {rid}.', flush=True)
-        frame = open_report(browser, context, tab, rid)
-    print('Report page opened.', flush=True)
+    for attempt in range(2):
+        try:
+            frame = open_report(browser, context, tab, rid)
+            print('Report page opened.', flush=True)
+            if rid != '13033':
+                configure_report(browser, frame, rid, kind, first, end, opening_day, export_budget)
+            break
+        except Exception:
+            if attempt == 1:
+                raise
+            export_budget()
+            print(f'Reopening {rid} {kind} to retry its filters.'.replace('  ', ' '), flush=True)
     if rid != '13033':
-        if rid == '3434':
-            day = opening_day if kind == 'Opening' else end
-            try:
-                set_stock_date(browser, frame, day)
-            except Exception:
-                export_budget()
-                print(f'Reopening 3434 to retry the {kind.lower()} date.', flush=True)
-                frame = open_report(browser, context, tab, rid)
-                set_stock_date(browser, frame, day)
-        elif rid not in ('3138', '3332'):
-            last_month(frame, first, end)
-        select_all_shops(browser, frame, rid)
-        if rid == '3138':
-            last_month(frame, first, end)
-        elif rid == '3434':
-            exclude_zero_stock(frame)
-        elif rid == '3332':
-            os_entry(browser, frame, export_budget)
         browser.apply_and_wait(frame, export_budget())
     target = stage / f'{rid}_{kind + "_" if kind else ""}{first:%Y-%m}.xls'
     print('Requesting XLS.', flush=True)
