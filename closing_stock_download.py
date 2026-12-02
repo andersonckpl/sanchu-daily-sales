@@ -174,26 +174,70 @@ def date_field(frame):
     return field
 
 
-def last_month(browser, frame, first, end):
+def calendar_apply(frame):
+    return frame.locator('button.btn-sm:visible').filter(has_text=re.compile(r'^\s*Apply\s*$'))
+
+
+def confirm_dates(frame, *days):
+    field = frame.locator('.sr-dateFilterName input[readonly]')
+    expected = [day.strftime('%d-%m-%Y') for day in days]
+    frame.wait_for_function(
+        r"""expected => [...document.querySelectorAll('.sr-dateFilterName input[readonly]')]
+            .some(el => JSON.stringify(el.value.match(/\d{2}-\d{2}-\d{4}/g)) === JSON.stringify(expected))""",
+        arg=expected, timeout=7000)
+    if field.count() != 1:
+        raise RuntimeError('The report date field is ambiguous.')
+
+
+def last_month(browser, frame, first, end, report_id):
     field = date_field(frame)
     print('Date field visible.', flush=True)
     field.click()
+    selects = frame.locator('select.dropDown:visible')
+    selects.nth(1).wait_for(timeout=10000)
     enable = frame.get_by_text('Enable From Date', exact=True)
-    if enable.is_visible() and len(browser.visible(frame.locator('select.dropDown'))) == 2:
-        enable.click()
-    preset = frame.get_by_role('button', name='Last Month', exact=True)
-    preset.wait_for(timeout=10000)
-    only(browser, preset, 'Last Month').click()
-    apply = frame.locator('button.btn-sm:visible').filter(has_text=re.compile(r'^\s*Apply\s*$'))
-    if apply.is_visible():
-        apply.click()
-    expected = [v.strftime('%d-%m-%Y') for v in (first, end)]
-    if re.findall(r'\d{2}-\d{2}-\d{4}', field.input_value()) != expected:
-        raise RuntimeError('GoFrugal filter did not select the full previous month.')
+    if selects.count() == 2 and enable.is_visible():
+        enable.click(timeout=7000)
+    if report_id in ('3138', '3230'):
+        selects.nth(3).wait_for(timeout=7000)
+        browser.select_calendar_range(frame, first, end)
+        only(browser, calendar_apply(frame), 'calendar Apply').click(timeout=7000)
+    else:
+        preset = frame.get_by_role('button', name='Last Month', exact=True)
+        preset.wait_for(timeout=10000)
+        preset.click(timeout=7000)
+        apply = calendar_apply(frame)
+        if apply.is_visible():
+            apply.click(timeout=7000)
+    confirm_dates(frame, first, end)
     print('Previous-month date range confirmed.', flush=True)
 
 
-def set_stock_filter(browser, frame, day):
+def condition_option(frame, wanted):
+    text = frame.get_by_text(wanted, exact=True).filter(visible=True)
+    items = frame.locator('li:visible').filter(has_text=re.compile(
+        r'^\s*' + re.escape(wanted) + r'\s*$', re.I))
+    try:
+        items.or_(text).first.wait_for(timeout=5000)
+        if items.count() == 1:
+            items.click(timeout=5000)
+        else:
+            text.click(timeout=5000)
+    except Exception:
+        state = frame.evaluate(r"""wanted => {
+            const shown = el => Boolean(el.getClientRects().length) &&
+                getComputedStyle(el).visibility !== 'hidden';
+            const labels = /^(?:is|is not|between|not between|equals|not equal|last month|this month|last week|this week|today|yesterday|greater than|less than)$/i;
+            const matches = [...document.querySelectorAll('li, a, button, option')]
+                .filter(el => shown(el) && labels.test(el.textContent.trim()))
+                .slice(0, 40).map(el => [el.tagName, el.textContent.trim()]);
+            return {wanted, matches};
+        }""", wanted)
+        print(f'Advanced condition menu: {state}', flush=True)
+        raise
+
+
+def set_stock_date(browser, frame, day):
     field = date_field(frame)
     field.click()
     selects = frame.locator('select.dropDown:visible')
@@ -205,16 +249,18 @@ def set_stock_filter(browser, frame, day):
         selects.first.select_option(label=day.strftime('%b'))
         frame.locator('td.clickable:not(.off):visible').filter(
             has_text=re.compile(r'^\s*' + str(day.day) + r'\s*$')).click()
-    calendar_apply = frame.locator('button.btn-sm:visible').filter(has_text=re.compile(r'^\s*Apply\s*$'))
-    if calendar_apply.is_visible():
-        calendar_apply.click()
-    if re.findall(r'\d{2}-\d{2}-\d{4}', field.input_value()) != [day.strftime('%d-%m-%Y')]:
-        raise RuntimeError('GoFrugal filter did not select the requested stock snapshot day.')
+    apply = calendar_apply(frame)
+    if apply.is_visible():
+        apply.click(timeout=7000)
+    confirm_dates(frame, day)
+
+
+def exclude_zero_stock(frame):
     frame.get_by_role('heading', name=re.compile(r'^Advanced\b')).click()
     frame.get_by_text('Select column', exact=True).click()
     frame.locator('li[data-value="Closing Qty"]').click()
     frame.get_by_text('Select condition', exact=True).click()
-    only(browser, frame.get_by_text('is not', exact=True), 'Closing Qty exclusion').click()
+    condition_option(frame, 'is not')
     qty = frame.get_by_role('textbox', name='Enter Value', exact=True)
     qty.press_sequentially('0')
     qty.press('Tab')
@@ -229,7 +275,7 @@ def os_entry(browser, frame, export_budget):
     frame.get_by_text('Select column', exact=True).click()
     frame.locator('li[data-value="Trans Date"]').click()
     frame.get_by_text('Select condition', exact=True).click()
-    only(browser, frame.get_by_text('Last Month', exact=True), 'Last Month condition').click()
+    condition_option(frame, 'Last Month')
 
 
 def export(browser, frame, target, remaining):
@@ -334,11 +380,13 @@ def download_report(browser, context, tab, rid, kind, first, end, opening_day,
     frame = open_report(browser, context, tab, rid)
     print('Report page opened.', flush=True)
     if rid != '13033':
-        if rid not in ('3434', '3332'):
-            last_month(browser, frame, first, end)
+        if rid == '3434':
+            set_stock_date(browser, frame, opening_day if kind == 'Opening' else end)
+        elif rid != '3332':
+            last_month(browser, frame, first, end, rid)
         select_all_shops(browser, frame, rid)
         if rid == '3434':
-            set_stock_filter(browser, frame, opening_day if kind == 'Opening' else end)
+            exclude_zero_stock(frame)
         elif rid == '3332':
             os_entry(browser, frame, export_budget)
         browser.apply_and_wait(frame, export_budget())
