@@ -87,17 +87,16 @@ def select_all_shops(browser, frame, report_id):
 
     standard = frame.get_by_role('heading', name=re.compile(r'^Standard\b'))
     standard.wait_for(timeout=20000)
-    placeholder = frame.locator('input[placeholder="Select Shop Name"]:visible')
-    if not confirmed() and not placeholder.is_visible():
+    if not confirmed() and standard.evaluate("el => el.parentElement.classList.contains('collapsed')"):
         standard.click()
-    deadline = monotonic() + 8
+    placeholder = frame.locator('input[placeholder="Select Shop Name"]:visible')
+    deadline = monotonic() + 5
     while not confirmed() and monotonic() < deadline:
         if placeholder.is_visible():
             placeholder.click()
             menu = frame.get_by_text('All Shop Name', exact=True)
             menu.first.wait_for(timeout=10000)
             only(browser, menu, 'All Shop Name option').click()
-            frame.page.wait_for_timeout(300)
             break
         frame.page.wait_for_timeout(200)
     if report_id == '3130' and not confirmed():
@@ -114,9 +113,8 @@ def select_all_shops(browser, frame, report_id):
         })""")
         print(f'Purchase Return shop controls: {details}', flush=True)
         raise RuntimeError('Purchase Return needs an explicit All Shop Name selection.')
-    if standard.is_visible() and frame.locator('.sr-dateFilterName input[readonly]:visible').count():
-        if not standard.evaluate("el => el.closest('.panel-heading')?.classList.contains('collapsed')"):
-            standard.click()
+    if standard.is_visible() and not standard.evaluate("el => el.parentElement.classList.contains('collapsed')"):
+        standard.click()
     print('Checking All Shop Name again in the downloaded report header.', flush=True)
 
 
@@ -307,7 +305,7 @@ def main():
     def export_budget():
         return budget(browser, run_day, trial_deadline=trial_deadline)
 
-    order = [(code, '') for code in validate.EXPECTED if code != '3434']
+    order = [('3130', '')] + [(code, '') for code in validate.EXPECTED if code not in ('3130', '3434')]
     order.extend((('3434', 'Opening'), ('3434', 'Closing')))
     with TemporaryDirectory(prefix='gofrugal-month-end-') as tmp, sync_playwright() as p:
         browser.ROOT = browser.PRIVATE = Path(tmp)
