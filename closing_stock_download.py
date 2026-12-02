@@ -87,20 +87,36 @@ def select_all_shops(browser, frame, report_id):
 
     standard = frame.get_by_role('heading', name=re.compile(r'^Standard\b'))
     standard.wait_for(timeout=20000)
-    if not confirmed() and standard.evaluate("el => el.parentElement.classList.contains('collapsed')"):
-        standard.click()
     placeholder = frame.locator('input[placeholder="Select Shop Name"]:visible')
-    deadline = monotonic() + 5
+    if not confirmed() and not placeholder.is_visible():
+        standard.click()
+    deadline = monotonic() + 8
     while not confirmed() and monotonic() < deadline:
         if placeholder.is_visible():
             placeholder.click()
             menu = frame.get_by_text('All Shop Name', exact=True)
             menu.first.wait_for(timeout=10000)
             only(browser, menu, 'All Shop Name option').click()
+            frame.page.wait_for_timeout(300)
             break
         frame.page.wait_for_timeout(200)
-    if standard.is_visible() and not standard.evaluate("el => el.parentElement.classList.contains('collapsed')"):
-        standard.click()
+    if report_id == '3130' and not confirmed():
+        details = frame.evaluate("""() => ({
+            shopInputs: [...document.querySelectorAll('input[placeholder]')]
+                .filter(el => /shop/i.test(el.placeholder))
+                .map(el => ({visible: Boolean(el.getClientRects().length)})),
+            shopWidgets: [...document.querySelectorAll('.select2-selection--multiple')]
+                .filter(el => el.getClientRects().length)
+                .map(el => ({allShops: /All Shop Name/.test(el.textContent),
+                             choices: el.querySelectorAll('.select2-selection__choice').length})),
+            standard: [...document.querySelectorAll('h4')]
+                .find(el => /^Standard/.test(el.innerText.trim()))?.parentElement?.className || ''
+        })""")
+        print(f'Purchase Return shop controls: {details}', flush=True)
+        raise RuntimeError('Purchase Return needs an explicit All Shop Name selection.')
+    if standard.is_visible() and frame.locator('.sr-dateFilterName input[readonly]:visible').count():
+        if not standard.evaluate("el => el.closest('.panel-heading')?.classList.contains('collapsed')"):
+            standard.click()
     print('Checking All Shop Name again in the downloaded report header.', flush=True)
 
 
