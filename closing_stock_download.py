@@ -9,6 +9,7 @@ import re
 import sys
 from tempfile import TemporaryDirectory
 from time import monotonic
+from traceback import extract_tb
 from urllib.parse import unquote, urlsplit
 from zoneinfo import ZoneInfo
 
@@ -178,7 +179,8 @@ def export(browser, frame, target, remaining):
     ctx = frame.page.context
     attached = []
 
-    listener = received.append
+    def listener(item):
+        received.append(item)
 
     def attach_page(page):
         page.on('download', listener)
@@ -333,6 +335,9 @@ if __name__ == '__main__':
     try:
         main()
     except Exception as error:
+        frames = [f'{entry.name}:{entry.lineno}' for entry in extract_tb(error.__traceback__)
+                  if Path(entry.filename).name == Path(__file__).name]
+        print('Downloader stage: ' + ' → '.join(frames), file=sys.stderr)
         print(str(error) if isinstance(error, (RuntimeError, ValueError)) else
               f'Month-end download stopped ({type(error).__name__}).', file=sys.stderr)
         sys.exit(1)
