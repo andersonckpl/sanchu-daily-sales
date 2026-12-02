@@ -151,19 +151,26 @@ def select_all_shops(browser, frame, report_id):
         })""")
         print(f'Purchase Return shop controls: {details}', flush=True)
         raise RuntimeError('Purchase Return needs an explicit All Shop Name selection.')
-    if report_id != '3130' and standard.is_visible() and not standard.evaluate("el => el.parentElement.classList.contains('collapsed')"):
-        standard.click()
     print('Checking All Shop Name again in the downloaded report header.', flush=True)
 
 
 def date_field(frame):
     field = frame.locator('.sr-dateFilterName input[readonly]:visible')
+    if field.is_visible():
+        return field
     heading = frame.get_by_role('heading', name=re.compile(r'^Date\b'))
-    heading.wait_for(timeout=25000)
-    if not field.is_visible() and heading.evaluate(
-            "el => el.parentElement.classList.contains('collapsed')"):
-        heading.click()
-    field.wait_for(timeout=25000)
+    try:
+        field.or_(heading).first.wait_for(timeout=25000)
+        if not field.is_visible():
+            heading.click()
+            field.wait_for(timeout=5000)
+    except Exception:
+        state = frame.evaluate("""() => [...document.querySelectorAll('.panel-heading')]
+            .map(el => ({label: el.querySelector('h4')?.textContent.trim().slice(0, 50),
+                         collapsed: el.classList.contains('collapsed'),
+                         visible: Boolean(el.getClientRects().length)}))""")
+        print(f'Date control accordion state: {state}', flush=True)
+        raise
     return field
 
 
@@ -322,6 +329,31 @@ def verify_batch(folder, csv_file, first, end):
         raise RuntimeError('The closing CSV differs from the closing XLS by outlet, item, quantity or value.')
 
 
+def download_report(browser, context, tab, rid, kind, first, end, opening_day,
+                    stage, stock_csv, export_budget):
+    frame = open_report(browser, context, tab, rid)
+    print('Report page opened.', flush=True)
+    if rid != '13033':
+        if rid not in ('3434', '3332'):
+            last_month(browser, frame, first, end)
+        select_all_shops(browser, frame, rid)
+        if rid == '3434':
+            set_stock_filter(browser, frame, opening_day if kind == 'Opening' else end)
+        elif rid == '3332':
+            os_entry(browser, frame, export_budget)
+        browser.apply_and_wait(frame, export_budget())
+    target = stage / f'{rid}_{kind + "_" if kind else ""}{first:%Y-%m}.xls'
+    print('Requesting XLS.', flush=True)
+    export(browser, frame, target, export_budget())
+    if rid not in ('13033', '30000004', '30000005', '40000256'):
+        report = validate.read_report(target.name, target.read_bytes())
+        if 'All Shop Name' not in report[1]:
+            raise RuntimeError(f'{rid} XLS does not verify All Shop Name.')
+    print(f'{rid} XLS captured.', flush=True)
+    if kind == 'Closing':
+        export(browser, frame, stock_csv, export_budget())
+
+
 def main():
     from cloud_credentials import browser_options, credentials
     import gofrugal_download as browser
@@ -357,32 +389,23 @@ def main():
         try:
             context.set_default_timeout(15000)
             tab = context.pages[0] if context.pages else context.new_page()
+            failures = []
             for rid, kind in order:
                 export_budget()
                 print(f'Downloading {rid} {kind}'.strip(), flush=True)
-                frame = open_report(browser, context, tab, rid)
-                print('Report page opened.', flush=True)
-                if rid != '13033':
-                    if rid == '3130':
-                        last_month(browser, frame, first, end)
-                    select_all_shops(browser, frame, rid)
-                    if rid == '3434':
-                        set_stock_filter(browser, frame, opening_day if kind == 'Opening' else end)
-                    elif rid == '3332':
-                        os_entry(browser, frame, export_budget)
-                    elif rid != '3130':
-                        last_month(browser, frame, first, end)
-                    browser.apply_and_wait(frame, export_budget())
-                target = stage / f'{rid}_{kind + "_" if kind else ""}{first:%Y-%m}.xls'
-                print('Requesting XLS.', flush=True)
-                export(browser, frame, target, export_budget())
-                if rid not in ('13033', '30000004', '30000005', '40000256'):
-                    report = validate.read_report(target.name, target.read_bytes())
-                    if 'All Shop Name' not in report[1]:
-                        raise RuntimeError(f'{rid} XLS does not verify All Shop Name.')
-                print(f'{rid} XLS captured.', flush=True)
-                if kind == 'Closing':
-                    export(browser, frame, stock_csv, export_budget())
+                try:
+                    download_report(browser, context, tab, rid, kind, first, end,
+                                    opening_day, stage, stock_csv, export_budget)
+                except Exception as exc:
+                    location = ' → '.join(f'{step.name}:{step.lineno}' for step in
+                                          extract_tb(exc.__traceback__)
+                                          if step.filename == __file__)
+                    print(f'{rid} {kind} failed ({type(exc).__name__}) at {location}.',
+                          flush=True)
+                    failures.append(f'{rid} {kind}'.strip())
+            if failures:
+                print('Unverified GoFrugal exports: ' + ', '.join(failures), flush=True)
+                raise RuntimeError('One or more GoFrugal exports failed.')
             verify_batch(stage, stock_csv, first, end)
             export_budget()
         finally:
