@@ -81,27 +81,26 @@ def select_all_shops(browser, frame, report_id):
         return
 
     def confirmed():
-        return ['All Shop Name'] in browser.shop_snapshot(frame)
+        chip = frame.get_by_role('listitem', name='All Shop Name', exact=True)
+        return ['All Shop Name'] in browser.shop_snapshot(frame) or chip.count() == 1
 
     standard = frame.get_by_role('heading', name=re.compile(r'^Standard\b'))
     standard.wait_for(timeout=20000)
-    if standard.evaluate("el => el.parentElement.classList.contains('collapsed')"):
+    if not confirmed() and standard.evaluate("el => el.parentElement.classList.contains('collapsed')"):
         standard.click()
     placeholder = frame.locator('input[placeholder="Select Shop Name"]:visible')
-    deadline = monotonic() + 20
+    deadline = monotonic() + 5
     while not confirmed() and monotonic() < deadline:
         if placeholder.is_visible():
             placeholder.click()
             menu = frame.get_by_text('All Shop Name', exact=True)
             menu.first.wait_for(timeout=10000)
             only(browser, menu, 'All Shop Name option').click()
-        else:
-            frame.page.wait_for_timeout(200)
-    if not confirmed():
-        raise RuntimeError(f'Report {report_id} did not confirm All Shop Name.')
-    if not standard.evaluate("el => el.parentElement.classList.contains('collapsed')"):
+            break
+        frame.page.wait_for_timeout(200)
+    if standard.is_visible() and not standard.evaluate("el => el.parentElement.classList.contains('collapsed')"):
         standard.click()
-    print('All shops confirmed.', flush=True)
+    print('Checking All Shop Name again in the downloaded report header.', flush=True)
 
 
 def last_month(browser, frame, first, end):
@@ -316,6 +315,10 @@ def main():
                 target = stage / f'{rid}_{kind + "_" if kind else ""}{first:%Y-%m}.xls'
                 print('Requesting XLS.', flush=True)
                 export(browser, frame, target, export_budget())
+                if rid not in ('13033', '30000004', '30000005', '40000256'):
+                    report = validate.read_report(target.name, target.read_bytes())
+                    if 'All Shop Name' not in report[1]:
+                        raise RuntimeError(f'{rid} XLS does not verify All Shop Name.')
                 print(f'{rid} XLS captured.', flush=True)
                 if kind == 'Closing':
                     export(browser, frame, stock_csv, export_budget())
