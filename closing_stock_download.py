@@ -156,11 +156,19 @@ def select_all_shops(browser, frame, report_id):
     print('Checking All Shop Name again in the downloaded report header.', flush=True)
 
 
-def last_month(browser, frame, first, end):
+def date_field(frame):
     field = frame.locator('.sr-dateFilterName input[readonly]:visible')
-    if not field.is_visible():
-        only(browser, frame.get_by_role('heading', name=re.compile(r'^Date\b')), 'Date fields').click()
-    field.wait_for(timeout=15000)
+    heading = frame.get_by_role('heading', name=re.compile(r'^Date\b'))
+    heading.wait_for(timeout=25000)
+    if not field.is_visible() and heading.evaluate(
+            "el => el.parentElement.classList.contains('collapsed')"):
+        heading.click()
+    field.wait_for(timeout=25000)
+    return field
+
+
+def last_month(browser, frame, first, end):
+    field = date_field(frame)
     print('Date field visible.', flush=True)
     field.click()
     enable = frame.get_by_text('Enable From Date', exact=True)
@@ -179,10 +187,7 @@ def last_month(browser, frame, first, end):
 
 
 def set_stock_filter(browser, frame, day):
-    field = frame.locator('.sr-dateFilterName input[readonly]:visible')
-    if not field.is_visible():
-        only(browser, frame.get_by_role('heading', name=re.compile(r'^Date\b')), 'Date fields').click()
-    field.wait_for(timeout=10000)
+    field = date_field(frame)
     field.click()
     selects = frame.locator('select.dropDown:visible')
     selects.nth(1).wait_for(timeout=10000)
