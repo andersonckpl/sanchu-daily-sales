@@ -189,7 +189,7 @@ def confirm_dates(frame, *days):
         raise RuntimeError('The report date field is ambiguous.')
 
 
-def last_month(browser, frame, first, end, report_id):
+def last_month(frame, first, end):
     field = date_field(frame)
     print('Date field visible.', flush=True)
     field.click()
@@ -198,42 +198,39 @@ def last_month(browser, frame, first, end, report_id):
     enable = frame.get_by_text('Enable From Date', exact=True)
     if selects.count() == 2 and enable.is_visible():
         enable.click(timeout=7000)
-    if report_id in ('3138', '3230'):
-        selects.nth(3).wait_for(timeout=7000)
-        browser.select_calendar_range(frame, first, end)
-        only(browser, calendar_apply(frame), 'calendar Apply').click(timeout=7000)
-    else:
-        preset = frame.get_by_role('button', name='Last Month', exact=True)
-        preset.wait_for(timeout=10000)
-        preset.click(timeout=7000)
-        apply = calendar_apply(frame)
-        if apply.is_visible():
-            apply.click(timeout=7000)
+    preset = frame.get_by_role('button', name='Last Month', exact=True)
+    preset.wait_for(timeout=10000)
+    preset.click(timeout=7000)
+    apply = calendar_apply(frame)
+    if apply.is_visible():
+        apply.click(timeout=7000)
     confirm_dates(frame, first, end)
     print('Previous-month date range confirmed.', flush=True)
 
 
-def condition_option(frame, wanted):
-    text = frame.get_by_text(wanted, exact=True).filter(visible=True)
-    items = frame.locator('li:visible').filter(has_text=re.compile(
-        r'^\s*' + re.escape(wanted) + r'\s*$', re.I))
+def advanced_condition(frame, wanted):
+    trigger = frame.get_by_text('Select condition', exact=True)
+    trigger.click()
+    wording = (r'^\s*is\s+not(?:\s+equal(?:\s+to)?)?\s*$' if wanted == 'is not'
+               else r'^\s*last\s+month\s*$')
+    option = frame.get_by_text(re.compile(wording, re.I)).filter(visible=True)
     try:
-        items.or_(text).first.wait_for(timeout=5000)
-        if items.count() == 1:
-            items.click(timeout=5000)
-        else:
-            text.click(timeout=5000)
+        option.click(timeout=5000)
     except Exception:
-        state = frame.evaluate(r"""wanted => {
-            const shown = el => Boolean(el.getClientRects().length) &&
-                getComputedStyle(el).visibility !== 'hidden';
-            const labels = /^(?:is|is not|between|not between|equals|not equal|last month|this month|last week|this week|today|yesterday|greater than|less than)$/i;
-            const matches = [...document.querySelectorAll('li, a, button, option')]
-                .filter(el => shown(el) && labels.test(el.textContent.trim()))
-                .slice(0, 40).map(el => [el.tagName, el.textContent.trim()]);
-            return {wanted, matches};
-        }""", wanted)
-        print(f'Advanced condition menu: {state}', flush=True)
+        state = trigger.evaluate(r"""el => {
+            const shown = node => Boolean(node.getClientRects().length) &&
+                getComputedStyle(node).visibility !== 'hidden';
+            const safe = /^(?:(?:is|not|equal|equals|to|than|less|greater|between|like|start|end|with|contains|does|empty|blank|select|condition|last|this|next|month|week|year|day|today|yesterday|tomorrow|or|and)\s*)+$/i;
+            const opts = [...el.parentElement.parentElement.querySelectorAll('*')].slice(0, 100);
+            return opts.map(node => {
+                const value = node.getAttribute('data-value');
+                const label = node.children.length === 0 ? node.textContent.trim() : '';
+                return [node.tagName, node.getAttribute('role'), shown(node),
+                        value && /^[a-z _!=<>-]{1,32}$/i.test(value) ? value : null,
+                        label && label.length < 45 && safe.test(label) ? label : null];
+            }).filter(item => item[1] || item[3] || item[4]).slice(0, 55);
+        }""")
+        print(f'Advanced condition menu for {wanted}: {state}', flush=True)
         raise
 
 
@@ -259,8 +256,7 @@ def exclude_zero_stock(frame):
     frame.get_by_role('heading', name=re.compile(r'^Advanced\b')).click()
     frame.get_by_text('Select column', exact=True).click()
     frame.locator('li[data-value="Closing Qty"]').click()
-    frame.get_by_text('Select condition', exact=True).click()
-    condition_option(frame, 'is not')
+    advanced_condition(frame, 'is not')
     qty = frame.get_by_role('textbox', name='Enter Value', exact=True)
     qty.press_sequentially('0')
     qty.press('Tab')
@@ -274,8 +270,7 @@ def os_entry(browser, frame, export_budget):
     frame.get_by_role('heading', name=re.compile(r'^Advanced\b')).click()
     frame.get_by_text('Select column', exact=True).click()
     frame.locator('li[data-value="Trans Date"]').click()
-    frame.get_by_text('Select condition', exact=True).click()
-    condition_option(frame, 'Last Month')
+    advanced_condition(frame, 'Last Month')
 
 
 def export(browser, frame, target, remaining):
@@ -377,15 +372,22 @@ def verify_batch(folder, csv_file, first, end):
 
 def download_report(browser, context, tab, rid, kind, first, end, opening_day,
                     stage, stock_csv, export_budget):
-    frame = open_report(browser, context, tab, rid)
+    try:
+        frame = open_report(browser, context, tab, rid)
+    except RuntimeError:
+        export_budget()
+        print(f'Retrying GoFrugal Home search for {rid}.', flush=True)
+        frame = open_report(browser, context, tab, rid)
     print('Report page opened.', flush=True)
     if rid != '13033':
         if rid == '3434':
             set_stock_date(browser, frame, opening_day if kind == 'Opening' else end)
-        elif rid != '3332':
-            last_month(browser, frame, first, end, rid)
+        elif rid not in ('3138', '3332'):
+            last_month(frame, first, end)
         select_all_shops(browser, frame, rid)
-        if rid == '3434':
+        if rid == '3138':
+            last_month(frame, first, end)
+        elif rid == '3434':
             exclude_zero_stock(frame)
         elif rid == '3332':
             os_entry(browser, frame, export_budget)
