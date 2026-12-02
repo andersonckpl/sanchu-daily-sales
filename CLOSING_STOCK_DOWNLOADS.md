@@ -2,8 +2,10 @@
 
 The GitHub workflow runs at 08:00 IST on the 2nd through the 5th. It downloads
 the previous full month for all shops, with opening and closing snapshots taken
-at the previous and current month-ends. Both snapshots exclude zero quantities
-and keep negatives. The closing XLS and CSV must agree before publication.
+at the previous and current month-ends. GoFrugal exports both stock snapshots
+as raw XLS files. The workflow excludes zero quantities when comparing the
+closing XLS and CSV, and removes zero-quantity rows from the CSV before
+publication. Negative quantities are kept.
 
 GoFrugal logins use the existing Actions secrets. The artifact contains the
 13 XLS files and the closing 3434 CSV, encrypted with the same recipient
@@ -32,4 +34,5 @@ rm -f "$installer"
 
 A manual workflow dispatch on the 2nd–5th tests live GoFrugal downloads and
 publishes a separate encrypted trial artifact for inspection. The scheduled
-Mac sync consumes only the scheduled artifact.
+Mac sync consumes only the scheduled artifact. Select the stock-only input to
+test the two 3434 snapshots and closing CSV without publishing an artifact.
