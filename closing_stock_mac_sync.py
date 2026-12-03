@@ -18,11 +18,11 @@ CODES = Counter('3138 3130 3123 3126 3218 30000004 30000005 3332 3230 13033 4000
 
 
 def fetch(today):
-    params = urlencode({'branch': 'main', 'event': 'schedule', 'status': 'success', 'per_page': 20})
+    params = urlencode({'branch': 'main', 'status': 'success', 'per_page': 20})
     path = f'repos/{REPO}/actions/workflows/{WORKFLOW}/runs?{params}'
     for run in gh_json(path)['workflow_runs']:
         started = datetime.fromisoformat(run['created_at'].replace('Z', '+00:00')).astimezone(IST)
-        if started.date() != today or run['event'] != 'schedule':
+        if started.date() != today or run['event'] not in ('schedule', 'workflow_dispatch'):
             continue
         artifacts = gh_json(f"repos/{REPO}/actions/runs/{run['id']}/artifacts")
         if any(a['name'] == ARTIFACT and not a['expired'] for a in artifacts['artifacts']):
