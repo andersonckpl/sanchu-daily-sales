@@ -314,9 +314,7 @@ def set_stock_date(browser, frame, day):
         date_label.filter(has_text=re.compile(r'\b\d{2}-' + month_year + r'\b')).wait_for(timeout=5000)
         pick = calendar.locator('td.clickable:not(.off):visible').filter(
             has_text=re.compile(r'^\s*' + str(day.day) + r'\s*$'))
-        date_cell = only(browser, pick, '3434 calendar day')
-        # Click inside the calendar without sending an outside pointer event.
-        date_cell.dispatch_event('click', timeout=6000)
+        only(browser, pick, '3434 calendar day').click(timeout=6000)
         wanted = day.strftime('%d-%m-%Y')
         date_label.filter(has_text=re.compile(r'\b' + wanted + r'\b')).wait_for(timeout=5000)
         popup_apply = calendar.get_by_role('button', name='Apply', exact=True)
