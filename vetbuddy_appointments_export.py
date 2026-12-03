@@ -136,8 +136,11 @@ def main():
     parser.add_argument('destination', type=Path)
     parser.add_argument('--date', type=date.fromisoformat)
     parser.add_argument('--daily-only', action='store_true', help='Export only the report day')
+    parser.add_argument('--through', type=date.fromisoformat, help='Include bookings through this date')
     args = parser.parse_args()
     day = args.date or datetime.now(IST).date() - timedelta(days=1)
+    if args.through and args.through < day:
+        parser.error('--through must be on or after the report day')
     args.destination.parent.mkdir(parents=True, exist_ok=True)
     os.umask(0o077)
     for key in ('DEBUG', 'PWDEBUG'):
@@ -149,11 +152,13 @@ def main():
             browser = playwright.chromium.launch(channel='chrome', headless=True)
             try:
                 context = browser.new_context(accept_downloads=True, viewport={'width': 1600, 'height': 1000})
-                first = day if args.daily_only else day.replace(day=1)
-                counts = export(context, first, day, args.destination, allow_extra_days=args.daily_only)
+                first = day if args.daily_only or args.through else day.replace(day=1)
+                last = args.through or day
+                counts = export(context, first, last, args.destination,
+                                allow_extra_days=args.daily_only and not args.through)
             finally:
                 browser.close()
-        print(f'Appointment Status verified through {day} ({counts}).')
+        print(f'Appointment Status verified through {last} ({counts}).')
     except Exception as exc:
         # Playwright exceptions can contain page URLs or request data.
         if isinstance(exc, vetbuddy.StopRun) and str(exc) in {

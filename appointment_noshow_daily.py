@@ -55,20 +55,32 @@ def appointments(path, day, daily_only=False):
         book.release_resources()
 
 
-def runo_sources(day, key):
+def runo_lines(key):
     users = users_map(get('/user', key))
     lines = {canonical(name): (unit, name) for unit in UNITS
              for name in (f'Sanchu {unit}', f'Sanchu {unit} Petstore')}
     found = Counter(canonical(user['name']) for user in users.values())
     if any(found[line] != 1 for line in lines):
         raise ValueError('Missing or ambiguous Runo unit lines.')
+    return users, lines
+
+
+def runo_calls(day, key, users, lines, *, strict=True):
     raw = fetch_rows(day, users, lambda path, params: get(path, key, params), include_phones=True)
     selected = [dict(row, selected=True) for row in raw if canonical(row['name']) in lines]
-    calls, _ = phone_calls(selected, allow_missing_outbound_customer=True)
+    calls, _ = phone_calls(
+        selected, allow_missing_outbound_customer=True,
+        allow_missing_customer=not strict,
+    )
+    return [(lines[canonical(row['name'])][0], row) for row in calls]
+
+
+def runo_sources(day, key):
+    users, lines = runo_lines(key)
     outgoing = {unit: [] for unit in UNITS}
-    for row in calls:
+    for unit, row in runo_calls(day, key, users, lines):
         if row['type'] == 'outgoing':
-            unit, caller = lines[canonical(row['name'])]
+            _, caller = lines[canonical(row['name'])]
             start = datetime.fromtimestamp(row['start'], IST).replace(tzinfo=None)
             outgoing[unit].append((row['id'], caller, row['customer'], start, row['tag'], row['duration']))
     return {unit: (rows, len(rows), 'Existing Runo call pipeline') for unit, rows in outgoing.items()}
