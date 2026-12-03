@@ -30,8 +30,15 @@ class MorningWindowClosed(ValueError):
     pass
 
 
+def manual_recovery_open(now):
+    local = now.astimezone(IST)
+    return (os.environ.get('GITHUB_EVENT_NAME') == 'workflow_dispatch'
+            and os.environ.get('REPORT_RECOVERY_DATE') == str(local.date())
+            and MORNING_END <= local.time() < time(13))
+
+
 def require_morning_delivery(now):
-    if not morning_window_open(now):
+    if not (morning_window_open(now) or manual_recovery_open(now)):
         raise MorningWindowClosed('Daily report delivery is outside the 03:00–10:00 IST window.')
 
 
