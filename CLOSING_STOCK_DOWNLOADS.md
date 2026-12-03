@@ -4,10 +4,10 @@ GitHub schedules exports at 11:00 IST on the 2nd through the 5th, with a
 13:00 IST cutoff.
 The workflow downloads
 the previous full month for all shops, with opening and closing snapshots taken
-at the previous and current month-ends. GoFrugal exports both stock snapshots
-as raw XLS files. The workflow excludes zero quantities when comparing the
-closing XLS and CSV, and removes zero-quantity rows from the CSV before
-publication. Negative quantities are kept.
+at the previous and current month-ends. Both 3434 snapshots use the
+`Closing Qty is not 0` filter and retain negative quantities. The workflow keeps
+native XLS when GoFrugal supplies it and converts a verified CSV to XLS when
+GoFrugal returns CSV for the XLS request. The closing CSV and XLS must match.
 
 GoFrugal logins use the existing Actions secrets. The artifact contains the
 13 XLS files and the closing 3434 CSV, encrypted with the same recipient
