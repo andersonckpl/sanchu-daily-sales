@@ -24,9 +24,13 @@ def main():
     if now.day not in DAYS:
         sys.exit('Run on the 2nd through the 5th IST.')
     args = sys.argv[1:]
-    if os.environ.get('GITHUB_EVENT_NAME') == 'schedule':
+    event = os.environ.get('GITHUB_EVENT_NAME')
+    recovery = os.environ.get('CLOSING_STOCK_RECOVERY_DATE', '')
+    if recovery and (event != 'workflow_dispatch' or recovery != str(now.date())):
+        sys.exit('The GoFrugal catch-up date must match today in IST.')
+    if event == 'schedule' or recovery:
         seconds = int(remaining_seconds(now))
-        if not active(now) or seconds < 1:
+        if seconds < 1 or (event == 'schedule' and not active(now)):
             sys.exit('Scheduled GoFrugal exports run between 11:00 and 13:00 IST.')
         if args:
             args = ['timeout', '--kill-after=5s', f'{seconds}s', *args]
