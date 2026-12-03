@@ -2,7 +2,7 @@ name: GoFrugal month-end downloads
 
 on:
   schedule:
-    - cron: '27 1 2-5 * *' # Request a runner at 06:57 IST. Exports open at 08:00.
+    - cron: '30 5 2-5 * *' # 11:00 IST on the 2nd through the 5th.
   workflow_dispatch:
     inputs:
       stock_only:
@@ -21,7 +21,7 @@ jobs:
   download:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 185
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -33,23 +33,12 @@ jobs:
         env:
           RECIPIENT: ${{ vars.MADURAI_REPORTS_AGE_RECIPIENT }}
         run: |
+          python closing_stock_schedule.py
           python - <<'PY'
-          from datetime import datetime, time
-          from time import sleep
           import os
           import re
-          from zoneinfo import ZoneInfo
-          now = datetime.now(ZoneInfo('Asia/Kolkata'))
-          if now.day not in (2, 3, 4, 5):
-              raise SystemExit('Run on the 2nd through the 5th IST.')
-          scheduled = os.environ['GITHUB_EVENT_NAME'] == 'schedule'
-          if scheduled and now.time() >= time(10):
-              raise SystemExit('Scheduled run reached the runner after the 10:00 IST cutoff.')
           if not re.fullmatch(r'age1[acdefghjklmnpqrstuvwxyz023456789]{58}', os.environ['RECIPIENT']):
               raise SystemExit('Configure the existing Mac reports age recipient first.')
-          if scheduled and now.time() < time(8):
-              opens = now.replace(hour=8, minute=0, second=0, microsecond=0)
-              sleep((opens - now).total_seconds())
           PY
       - name: Install export dependencies
         run: |
@@ -72,7 +61,7 @@ jobs:
             args+=(--trial)
             if [[ "$STOCK_ONLY" == true ]]; then args+=(--stock-only); fi
           fi
-          python cloud_delivery_policy.py python -u closing_stock_download.py \
+          python closing_stock_schedule.py python -u closing_stock_download.py \
             --output "$RUNNER_TEMP/closing-stock-files" "${args[@]}"
       - name: Encrypt the validated exports with the Mac sync key
         if: ${{ !inputs.stock_only }}
@@ -81,11 +70,11 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          python cloud_delivery_policy.py
+          python closing_stock_schedule.py
           cd "$RUNNER_TEMP/closing-stock-files"
           zip -q -r "$RUNNER_TEMP/closing-stock.zip" xls 3434_Stock_*.csv
           age --encrypt --recipient "$RECIPIENT" --output "$RUNNER_TEMP/closing-stock.age" "$RUNNER_TEMP/closing-stock.zip"
-          python "$GITHUB_WORKSPACE/cloud_delivery_policy.py"
+          python "$GITHUB_WORKSPACE/closing_stock_schedule.py"
       - name: Publish the encrypted export bundle
         if: ${{ !inputs.stock_only }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
