@@ -5,6 +5,10 @@ on:
     - cron: '30 5 2-5 * *' # 11:00 IST on the 2nd through the 5th.
   workflow_dispatch:
     inputs:
+      recovery_date:
+        description: 'Today’s IST date (YYYY-MM-DD) for an explicitly requested one-time catch-up'
+        type: string
+        default: ''
       stock_only:
         description: 'Test only the two report 3434 snapshots and closing CSV'
         type: boolean
@@ -12,6 +16,9 @@ on:
 
 permissions:
   contents: read
+
+env:
+  CLOSING_STOCK_RECOVERY_DATE: ${{ inputs.recovery_date }}
 
 concurrency:
   group: closing-stock-download
@@ -59,6 +66,10 @@ jobs:
           args=()
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             args+=(--trial)
+            if [[ -n "$CLOSING_STOCK_RECOVERY_DATE" && "$STOCK_ONLY" == true ]]; then
+              echo 'A catch-up bundle requires all reports.' >&2
+              exit 1
+            fi
             if [[ "$STOCK_ONLY" == true ]]; then args+=(--stock-only); fi
           fi
           python closing_stock_schedule.py python -u closing_stock_download.py \
@@ -79,7 +90,7 @@ jobs:
         if: ${{ !inputs.stock_only }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: ${{ github.event_name == 'schedule' && 'closing-stock-downloads' || 'closing-stock-download-trial' }}
+          name: ${{ (github.event_name == 'schedule' || inputs.recovery_date != '') && 'closing-stock-downloads' || 'closing-stock-download-trial' }}
           path: ${{ runner.temp }}/closing-stock.age
           retention-days: 7
           compression-level: 0
