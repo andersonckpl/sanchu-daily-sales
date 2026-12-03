@@ -22,7 +22,7 @@ ROOT = Path.home() / 'Library/Application Support/SanchuReports'
 OUTPUT = Path.home() / 'Documents/Automations/Reports'
 DEPENDENCIES = (
     'github_scorecard.py', 'madurai_reports/mac_sync.py', 'runo_daily/mac_download.py',
-    'closing_stock_mac_sync.py',
+    'closing_stock_mac_sync.py', 'closing_stock_schedule.py',
 )
 
 
