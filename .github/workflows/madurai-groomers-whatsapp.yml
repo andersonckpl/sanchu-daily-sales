@@ -2,7 +2,7 @@ name: Madurai Groomers Dashboard to Arun
 
 on:
   schedule:
-    - cron: '17 2 * * *' # 07:47 IST preparation; delivery opens at 08:00.
+    - cron: '17 1 * * *' # 06:47 IST preparation; delivery opens at 08:00.
   workflow_dispatch:
     inputs:
       check_only:
@@ -30,7 +30,7 @@ jobs:
        github.event.pull_request.head.repo.full_name == github.repository &&
        github.head_ref == 'madurai-groomers-daily-delivery')
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 90
     permissions:
       contents: write
     steps:
