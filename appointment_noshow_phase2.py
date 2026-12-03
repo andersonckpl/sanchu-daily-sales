@@ -14,9 +14,10 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 import xlrd
 
-from appointment_noshow_daily import appointments, runo_calls, runo_lines, runo_sources, write_workbook
+from appointment_noshow_daily import appointments, runo_lines, runo_sources, write_workbook
 from appointment_noshow_match import UNITS, phone_number, summarize
-from runo_daily.api_check import IST
+from runo_daily.api_check import CheckError, IST, canonical, get
+from runo_daily.reference_check import fetch_rows
 from vetbuddy_appointments_export import CLINICS, validate
 
 CALL_WINDOW = timedelta(hours=24)
@@ -85,10 +86,28 @@ def read_calls(day, cutoff, key):
     result = []
     current = day - timedelta(days=1)
     while current <= cutoff.date():
-        for unit, row in runo_calls(current, key, users, lines, strict=False):
+        for attempt in range(3):
+            try:
+                rows = fetch_rows(current, users, lambda path, params: get(path, key, params),
+                                  include_phones=True)
+                break
+            except CheckError as error:
+                if str(error) != 'comparison_count_invalid_or_changed' or attempt == 2:
+                    print(f'Runo call collection stopped on {current}.')
+                    raise
+        for row in rows:
+            line = lines.get(canonical(row['name']))
+            if not line:
+                continue
+            if row['type'] not in {'outgoing', 'missed', 'incoming', None}:
+                raise CheckError('unsupported_nonempty_call_type')
+            if row['type'] is None and (row['duration'] is not None or row['invalid_duration']):
+                raise CheckError('untyped_call_activity')
             start = datetime.fromtimestamp(row['start'], IST).replace(tzinfo=None)
             if start <= cutoff and row['type'] in {'outgoing', 'missed'}:
-                result.append(Call(unit, row['id'], phone_number(row['customer']), start, row['type']))
+                result.append(Call(line[0], row['id'], phone_number(row['customer']), start,
+                                   row['type']))
+        print(f'Runo call direction and timestamps verified for {current}.')
         current += timedelta(days=1)
     return result
 
@@ -263,6 +282,13 @@ def main():
                       f'{timing} appointment rows, {review} held for phone review.')
             for path in paths:
                 path.replace(args.output / path.name)
+    except CheckError as error:
+        code = str(error)
+        if re.fullmatch(r'[a-z_]{3,80}', code):
+            print(f'Phase II Runo validation stopped ({code}).')
+        else:
+            print('Phase II Runo validation stopped.')
+        raise SystemExit(1) from None
     except Exception as error:
         print(f'Phase II preview stopped ({type(error).__name__}).')
         raise SystemExit(1) from None
