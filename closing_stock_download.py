@@ -2,7 +2,7 @@
 import argparse
 from collections import defaultdict
 import csv
-from datetime import datetime, time, timedelta
+from datetime import datetime, timedelta
 import os
 from pathlib import Path, PurePosixPath
 import shutil
@@ -13,18 +13,15 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 from traceback import extract_tb
 from urllib.parse import unquote, urlsplit
-from zoneinfo import ZoneInfo
 
+from closing_stock_schedule import DAYS, IST, active, remaining_seconds
 import closing_stock_validation as validate
-
-IST = ZoneInfo('Asia/Kolkata')
-DAYS = (2, 3, 4, 5)
 PORTAL = 'https://sanchuhq.gofrugal.com/RayMedi_HQ/index.do'
 
 
 def window(now):
-    if now.day not in DAYS or not time(8) <= now.time() < time(10):
-        raise RuntimeError('Allowed window is 08:00–10:00 IST on the 2nd through the 5th.')
+    if not active(now):
+        raise RuntimeError('Allowed window is 11:00–13:00 IST on the 2nd through the 5th.')
     return previous_month(now)
 
 
@@ -39,7 +36,7 @@ def budget(browser, run_day, *, trial_deadline=None):
         raise RuntimeError('The original run date has ended.')
     if trial_deadline is None:
         window(now)
-        left = (now.replace(hour=10, minute=0, second=0, microsecond=0) - now).total_seconds()
+        left = remaining_seconds(now)
     else:
         left = trial_deadline - monotonic()
     if left <= 0:
