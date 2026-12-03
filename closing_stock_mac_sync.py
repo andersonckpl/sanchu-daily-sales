@@ -1,6 +1,6 @@
 """Install the current validated month-end export bundle in the Mac folders."""
 from collections import Counter
-from datetime import datetime, time, timedelta
+from datetime import datetime, timedelta
 import os
 from pathlib import Path, PurePosixPath
 from shutil import copyfileobj
@@ -9,15 +9,12 @@ from tempfile import TemporaryDirectory
 from urllib.parse import urlencode
 from zipfile import ZipFile
 
-from madurai_reports.mac_sync import IST, KEY, REPO, gh_json
+from closing_stock_schedule import IST, active
+from madurai_reports.mac_sync import KEY, REPO, gh_json
 
 WORKFLOW = 'closing-stock-download.yml'
 ARTIFACT = 'closing-stock-downloads'
 CODES = Counter('3138 3130 3123 3126 3218 30000004 30000005 3332 3230 13033 40000256 3434 3434'.split())
-
-
-def active(now):
-    return now.day in (2, 3, 4, 5) and time(8) <= now.time() < time(10)
 
 
 def fetch(today):
