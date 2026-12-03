@@ -1,6 +1,8 @@
 # GoFrugal month-end downloads
 
-The GitHub workflow runs at 08:00 IST on the 2nd through the 5th. It downloads
+GitHub requests a runner at 06:57 IST on the 2nd through the 5th. Exports
+begin at 08:00 IST or when the runner becomes available, with a 10:00 IST cutoff.
+The workflow downloads
 the previous full month for all shops, with opening and closing snapshots taken
 at the previous and current month-ends. GoFrugal exports both stock snapshots
 as raw XLS files. The workflow excludes zero quantities when comparing the
