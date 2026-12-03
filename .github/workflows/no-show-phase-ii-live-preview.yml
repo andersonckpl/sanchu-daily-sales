@@ -25,7 +25,7 @@ jobs:
         run: |
           python -m pip install --disable-pip-version-check -r requirements.txt
           command -v google-chrome >/dev/null || python -m playwright install --with-deps chrome
-      - name: Build and validate preview workbooks
+      - name: Build preview workbooks
         env:
           SANCHU_CLOUD_DOWNLOAD_TEST: '1'
           VETBUDDY_USERNAME: ${{ secrets.VETBUDDY_USERNAME }}
@@ -63,11 +63,11 @@ jobs:
           -----END CERTIFICATE-----
           CERTIFICATE
           report_day=2026-12-02
-          cutoff_day="$(TZ=Asia/Kolkata date +%F)"
-          future_through="$(TZ=Asia/Kolkata date -d '+30 days' +%F)"
+          cutoff_day=2026-12-03
+          future_through=2027-01-02
           python cloud_delivery_policy.py python vetbuddy_appointments_export.py "$work/daily.xls" --date "$report_day" --daily-only
           python cloud_delivery_policy.py python vetbuddy_appointments_export.py "$work/future.xls" --date "$cutoff_day" --through "$future_through"
-          python cloud_delivery_policy.py python appointment_noshow_phase2.py "$work/daily.xls" "$work/future.xls" "$report_day" "$future_through" "$work/out"
+          python cloud_delivery_policy.py python appointment_noshow_phase2.py "$work/daily.xls" "$work/future.xls" "$report_day" "$future_through" "$work/out" --as-of 2026-12-02T23:59:59
           python -m zipfile -c "$work/workbooks.zip" "$work"/out/*.xlsx
           openssl cms -encrypt -binary -aes-256-gcm -in "$work/workbooks.zip" \
             -outform DER -out "$RUNNER_TEMP/no-show-phase-ii.cms" -recip "$work/recipient.pem" \

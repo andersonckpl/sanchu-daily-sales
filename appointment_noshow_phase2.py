@@ -182,7 +182,7 @@ def phase2_rows(unit, day, cutoff, bookings, calls):
               < bisect_right(unidentified_outgoing, row.start + CALL_WINDOW)):
             unmatched = 'Unmatched call numbers in window'
         elif cutoff < row.start + CALL_WINDOW:
-            unmatched = 'Post-appointment window open'
+            unmatched = 'No outgoing call through cutoff'
         timing_rows.append((
             row.identity, row.client, row.status, row.start, last_four(row.number),
             ' + '.join(phases) if phases else unmatched, before - left, at_start, right - after,
@@ -254,8 +254,8 @@ def main():
     now = datetime.now(IST).replace(tzinfo=None)
     cutoff = args.as_of or now
     if (cutoff.tzinfo is not None or cutoff > now
-            or not args.report_day < cutoff.date() < args.future_through):
-        parser.error('Use a completed report day, an IST cutoff up to now, and a future export end date.')
+            or not args.report_day <= cutoff.date() < args.future_through):
+        parser.error('Use a report day, an IST cutoff on or after it, and a future export end date.')
     key = os.environ.get('RUNO_API_KEY', '').strip()
     if not key:
         parser.error('RUNO_API_KEY is required.')
@@ -263,7 +263,8 @@ def main():
         bookings = [
             *read_appointments(args.daily_export, args.report_day, args.report_day,
                                allow_extra_days=True),
-            *read_appointments(args.future_export, cutoff.date(), args.future_through),
+            *read_appointments(args.future_export, max(cutoff.date(), args.report_day + timedelta(days=1)),
+                               args.future_through),
         ]
         calls = read_calls(args.report_day, cutoff, key)
         results = summarize(appointments(args.daily_export, args.report_day, daily_only=True),
