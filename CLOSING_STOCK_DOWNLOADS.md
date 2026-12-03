@@ -1,7 +1,7 @@
 # GoFrugal month-end downloads
 
-GitHub requests a runner at 06:57 IST on the 2nd through the 5th. Exports
-begin at 08:00 IST or when the runner becomes available, with a 10:00 IST cutoff.
+GitHub schedules exports at 11:00 IST on the 2nd through the 5th, with a
+13:00 IST cutoff.
 The workflow downloads
 the previous full month for all shops, with opening and closing snapshots taken
 at the previous and current month-ends. GoFrugal exports both stock snapshots
@@ -15,7 +15,7 @@ configured for the Madurai workbooks. The key stays on the Mac. The artifact
 expires after seven days.
 
 Once the existing Sanchu Reports Sync agent has been updated, it installs each
-scheduled bundle during the 08:00–10:00 IST window:
+scheduled bundle during the 11:00–13:00 IST window:
 
 - `~/Documents/Automations/Reports/Closing Stock/<run date>/` gets 13 XLS files.
 - `~/Documents/Automations/Closing Stock/Input/` gets the closing 3434 CSV.
