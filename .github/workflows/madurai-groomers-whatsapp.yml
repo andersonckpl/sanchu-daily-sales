@@ -5,6 +5,10 @@ on:
     - cron: '17 1 * * *' # 06:47 IST preparation; delivery opens at 08:00.
   workflow_dispatch:
     inputs:
+      recovery_date:
+        description: 'Today’s IST date (YYYY-MM-DD) for an explicitly requested one-time catch-up'
+        type: string
+        default: ''
       check_only:
         description: Validate the workbook and WhatsApp route without sending
         type: boolean
@@ -57,5 +61,6 @@ jobs:
           GREEN_API_ADDITIONAL_NUMBERS: ${{ secrets.GREEN_API_ADDITIONAL_NUMBERS }}
           GREEN_API_RUNO_ARUN_NUMBER: ${{ secrets.GREEN_API_RUNO_ARUN_NUMBER }}
           GROOMERS_CHECK_ONLY: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.check_only) }}
+          REPORT_RECOVERY_DATE: ${{ inputs.recovery_date }}
           GH_TOKEN: ${{ github.token }}
         run: python cloud_delivery_policy.py python madurai_groomers_daily.py
