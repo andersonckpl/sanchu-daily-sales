@@ -272,39 +272,61 @@ def advanced_condition(frame, wanted):
         raise
 
 
-def set_stock_date(browser, frame, day):
+def stock_calendar_state(frame):
+    return frame.evaluate(r"""() => {
+        const visible = el => Boolean(el.getClientRects().length);
+        const date = text => text.trim().match(/\d{2}-\d{2}-\d{4}/g) || [];
+        return {
+            dropdowns: [...document.querySelectorAll('select.dropDown')].filter(visible).length,
+            selectedDates: [...document.querySelectorAll('.sr-12date')]
+                .filter(visible).flatMap(el => date(el.textContent)),
+            activeDays: [...document.querySelectorAll('td.clickable.active, td.clickable.selected')]
+                .filter(visible).map(el => el.textContent.trim())
+                .filter(text => /^\d{1,2}$/.test(text)),
+            applyButtons: [...document.querySelectorAll('button')]
+                .filter(el => visible(el) && /^\s*Apply\s*$/.test(el.textContent))
+                .map(el => String(el.className).slice(0, 80)),
+        };
+    }""")
+
+
+def set_stock_date(browser, frame, day, *, retry=False):
     date_field(frame).click()
     selects = frame.locator('select.dropDown:visible')
     selects.nth(1).wait_for(timeout=10000)
+    enable = frame.get_by_text('Enable From Date', exact=True)
+    if retry and selects.count() == 2 and enable.is_visible():
+        enable.click(timeout=5000)
+        selects.nth(3).wait_for(timeout=6000)
     if selects.count() == 4:
         browser.select_calendar_range(frame, day, day)
     else:
-        year = str(day.year)
-        month = day.strftime('%b')
-        selects.nth(1).select_option(label=year)
-        selects.first.select_option(label=month)
+        labels = (day.strftime('%b'), str(day.year))
+        for index in (1, 0):
+            control = selects.nth(index)
+            if control.evaluate('el => el.selectedOptions[0]?.textContent.trim()') != labels[index]:
+                control.select_option(label=labels[index])
         frame.wait_for_function(
-            """([month, year]) => {
+            """labels => {
                 const controls = [...document.querySelectorAll('select.dropDown')]
                     .filter(el => el.getClientRects().length);
-                return controls.length === 2 &&
-                    controls[0].selectedOptions[0]?.textContent.trim() === month &&
-                    controls[1].selectedOptions[0]?.textContent.trim() === year;
-            }""", arg=[month, year], timeout=5000)
+                return controls.length === 2 && controls.every((control, i) =>
+                    control.selectedOptions[0]?.textContent.trim() === labels[i]);
+            }""", arg=list(labels), timeout=5000)
         browser.pick_day(frame, 0, day.day)
-    wanted = [day.strftime('%d-%m-%Y')]
-    # Let GoFrugal settle the date click before deciding whether Apply is needed.
-    frame.page.wait_for_timeout(650)
-    if date_values(frame) not in ([wanted], [wanted * 2]):
-        apply = calendar_apply(frame)
-        if apply.is_visible():
+    desired = [day.strftime('%d-%m-%Y')]
+    frame.page.wait_for_timeout(350)
+    if date_values(frame) not in ([desired], [desired * 2]):
+        popup_apply = calendar_apply(frame)
+        print(f'Stock calendar after choosing {day}: {stock_calendar_state(frame)}', flush=True)
+        if popup_apply.is_visible():
             try:
-                apply.click(timeout=5000)
+                popup_apply.click(timeout=5000)
             except Exception:
-                # The single-date calendar can auto-apply while closing.
                 confirm_dates(frame, day)
                 return
     confirm_dates(frame, day)
+    print(f'Stock snapshot date confirmed: {day}.', flush=True)
 
 
 def os_entry(browser, frame, export_budget):
@@ -441,9 +463,9 @@ def verify_batch(folder, csv_file, first, end):
     verify_snapshots(opening, closing, csv_file, end)
 
 
-def configure_report(browser, frame, rid, kind, first, end, opening_day, export_budget):
+def configure_report(browser, frame, rid, kind, first, end, opening_day, export_budget, *, retry=False):
     if rid == '3434':
-        set_stock_date(browser, frame, opening_day if kind == 'Opening' else end)
+        set_stock_date(browser, frame, opening_day if kind == 'Opening' else end, retry=retry)
     elif rid not in ('3138', '3332'):
         last_month(frame, first, end)
     select_all_shops(browser, frame, rid)
@@ -460,7 +482,8 @@ def download_report(browser, context, tab, rid, kind, first, end, opening_day,
             frame = open_report(browser, context, tab, rid)
             print('Report page opened.', flush=True)
             if rid != '13033':
-                configure_report(browser, frame, rid, kind, first, end, opening_day, export_budget)
+                configure_report(browser, frame, rid, kind, first, end, opening_day,
+                                 export_budget, retry=attempt > 0)
             break
         except Exception:
             if attempt == 1:
