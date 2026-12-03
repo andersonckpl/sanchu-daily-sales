@@ -317,7 +317,13 @@ def set_stock_date(browser, frame, day):
         only(browser, pick, '3434 calendar day').click(timeout=6000)
         wanted = day.strftime('%d-%m-%Y')
         date_label.filter(has_text=re.compile(r'\b' + wanted + r'\b')).wait_for(timeout=5000)
-        calendar.get_by_role('button', name='Apply', exact=True).click(timeout=5000)
+        popup_apply = calendar.get_by_role('button', name='Apply', exact=True)
+        try:
+            # Keep the date popup from closing on a scroll or outside-pointer event.
+            only(browser, popup_apply, '3434 calendar Apply').dispatch_event('click', timeout=2500)
+        except Exception:
+            # A closing popup may detach after applying the selected date.
+            pass
         confirm_dates(frame, day)
     except Exception:
         print(f'Stock calendar for {day}: {stock_calendar_state(frame)}', flush=True)
