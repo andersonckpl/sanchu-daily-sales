@@ -5,6 +5,11 @@ on:
     - cron: '33 1 * * *' # 07:03 IST runner request; delivery opens at 07:44.
     - cron: '59 1 * * *' # 07:29 IST backup runner request.
   workflow_dispatch:
+    inputs:
+      recovery_date:
+        description: 'Today’s IST date (YYYY-MM-DD) for an explicitly requested one-time catch-up'
+        type: string
+        default: ''
 
 permissions:
   actions: read
@@ -30,6 +35,7 @@ jobs:
         run: python -m pip install --disable-pip-version-check 'Pillow==11.3.0'
       - name: Deliver the validated Daily Review to Daily Sales recipients
         env:
+          REPORT_RECOVERY_DATE: ${{ inputs.recovery_date }}
           GH_TOKEN: ${{ github.token }}
           GREEN_API_URL: ${{ secrets.GREEN_API_URL }}
           GREEN_API_MEDIA_URL: ${{ secrets.GREEN_API_MEDIA_URL }}
