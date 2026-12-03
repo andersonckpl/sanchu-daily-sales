@@ -2,7 +2,7 @@ name: GoFrugal month-end downloads
 
 on:
   schedule:
-    - cron: '30 2 2-5 * *' # 08:00 IST on the 2nd through the 5th.
+    - cron: '27 1 2-5 * *' # Request a runner at 06:57 IST. Exports open at 08:00.
   workflow_dispatch:
     inputs:
       stock_only:
@@ -21,7 +21,7 @@ jobs:
   download:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 115
+    timeout-minutes: 185
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -35,16 +35,21 @@ jobs:
         run: |
           python - <<'PY'
           from datetime import datetime, time
+          from time import sleep
           import os
           import re
           from zoneinfo import ZoneInfo
           now = datetime.now(ZoneInfo('Asia/Kolkata'))
           if now.day not in (2, 3, 4, 5):
               raise SystemExit('Run on the 2nd through the 5th IST.')
-          if os.environ['GITHUB_EVENT_NAME'] == 'schedule' and not time(8) <= now.time() < time(10):
-              raise SystemExit('Scheduled run reached the runner outside 08:00–10:00 IST.')
+          scheduled = os.environ['GITHUB_EVENT_NAME'] == 'schedule'
+          if scheduled and now.time() >= time(10):
+              raise SystemExit('Scheduled run reached the runner after the 10:00 IST cutoff.')
           if not re.fullmatch(r'age1[acdefghjklmnpqrstuvwxyz023456789]{58}', os.environ['RECIPIENT']):
               raise SystemExit('Configure the existing Mac reports age recipient first.')
+          if scheduled and now.time() < time(8):
+              opens = now.replace(hour=8, minute=0, second=0, microsecond=0)
+              sleep((opens - now).total_seconds())
           PY
       - name: Install export dependencies
         run: |
