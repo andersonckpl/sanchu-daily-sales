@@ -351,7 +351,7 @@ def os_entry(browser, frame, export_budget):
     advanced_condition(frame, 'Last Month')
 
 
-def export(browser, frame, target, remaining):
+def export(browser, frame, target, remaining, *, fallback_csv=None):
     panel = frame.locator('.sr-exportDiv').filter(has_text=re.compile(
         r'\bExport as ' + target.suffix[1:] + r'(?!\w)', re.I))
     control = panel.get_by_role('button', name='Export', exact=True)
@@ -382,6 +382,11 @@ def export(browser, frame, target, remaining):
         if suffix == target.suffix:
             with browser.limited_save(remaining.remaining()):
                 item.save_as(str(target))
+        elif suffix == '.csv' and fallback_csv is not None:
+            with browser.limited_save(remaining.remaining()):
+                item.save_as(str(fallback_csv))
+            print('GoFrugal returned CSV for the 3434 XLS export.', flush=True)
+            return False
         elif suffix == '.zip':
             archive = target.with_suffix('.go-frugal-export.zip')
             try:
@@ -404,6 +409,38 @@ def export(browser, frame, target, remaining):
         ctx.remove_listener('page', attach_page)
         for p in attached:
             p.remove_listener('download', listener)
+    return True
+
+
+def stock_csv_to_xls(csv_path, target, day):
+    import xlwt
+
+    with csv_path.open(encoding='utf-8-sig', newline='') as source:
+        rows = csv.reader(source)
+        company, report, address, header = (next(rows) for _ in range(4))
+        title = ' '.join(report)
+        if ('All Shop Name' not in title
+                or not re.search(r'\bAs\s+On\s+' + day.strftime('%d-%m-%Y') + r'\b', title, re.I)):
+            raise RuntimeError('The GoFrugal CSV fallback has the wrong date or shop scope.')
+        fields = ('OUTLET NAME', 'Itemcode', 'Closing Qty', 'Stk Val WithoutTax')
+        if not set(fields) <= set(header) or len(header) != len(set(header)):
+            raise RuntimeError('The GoFrugal CSV fallback has unexpected report headers.')
+        book = xlwt.Workbook(encoding='utf-8')
+        sheet = book.add_sheet('Current Stock')
+        numeric_columns = set(range(header.index('Opening Qty'),
+                                    header.index('Stk Val WithoutTax') + 1))
+        for row_index, row in enumerate((company, address, report, header)):
+            for col_index, value in enumerate(row):
+                sheet.write(row_index, col_index, value)
+        for row_index, row in enumerate(rows, start=4):
+            if row_index >= 65536 or len(row) != len(header):
+                raise RuntimeError('The GoFrugal CSV fallback exceeds the XLS layout limits.')
+            for col_index, value in enumerate(row):
+                if value and col_index in numeric_columns:
+                    value = float(validate.number(value, header[col_index]))
+                sheet.write(row_index, col_index, value)
+    book.save(str(target))
+    print(f'Converted the verified {day} stock CSV to XLS for the month-end package.', flush=True)
 
 
 def csv_snapshot(path, end):
@@ -516,13 +553,21 @@ def download_report(browser, context, tab, rid, kind, first, end, opening_day,
     if rid == '3434':
         exclude_zero_stock(frame)
         browser.apply_and_wait(frame, export_budget())
-    if kind == 'Closing':
+    target = stage / f'{rid}_{kind + "_" if kind else ""}{first:%Y-%m}.xls'
+    fallback = None
+    if rid == '3434':
+        fallback = stock_csv if kind == 'Closing' else stage.parent / '3434_opening_fallback.csv'
+    print('Requesting XLS.', flush=True)
+    native_xls = export(browser, frame, target, export_budget(), fallback_csv=fallback)
+    if not native_xls:
+        stock_csv_to_xls(fallback, target, opening_day if kind == 'Opening' else end)
+        if kind == 'Opening':
+            fallback.unlink()
+    elif kind == 'Closing':
         print('Requesting closing 3434 CSV.', flush=True)
         export(browser, frame, stock_csv, export_budget())
+    if kind == 'Closing':
         print('Closing 3434 CSV captured.', flush=True)
-    target = stage / f'{rid}_{kind + "_" if kind else ""}{first:%Y-%m}.xls'
-    print('Requesting XLS.', flush=True)
-    export(browser, frame, target, export_budget())
     if rid not in ('13033', '30000004', '30000005', '40000256'):
         report = validate.read_report(target.name, target.read_bytes())
         if 'All Shop Name' not in report[1]:
