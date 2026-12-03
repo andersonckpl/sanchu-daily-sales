@@ -290,7 +290,7 @@ def stock_calendar_state(frame):
     }""")
 
 
-def set_stock_date(browser, frame, day):
+def set_stock_date(browser, frame, day, *, keyboard_apply=False):
     field = date_field(frame)
     field.click()
     end_date = frame.get_by_text('End Date', exact=True).filter(visible=True)
@@ -320,7 +320,11 @@ def set_stock_date(browser, frame, day):
         popup_apply = calendar.get_by_role('button', name='Apply', exact=True)
         try:
             # Keep the date popup from closing on a scroll or outside-pointer event.
-            only(browser, popup_apply, '3434 calendar Apply').dispatch_event('click', timeout=2500)
+            apply = only(browser, popup_apply, '3434 calendar Apply')
+            if keyboard_apply:
+                apply.press('Enter', timeout=2500)
+            else:
+                apply.dispatch_event('click', timeout=2500)
         except Exception:
             # A closing popup may detach after applying the selected date.
             pass
@@ -540,9 +544,10 @@ def verify_batch(folder, csv_file, first, end):
     verify_snapshots(opening, closing, csv_file, end)
 
 
-def configure_report(browser, frame, rid, kind, first, end, opening_day, export_budget):
+def configure_report(browser, frame, rid, kind, first, end, opening_day, export_budget, *, retry):
     if rid == '3434':
-        set_stock_date(browser, frame, opening_day if kind == 'Opening' else end)
+        set_stock_date(browser, frame, opening_day if kind == 'Opening' else end,
+                       keyboard_apply=retry and kind == 'Opening')
     elif rid not in ('3138', '3332'):
         last_month(frame, first, end)
     select_all_shops(browser, frame, rid)
@@ -560,7 +565,7 @@ def download_report(browser, context, tab, rid, kind, first, end, opening_day,
             print('Report page opened.', flush=True)
             if rid != '13033':
                 configure_report(browser, frame, rid, kind, first, end, opening_day,
-                                 export_budget)
+                                 export_budget, retry=attempt > 0)
             break
         except Exception:
             if attempt == 1:
@@ -625,7 +630,7 @@ def main():
 
     order = [('3130', '')] + [(code, '') for code in validate.EXPECTED if code not in ('3130', '3434')]
     snapshots = [('3434', 'Opening'), ('3434', 'Closing')]
-    order = list(reversed(snapshots)) if args.stock_only else order + snapshots
+    order = snapshots if args.stock_only else order + snapshots
     with TemporaryDirectory(prefix='gofrugal-month-end-') as tmp, sync_playwright() as p:
         browser.ROOT = browser.PRIVATE = Path(tmp)
         context = p.chromium.launch_persistent_context(
@@ -650,6 +655,8 @@ def main():
                     print(f'{rid} {kind} failed ({type(exc).__name__}) at {location}.',
                           flush=True)
                     failures.append(f'{rid} {kind}'.strip())
+                    if args.stock_only and kind == 'Opening':
+                        break
             if failures:
                 print('Unverified GoFrugal exports: ' + ', '.join(failures), flush=True)
                 raise RuntimeError('One or more GoFrugal exports failed.')
