@@ -290,43 +290,57 @@ def stock_calendar_state(frame):
     }""")
 
 
-def set_stock_date(browser, frame, day, *, retry=False):
-    date_field(frame).click()
-    selects = frame.locator('select.dropDown:visible')
+def set_stock_date(browser, frame, day):
+    field = date_field(frame)
+    field.click()
+    end_date = frame.get_by_text('End Date', exact=True).filter(visible=True)
+    end_date.wait_for(timeout=10000)
+    calendar = end_date.locator(
+        'xpath=ancestor::*[.//select and .//button[normalize-space(.)="Cancel"]'
+        ' and .//button[normalize-space(.)="Apply"]][1]')
+    selects = calendar.locator('select.dropDown:visible')
     selects.nth(1).wait_for(timeout=10000)
-    enable = frame.get_by_text('Enable From Date', exact=True)
-    if retry and selects.count() == 2 and enable.is_visible():
-        enable.click(timeout=5000)
-        selects.nth(3).wait_for(timeout=6000)
-    if selects.count() == 4:
-        browser.select_calendar_range(frame, day, day)
-    else:
-        labels = (day.strftime('%b'), str(day.year))
-        for index in (1, 0):
-            control = selects.nth(index)
-            if control.evaluate('el => el.selectedOptions[0]?.textContent.trim()') != labels[index]:
-                control.select_option(label=labels[index])
-        frame.wait_for_function(
-            """labels => {
-                const controls = [...document.querySelectorAll('select.dropDown')]
-                    .filter(el => el.getClientRects().length);
-                return controls.length === 2 && controls.every((control, i) =>
-                    control.selectedOptions[0]?.textContent.trim() === labels[i]);
-            }""", arg=list(labels), timeout=5000)
-        browser.pick_day(frame, 0, day.day)
-    desired = [day.strftime('%d-%m-%Y')]
-    frame.page.wait_for_timeout(350)
-    if date_values(frame) not in ([desired], [desired * 2]):
-        popup_apply = calendar_apply(frame)
-        print(f'Stock calendar after choosing {day}: {stock_calendar_state(frame)}', flush=True)
-        if popup_apply.is_visible():
-            try:
-                popup_apply.click(timeout=5000)
-            except Exception:
-                confirm_dates(frame, day)
-                return
-    confirm_dates(frame, day)
+    if selects.count() != 2:
+        raise RuntimeError('3434 requires a single End Date calendar.')
+    labels = (day.strftime('%b'), str(day.year))
+    date_label = calendar.locator('.sr-12date:visible')
+    for index in (1, 0):
+        control = selects.nth(index)
+        if control.evaluate('el => el.selectedOptions[0]?.textContent.trim()') != labels[index]:
+            control.select_option(label=labels[index])
+    try:
+        # Changing the dropdown updates End Date before the day grid can be used.
+        month_year = day.strftime('%m-%Y')
+        date_label.filter(has_text=re.compile(r'\b\d{2}-' + month_year + r'\b')).wait_for(timeout=5000)
+        pick = calendar.locator('td.clickable:not(.off):visible').filter(
+            has_text=re.compile(r'^\s*' + str(day.day) + r'\s*$'))
+        only(browser, pick, '3434 calendar day').click(timeout=6000)
+        wanted = day.strftime('%d-%m-%Y')
+        date_label.filter(has_text=re.compile(r'\b' + wanted + r'\b')).wait_for(timeout=5000)
+        calendar.get_by_role('button', name='Apply', exact=True).click(timeout=5000)
+        confirm_dates(frame, day)
+    except Exception:
+        print(f'Stock calendar for {day}: {stock_calendar_state(frame)}', flush=True)
+        raise
     print(f'Stock snapshot date confirmed: {day}.', flush=True)
+
+
+def exclude_zero_stock(frame):
+    frame.get_by_role('listitem', name='Filters', exact=True).click()
+    frame.get_by_role('heading', name=re.compile(r'^Advanced\b')).click()
+    frame.get_by_text('Select column', exact=True).filter(visible=True).click()
+    column = frame.locator('li[data-value="Closing Qty"]:visible')
+    search = frame.locator('.select2-search__field:visible')
+    if search.count() == 1:
+        search.fill('Closing Qty')
+    column.click(timeout=7000)
+    advanced_condition(frame, 'is not')
+    value = frame.get_by_role('textbox', name='Enter Value', exact=True)
+    value.fill('0')
+    value.press('Tab')
+    if value.input_value() != '0':
+        raise RuntimeError('GoFrugal did not retain the Closing Qty exclusion.')
+    print('Closing Qty is not 0 set in Advanced Filters.', flush=True)
 
 
 def os_entry(browser, frame, export_budget):
@@ -431,6 +445,13 @@ def csv_snapshot(path, end):
 
 
 def verify_snapshots(opening, closing, csv_file, end):
+    for report in (opening, closing):
+        cols = validate.columns(report, ('Outlet Name', 'Itemcode', 'Closing Qty'))
+        if any(validate.label(row[cols['Outlet Name']])
+               and validate.label(row[cols['Itemcode']])
+               and not validate.number(row[cols['Closing Qty']], 'Closing Qty')
+               for row in report[3]):
+            raise RuntimeError('A 3434 XLS still contains zero-quantity stock.')
     opening_stock, _ = validate.aggregate_snapshot(opening)
     closing_stock, _ = validate.aggregate_snapshot(closing)
     if not opening_stock or not closing_stock:
@@ -463,9 +484,9 @@ def verify_batch(folder, csv_file, first, end):
     verify_snapshots(opening, closing, csv_file, end)
 
 
-def configure_report(browser, frame, rid, kind, first, end, opening_day, export_budget, *, retry=False):
+def configure_report(browser, frame, rid, kind, first, end, opening_day, export_budget):
     if rid == '3434':
-        set_stock_date(browser, frame, opening_day if kind == 'Opening' else end, retry=retry)
+        set_stock_date(browser, frame, opening_day if kind == 'Opening' else end)
     elif rid not in ('3138', '3332'):
         last_month(frame, first, end)
     select_all_shops(browser, frame, rid)
@@ -483,7 +504,7 @@ def download_report(browser, context, tab, rid, kind, first, end, opening_day,
             print('Report page opened.', flush=True)
             if rid != '13033':
                 configure_report(browser, frame, rid, kind, first, end, opening_day,
-                                 export_budget, retry=attempt > 0)
+                                 export_budget)
             break
         except Exception:
             if attempt == 1:
@@ -491,6 +512,9 @@ def download_report(browser, context, tab, rid, kind, first, end, opening_day,
             export_budget()
             print(f'Reopening {rid} {kind} to retry its filters.'.replace('  ', ' '), flush=True)
     if rid != '13033':
+        browser.apply_and_wait(frame, export_budget())
+    if rid == '3434':
+        exclude_zero_stock(frame)
         browser.apply_and_wait(frame, export_budget())
     if kind == 'Closing':
         print('Requesting closing 3434 CSV.', flush=True)
