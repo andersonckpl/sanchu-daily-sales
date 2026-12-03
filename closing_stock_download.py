@@ -290,7 +290,7 @@ def stock_calendar_state(frame):
     }""")
 
 
-def set_stock_date(browser, frame, day, *, keyboard_apply=False):
+def set_stock_date(browser, frame, day):
     field = date_field(frame)
     field.click()
     end_date = frame.get_by_text('End Date', exact=True).filter(visible=True)
@@ -314,17 +314,15 @@ def set_stock_date(browser, frame, day, *, keyboard_apply=False):
         date_label.filter(has_text=re.compile(r'\b\d{2}-' + month_year + r'\b')).wait_for(timeout=5000)
         pick = calendar.locator('td.clickable:not(.off):visible').filter(
             has_text=re.compile(r'^\s*' + str(day.day) + r'\s*$'))
-        only(browser, pick, '3434 calendar day').click(timeout=6000)
+        date_cell = only(browser, pick, '3434 calendar day')
+        # Click inside the calendar without sending an outside pointer event.
+        date_cell.dispatch_event('click', timeout=6000)
         wanted = day.strftime('%d-%m-%Y')
         date_label.filter(has_text=re.compile(r'\b' + wanted + r'\b')).wait_for(timeout=5000)
         popup_apply = calendar.get_by_role('button', name='Apply', exact=True)
         try:
             # Keep the date popup from closing on a scroll or outside-pointer event.
-            apply = only(browser, popup_apply, '3434 calendar Apply')
-            if keyboard_apply:
-                apply.press('Enter', timeout=2500)
-            else:
-                apply.dispatch_event('click', timeout=2500)
+            only(browser, popup_apply, '3434 calendar Apply').dispatch_event('click', timeout=2500)
         except Exception:
             # A closing popup may detach after applying the selected date.
             pass
@@ -544,10 +542,9 @@ def verify_batch(folder, csv_file, first, end):
     verify_snapshots(opening, closing, csv_file, end)
 
 
-def configure_report(browser, frame, rid, kind, first, end, opening_day, export_budget, *, retry):
+def configure_report(browser, frame, rid, kind, first, end, opening_day, export_budget):
     if rid == '3434':
-        set_stock_date(browser, frame, opening_day if kind == 'Opening' else end,
-                       keyboard_apply=retry and kind == 'Opening')
+        set_stock_date(browser, frame, opening_day if kind == 'Opening' else end)
     elif rid not in ('3138', '3332'):
         last_month(frame, first, end)
     select_all_shops(browser, frame, rid)
@@ -565,7 +562,7 @@ def download_report(browser, context, tab, rid, kind, first, end, opening_day,
             print('Report page opened.', flush=True)
             if rid != '13033':
                 configure_report(browser, frame, rid, kind, first, end, opening_day,
-                                 export_budget, retry=attempt > 0)
+                                 export_budget)
             break
         except Exception:
             if attempt == 1:
