@@ -432,13 +432,26 @@ def stock_csv_to_xls(csv_path, target, day):
         for row_index, row in enumerate((company, address, report, header)):
             for col_index, value in enumerate(row):
                 sheet.write(row_index, col_index, value)
-        for row_index, row in enumerate(rows, start=4):
-            if row_index >= 65536 or len(row) != len(header):
-                raise RuntimeError('The GoFrugal CSV fallback exceeds the XLS layout limits.')
+        outlet, item, qty = (header.index(name) for name in fields[:3])
+        row_index = 4
+        removed = 0
+        for source_row, row in enumerate(rows, start=5):
+            if not any(value.strip() for value in row):
+                continue
+            if len(row) != len(header):
+                raise RuntimeError(f'Stock CSV row {source_row} has {len(row)} columns; expected {len(header)}.')
+            if validate.label(row[outlet]) and validate.label(row[item]):
+                if not validate.number(row[qty], 'Closing Qty'):
+                    removed += 1
+                    continue
+            if row_index >= 65536:
+                raise RuntimeError('More than 65,532 nonempty, nonzero rows remain for the XLS layout.')
             for col_index, value in enumerate(row):
                 if value and col_index in numeric_columns:
                     value = float(validate.number(value, header[col_index]))
                 sheet.write(row_index, col_index, value)
+            row_index += 1
+    print(f'Excluded {removed} zero-quantity detail rows from the XLS fallback.', flush=True)
     book.save(str(target))
     print(f'Converted the verified {day} stock CSV to XLS for the month-end package.', flush=True)
 
@@ -622,6 +635,9 @@ def main():
                     download_report(browser, context, tab, rid, kind, first, end,
                                     opening_day, stage, stock_csv, export_budget)
                 except Exception as exc:
+                    if isinstance(exc, RuntimeError) and 'stock_csv_to_xls' in {
+                            step.name for step in extract_tb(exc.__traceback__)}:
+                        print(str(exc), flush=True)
                     location = ' → '.join(f'{step.name}:{step.lineno}' for step in
                                           extract_tb(exc.__traceback__)
                                           if step.filename == __file__)
