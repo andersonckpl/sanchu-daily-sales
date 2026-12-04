@@ -314,7 +314,13 @@ def set_stock_date(browser, frame, day):
         date_label.filter(has_text=re.compile(r'\b\d{2}-' + month_year + r'\b')).wait_for(timeout=5000)
         pick = calendar.locator('td.clickable:not(.off):visible').filter(
             has_text=re.compile(r'^\s*' + str(day.day) + r'\s*$'))
-        only(browser, pick, '3434 calendar day').click(timeout=6000)
+        cell = only(browser, pick, '3434 calendar day')
+        cell.evaluate(r"""el => {
+            el.addEventListener('mousedown', event => event.preventDefault(), {once: true});
+        }""")
+        cell.click(timeout=6000)
+        print(f'3434 after date selection: {stock_calendar_state(frame)}; field {date_values(frame)}.',
+              flush=True)
         wanted = day.strftime('%d-%m-%Y')
         date_label.filter(has_text=re.compile(r'\b' + wanted + r'\b')).wait_for(timeout=5000)
         popup_apply = calendar.get_by_role('button', name='Apply', exact=True)
@@ -629,7 +635,8 @@ def main():
     with TemporaryDirectory(prefix='gofrugal-month-end-') as tmp, sync_playwright() as p:
         browser.ROOT = browser.PRIVATE = Path(tmp)
         context = p.chromium.launch_persistent_context(
-            tmp, channel='chrome', headless=True, accept_downloads=True, **browser_options())
+            tmp, channel='chrome', headless=os.environ.get('GOFRUGAL_STOCK_HEADFUL') != '1',
+            accept_downloads=True, **browser_options())
         try:
             context.set_default_timeout(15000)
             tab = context.pages[0] if context.pages else context.new_page()
