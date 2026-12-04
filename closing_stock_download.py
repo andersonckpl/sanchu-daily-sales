@@ -315,21 +315,40 @@ def set_stock_date(browser, frame, day):
         pick = calendar.locator('td.clickable:not(.off):visible').filter(
             has_text=re.compile(r'^\s*' + str(day.day) + r'\s*$'))
         cell = only(browser, pick, '3434 calendar day')
-        cell.evaluate(r"""el => {
-            el.addEventListener('mousedown', event => event.preventDefault(), {once: true});
-        }""")
-        cell.click(timeout=6000)
-        print(f'3434 after date selection: {stock_calendar_state(frame)}; field {date_values(frame)}.',
-              flush=True)
         wanted = day.strftime('%d-%m-%Y')
-        date_label.filter(has_text=re.compile(r'\b' + wanted + r'\b')).wait_for(timeout=5000)
-        popup_apply = calendar.get_by_role('button', name='Apply', exact=True)
-        try:
-            # Keep the date popup from closing on a scroll or outside-pointer event.
-            only(browser, popup_apply, '3434 calendar Apply').dispatch_event('click', timeout=2500)
-        except Exception:
-            # A closing popup may detach after applying the selected date.
-            pass
+        cell.evaluate(r"""(el, wanted) => {
+            const visible = node => Boolean(node.getClientRects().length);
+            function applySelectedDate() {
+                const dates = [...document.querySelectorAll('.sr-12date')].filter(visible);
+                const buttons = [...document.querySelectorAll('button.btn-sm')].filter(button =>
+                    visible(button) && button.textContent.trim() === 'Apply');
+                if (dates.length === 1 && dates[0].textContent.trim().includes(wanted)
+                        && buttons.length === 1) {
+                    buttons[0].click();
+                }
+            }
+            el.addEventListener('mousedown', event => event.preventDefault(), {once: true});
+            document.addEventListener('click', event => {
+                if (!el.contains(event.target)) return;
+                applySelectedDate();
+                queueMicrotask(applySelectedDate);
+            }, {once: true});
+        }""", wanted)
+        cell.click(timeout=6000)
+        # Some GoFrugal redraws update the label only after the day click returns.
+        # Apply in the same browser evaluation that verifies the date in the popup.
+        applied = frame.evaluate(r"""wanted => {
+            const visible = el => Boolean(el.getClientRects().length);
+            const dates = [...document.querySelectorAll('.sr-12date')].filter(visible);
+            const buttons = [...document.querySelectorAll('button.btn-sm')].filter(button =>
+                visible(button) && button.textContent.trim() === 'Apply');
+            if (dates.length !== 1 || !dates[0].textContent.trim().includes(wanted)
+                    || buttons.length !== 1) return false;
+            buttons[0].click();
+            return true;
+        }""", wanted)
+        if applied:
+            print(f'Applied the selected 3434 calendar date: {day}.', flush=True)
         confirm_dates(frame, day)
     except Exception:
         print(f'Stock calendar for {day}: {stock_calendar_state(frame)}', flush=True)
