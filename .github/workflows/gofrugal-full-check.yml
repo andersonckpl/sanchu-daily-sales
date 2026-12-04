@@ -70,11 +70,7 @@ jobs:
         run: |
           set -euo pipefail
           unzip -tq "$RUNNER_TEMP/closing-stock.zip"
-          count="$(zipinfo -1 "$RUNNER_TEMP/closing-stock.zip" | grep -Ec '[.](xls|csv))"
-          test "$count" -eq 14
-          test -s "$RUNNER_TEMP/closing-stock.age"
-          echo 'Verified 13 XLS files and the closing CSV in the encrypted test package.'
-)"
+          count="$(zipinfo -1 "$RUNNER_TEMP/closing-stock.zip" | grep -Ec '[.](xls|csv)$')"
           test "$count" -eq 14
           test -s "$RUNNER_TEMP/closing-stock.age"
           echo 'Verified 13 XLS files and the closing CSV in the encrypted test package.'
