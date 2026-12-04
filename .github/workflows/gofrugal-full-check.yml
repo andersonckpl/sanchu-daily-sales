@@ -45,7 +45,7 @@ jobs:
             sudo apt-get update -qq
             sudo apt-get install -y --no-install-recommends age
           fi
-      - name: Verify stock date confirmation and all 14 files
+      - name: Verify each stock snapshot separately and validate all 14 files
         env:
           GOFRUGAL_USERNAME: ${{ secrets.GOFRUGAL_USERNAME }}
           GOFRUGAL_PASSWORD: ${{ secrets.GOFRUGAL_PASSWORD }}
