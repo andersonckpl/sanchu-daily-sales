@@ -65,22 +65,15 @@ def runo_lines(key):
     return users, lines
 
 
-def runo_calls(day, key, users, lines, *, strict=True):
-    raw = fetch_rows(day, users, lambda path, params: get(path, key, params), include_phones=True)
-    selected = [dict(row, selected=True) for row in raw if canonical(row['name']) in lines]
-    calls, _ = phone_calls(
-        selected, allow_missing_outbound_customer=True,
-        allow_missing_customer=not strict,
-    )
-    return [(lines[canonical(row['name'])][0], row) for row in calls]
-
-
 def runo_sources(day, key):
     users, lines = runo_lines(key)
+    raw = fetch_rows(day, users, lambda path, params: get(path, key, params), include_phones=True)
+    selected = [dict(row, selected=True) for row in raw if canonical(row['name']) in lines]
+    calls, _ = phone_calls(selected, allow_missing_outbound_customer=True)
     outgoing = {unit: [] for unit in UNITS}
-    for unit, row in runo_calls(day, key, users, lines):
+    for row in calls:
         if row['type'] == 'outgoing':
-            _, caller = lines[canonical(row['name'])]
+            unit, caller = lines[canonical(row['name'])]
             start = datetime.fromtimestamp(row['start'], IST).replace(tzinfo=None)
             outgoing[unit].append((row['id'], caller, row['customer'], start, row['tag'], row['duration']))
     return {unit: (rows, len(rows), 'Existing Runo call pipeline') for unit, rows in outgoing.items()}

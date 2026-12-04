@@ -15,6 +15,7 @@ on:
       - 'vetbuddy_appointments_export.py'
       - 'appointment_noshow_daily.py'
       - 'appointment_noshow_match.py'
+      - 'appointment_noshow_phase2.py'
       - '.github/workflows/appointment-noshow-whatsapp.yml'
 
 permissions:
@@ -68,9 +69,12 @@ jobs:
           appt_tmp="$(mktemp -d)"
           trap 'rm -rf -- "$appt_tmp"' EXIT
           report_day="$(TZ=Asia/Kolkata date -d yesterday +%F)"
+          future_from="$(date -d "$report_day +1 day" +%F)"
+          future_through="$(date -d "$future_from +30 days" +%F)"
           python cloud_delivery_policy.py python vetbuddy_appointments_export.py "$appt_tmp/appointments.xls" --date "$report_day" --daily-only
+          python cloud_delivery_policy.py python vetbuddy_appointments_export.py "$appt_tmp/future.xls" --date "$future_from" --through "$future_through"
+          phase2_args=("$appt_tmp/appointments.xls" "$appt_tmp/future.xls" "$report_day" "$future_through" "$appt_tmp")
           if [ "$SEND_REPORTS" = true ]; then
-            python cloud_delivery_policy.py python appointment_noshow_daily.py "$appt_tmp/appointments.xls" "$report_day" --daily-only --send
-          else
-            python cloud_delivery_policy.py python appointment_noshow_daily.py "$appt_tmp/appointments.xls" "$report_day" --daily-only
+            phase2_args+=(--send)
           fi
+          python cloud_delivery_policy.py python appointment_noshow_phase2.py "${phase2_args[@]}"

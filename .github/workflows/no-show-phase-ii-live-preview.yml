@@ -1,19 +1,16 @@
-name: No Show Phase II live preview
-
+name: No Show Phase II production validation
 on:
   push:
     branches:
       - analysis/no-show-phase-ii-2026-12-02
     paths:
       - .github/workflows/no-show-phase-ii-live-preview.yml
-
 permissions:
   contents: read
-
 jobs:
-  preview:
+  verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 14
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -21,61 +18,28 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.11'
-      - name: Install existing report dependencies
+      - name: Install dependencies
         run: |
           python -m pip install --disable-pip-version-check -r requirements.txt
           command -v google-chrome >/dev/null || python -m playwright install --with-deps chrome
-      - name: Build preview workbooks
+      - name: Verify production workbook build without delivery
         env:
           SANCHU_CLOUD_DOWNLOAD_TEST: '1'
           VETBUDDY_USERNAME: ${{ secrets.VETBUDDY_USERNAME }}
           VETBUDDY_PASSWORD: ${{ secrets.VETBUDDY_PASSWORD }}
           RUNO_API_KEY: ${{ secrets.RUNO_API_KEY }}
+          SEND_REPORTS: 'false'
         run: |
           umask 077
-          work="$(mktemp -d)"
-          trap 'rm -rf -- "$work"' EXIT
-          cat > "$work/recipient.pem" <<'CERTIFICATE'
-          -----BEGIN CERTIFICATE-----
-          MIIELTCCApWgAwIBAgIUJffA1TSdNe5if7gKR9UOYFpny24wDQYJKoZIhvcNAQEL
-          BQAwJjEkMCIGA1UEAwwbTm8gU2hvdyBQaGFzZSBJSSAyIERlY2VtYmVyMB4XDTI2
-          MTIwMzEwMzM0OFoXDTI2MTIwNjEwMzM0OFowJjEkMCIGA1UEAwwbTm8gU2hvdyBQ
-          aGFzZSBJSSAyIERlY2VtYmVyMIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKC
-          AYEArcysLR7jrw+kvpMNLRvOXFMZuihmnjuHQjHpZruGWHF84pYyM0Oc4/Q0DTvJ
-          BRwQN9DQCffRZ8K3Gd8n9J9DRj0qmrp/LhTjUwsa39dlTUGcP4tWEIEq5u0tVo8B
-          nmJv0Bj+kBmc0wKk0NireUBN+yV60d8oB3sKipTDj7qZq9ehqrdC4QGB8v6FEXiz
-          5fm32tdGzYHJASa+Z7qtDIdiCwZZjS0mEhw8G5WSlT2+r+twJxofKK/EW9FtRXVP
-          utzWA82V6s/t54bAhmh2lTILqzeycxE7DhknRJleQ+j0EcM6CL+QI/f+xGiAWdj9
-          yz5+Ux+IA/CWk+Jqw64N6qNPadIegtjxfPItZyCID4xOrH/delHk5+Y57hWX+P5d
-          sExZtHO6iS/gYRipC9E0p7vB6hALO7ltCzYcRVht7vPsIRKN3larPVrsNc0xUfsr
-          /5jEMRisNfI95m695kgK3tGMt8y9dno5uxOP+6TdISohDrn6FJOph5RSAVJusx74
-          5V3jAgMBAAGjUzBRMB0GA1UdDgQWBBSs6owTBu6U1r/8KJGAVwAAQg1pjDAfBgNV
-          HSMEGDAWgBSs6owTBu6U1r/8KJGAVwAAQg1pjDAPBgNVHRMBAf8EBTADAQH/MA0G
-          CSqGSIb3DQEBCwUAA4IBgQBTuhKAV6giwssPHBpOQ0dFMiH3DKjkyRwhXwj3fhDy
-          J5QKP3aoJfTNN6sxAOYT4zVagXSuqwcf6n2ZL01tJ6RTmyXYcIhJ5dXxMbLqZiwg
-          IivH8WKB3HLFpn5ZUHxOFCliLWT4ux7B3x7hME1x0Q6qIdJCBgA2wvz0U6xpSCel
-          0IA9+n/9mJl9pELmc3UMnI/LKMCEs1UewT3mlhxy8lk8uS/C1UgD/LlXf7Yl3QhD
-          kQR7Qc1Bt8KbqhxKm8Nh1Yo0QZLSANy1WOTQ6+5A7karPIM4CneAqF5DmhtQHOmV
-          XNOGfs0sOZV3u6eFOcH/We4yssNLYBSjuF8goanjlTNSWlluLvowu7X/2w5a6zIk
-          Ol39Js7bhWsz6BKXPMuyqKfP3aduw9Ouv2akuwSqgciFss3YEXm2uuWgj+dMDBz2
-          oCc62ebVslwIVpsfw4zH9ciXykZyHe4RbjAVL/lI/ScFx3P7AwHDGcIDVnGFuANc
-          0RZYE2WK/EpX2ESIkcezlZ4=
-          -----END CERTIFICATE-----
-          CERTIFICATE
-          report_day=2026-12-02
-          cutoff_day=2026-12-03
-          future_through=2027-01-02
-          python cloud_delivery_policy.py python vetbuddy_appointments_export.py "$work/daily.xls" --date "$report_day" --daily-only
-          python cloud_delivery_policy.py python vetbuddy_appointments_export.py "$work/future.xls" --date "$cutoff_day" --through "$future_through"
-          python cloud_delivery_policy.py python appointment_noshow_phase2.py "$work/daily.xls" "$work/future.xls" "$report_day" "$future_through" "$work/out" --as-of 2026-12-02T23:59:59
-          python -m zipfile -c "$work/workbooks.zip" "$work"/out/*.xlsx
-          openssl cms -encrypt -binary -aes-256-gcm -in "$work/workbooks.zip" \
-            -outform DER -out "$RUNNER_TEMP/no-show-phase-ii.cms" -recip "$work/recipient.pem" \
-            -keyopt rsa_padding_mode:oaep -keyopt rsa_oaep_md:sha256
-      - name: Retain encrypted workbook preview
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: no-show-phase-ii-2026-12-02-encrypted
-          path: ${{ runner.temp }}/no-show-phase-ii.cms
-          retention-days: 1
-          if-no-files-found: error
+          appt_tmp="$(mktemp -d)"
+          trap 'rm -rf -- "$appt_tmp"' EXIT
+          report_day="$(TZ=Asia/Kolkata date -d yesterday +%F)"
+          future_from="$(date -d "$report_day +1 day" +%F)"
+          future_through="$(date -d "$future_from +30 days" +%F)"
+          python cloud_delivery_policy.py python vetbuddy_appointments_export.py "$appt_tmp/appointments.xls" --date "$report_day" --daily-only
+          python cloud_delivery_policy.py python vetbuddy_appointments_export.py "$appt_tmp/future.xls" --date "$future_from" --through "$future_through"
+          phase2_args=("$appt_tmp/appointments.xls" "$appt_tmp/future.xls" "$report_day" "$future_through" "$appt_tmp")
+          if [ "$SEND_REPORTS" = true ]; then
+            phase2_args+=(--send)
+          fi
+          python cloud_delivery_policy.py python appointment_noshow_phase2.py "${phase2_args[@]}"

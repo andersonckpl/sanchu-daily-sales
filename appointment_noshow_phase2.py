@@ -1,9 +1,9 @@
-"""Add Phase II previews to the existing unit No Show workbooks."""
+"""Build the unit No Show workbooks with Phase II and optionally deliver them."""
 import argparse
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 import os
 from pathlib import Path
 import re
@@ -14,7 +14,9 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 import xlrd
 
-from appointment_noshow_daily import appointments, runo_lines, runo_sources, write_workbook
+from appointment_noshow_daily import (
+    appointments, deliver, delivery_config, runo_lines, runo_sources, write_workbook,
+)
 from appointment_noshow_match import UNITS, phone_number, summarize
 from runo_daily.api_check import CheckError, IST, canonical, get
 from runo_daily.reference_check import fetch_rows
@@ -250,16 +252,18 @@ def main():
     parser.add_argument('future_through', type=date.fromisoformat)
     parser.add_argument('output', type=Path)
     parser.add_argument('--as-of', type=datetime.fromisoformat, help='IST cutoff for historical replay')
+    parser.add_argument('--send', action='store_true', help='Deliver both workbooks to the configured unit chats')
     args = parser.parse_args()
     now = datetime.now(IST).replace(tzinfo=None)
-    cutoff = args.as_of or now
-    if (cutoff.tzinfo is not None or cutoff > now
+    cutoff = args.as_of or datetime.combine(args.report_day, time(23, 59, 59))
+    if (args.report_day >= now.date() or cutoff.tzinfo is not None or cutoff > now
             or not args.report_day <= cutoff.date() < args.future_through):
         parser.error('Use a report day, an IST cutoff on or after it, and a future export end date.')
     key = os.environ.get('RUNO_API_KEY', '').strip()
     if not key:
         parser.error('RUNO_API_KEY is required.')
     try:
+        config = delivery_config() if args.send else None
         bookings = [
             *read_appointments(args.daily_export, args.report_day, args.report_day,
                                allow_extra_days=True),
@@ -271,18 +275,20 @@ def main():
                             args.report_day, runo_sources(args.report_day, key))
         args.output.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(dir=args.output) as temporary:
-            paths = []
+            paths = {}
             for unit in UNITS:
-                path = Path(temporary) / f'{unit}_No_Show_Phase_II_{args.report_day}.xlsx'
+                path = Path(temporary) / f'{unit}_No_Show_Followup_{args.report_day}.xlsx'
                 write_workbook(path, args.report_day, unit, results)
                 missed, timing, review = add_phase2(
                     path, unit, args.report_day, cutoff, args.future_through, bookings, calls,
                 )
-                paths.append(path)
+                paths[unit] = path
                 print(f'{unit}: {missed} missed without callback or booking, '
                       f'{timing} appointment rows, {review} held for phone review.')
-            for path in paths:
-                path.replace(args.output / path.name)
+            for unit, path in paths.items():
+                paths[unit] = path.replace(args.output / path.name)
+        if args.send:
+            deliver(args.report_day, paths, config)
     except CheckError as error:
         code = str(error)
         if re.fullmatch(r'[a-z_]{3,80}', code):
@@ -291,7 +297,13 @@ def main():
             print('Phase II Runo validation stopped.')
         raise SystemExit(1) from None
     except Exception as error:
-        print(f'Phase II preview stopped ({type(error).__name__}).')
+        if isinstance(error, ValueError) and str(error).startswith((
+            'Coimbatore approved', 'Madurai approved', 'Check WhatsApp', 'WhatsApp instance',
+            'Daily report delivery',
+        )):
+            print(str(error))
+        else:
+            print(f'Phase II report stopped ({type(error).__name__}).')
         raise SystemExit(1) from None
 
 
