@@ -55,13 +55,18 @@ def appointments(path, day, daily_only=False):
         book.release_resources()
 
 
-def runo_sources(day, key):
+def runo_lines(key):
     users = users_map(get('/user', key))
     lines = {canonical(name): (unit, name) for unit in UNITS
              for name in (f'Sanchu {unit}', f'Sanchu {unit} Petstore')}
     found = Counter(canonical(user['name']) for user in users.values())
     if any(found[line] != 1 for line in lines):
         raise ValueError('Missing or ambiguous Runo unit lines.')
+    return users, lines
+
+
+def runo_sources(day, key):
+    users, lines = runo_lines(key)
     raw = fetch_rows(day, users, lambda path, params: get(path, key, params), include_phones=True)
     selected = [dict(row, selected=True) for row in raw if canonical(row['name']) in lines]
     calls, _ = phone_calls(selected, allow_missing_outbound_customer=True)
