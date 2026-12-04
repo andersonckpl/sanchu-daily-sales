@@ -560,7 +560,8 @@ def configure_report(browser, frame, rid, kind, first, end, opening_day, export_
 
 def download_report(browser, context, tab, rid, kind, first, end, opening_day,
                     stage, stock_csv, export_budget):
-    for attempt in range(2):
+    attempts = 3 if rid == '3434' else 2
+    for attempt in range(attempts):
         try:
             frame = open_report(browser, context, tab, rid)
             print('Report page opened.', flush=True)
@@ -569,7 +570,7 @@ def download_report(browser, context, tab, rid, kind, first, end, opening_day,
                                  export_budget)
             break
         except Exception:
-            if attempt == 1:
+            if attempt == attempts - 1:
                 raise
             export_budget()
             print(f'Reopening {rid} {kind} to retry its filters.'.replace('  ', ' '), flush=True)
@@ -629,49 +630,58 @@ def main():
     def export_budget():
         return budget(browser, run_day, trial_deadline=trial_deadline)
 
-    order = [('3130', '')] + [(code, '') for code in validate.EXPECTED if code not in ('3130', '3434')]
+    movements = [('3130', '')] + [(code, '') for code in validate.EXPECTED
+                                   if code not in ('3130', '3434')]
     snapshots = [('3434', 'Opening'), ('3434', 'Closing')]
-    order = snapshots if args.stock_only else order + snapshots
-    with TemporaryDirectory(prefix='gofrugal-month-end-') as tmp, sync_playwright() as p:
-        browser.ROOT = browser.PRIVATE = Path(tmp)
-        context = p.chromium.launch_persistent_context(
-            tmp, channel='chrome', headless=os.environ.get('GOFRUGAL_STOCK_HEADFUL') != '1',
-            accept_downloads=True, **browser_options())
-        try:
-            context.set_default_timeout(15000)
-            tab = context.pages[0] if context.pages else context.new_page()
-            failures = []
-            for rid, kind in order:
-                export_budget()
-                print(f'Downloading {rid} {kind}'.strip(), flush=True)
+    batches = [('stock snapshots', snapshots)]
+    if not args.stock_only:
+        batches.append(('remaining reports', movements))
+
+    with sync_playwright() as p:
+        for label, reports in batches:
+            print(f'Opening a fresh GoFrugal session for {label}.', flush=True)
+            with TemporaryDirectory(prefix='gofrugal-month-end-') as tmp:
+                browser.ROOT = browser.PRIVATE = Path(tmp)
+                browser.AUTH_SUBMITTED = False
+                context = p.chromium.launch_persistent_context(
+                    tmp, channel='chrome', headless=os.environ.get('GOFRUGAL_STOCK_HEADFUL') != '1',
+                    accept_downloads=True, **browser_options())
                 try:
-                    download_report(browser, context, tab, rid, kind, first, end,
-                                    opening_day, stage, stock_csv, export_budget)
-                except Exception as exc:
-                    if isinstance(exc, RuntimeError) and 'stock_csv_to_xls' in {
-                            step.name for step in extract_tb(exc.__traceback__)}:
-                        print(str(exc), flush=True)
-                    location = ' → '.join(f'{step.name}:{step.lineno}' for step in
-                                          extract_tb(exc.__traceback__)
-                                          if step.filename == __file__)
-                    print(f'{rid} {kind} failed ({type(exc).__name__}) at {location}.',
-                          flush=True)
-                    failures.append(f'{rid} {kind}'.strip())
-                    if args.stock_only and kind == 'Opening':
-                        break
-            if failures:
-                print('Unverified GoFrugal exports: ' + ', '.join(failures), flush=True)
-                raise RuntimeError('One or more GoFrugal exports failed.')
-            if args.stock_only:
-                snapshots = [validate.read_report(path.name, path.read_bytes())
-                             for path in sorted(stage.glob('3434_*.xls'))]
-                opening, closing = validate.validate_dates({'3434': snapshots}, first, end)
-                verify_snapshots(opening, closing, stock_csv, end)
-            else:
-                verify_batch(stage, stock_csv, first, end)
-            export_budget()
-        finally:
-            context.close()
+                    context.set_default_timeout(15000)
+                    tab = context.pages[0] if context.pages else context.new_page()
+                    failures = []
+                    for rid, kind in reports:
+                        export_budget()
+                        print(f'Downloading {rid} {kind}'.strip(), flush=True)
+                        try:
+                            download_report(browser, context, tab, rid, kind, first, end,
+                                            opening_day, stage, stock_csv, export_budget)
+                        except Exception as exc:
+                            if isinstance(exc, RuntimeError) and 'stock_csv_to_xls' in {
+                                    step.name for step in extract_tb(exc.__traceback__)}:
+                                print(str(exc), flush=True)
+                            location = ' → '.join(f'{step.name}:{step.lineno}' for step in
+                                                  extract_tb(exc.__traceback__)
+                                                  if step.filename == __file__)
+                            print(f'{rid} {kind} failed ({type(exc).__name__}) at {location}.',
+                                  flush=True)
+                            failures.append(f'{rid} {kind}'.strip())
+                            if args.stock_only and kind == 'Opening':
+                                break
+                    if failures:
+                        print('Unverified GoFrugal exports: ' + ', '.join(failures), flush=True)
+                        raise RuntimeError('One or more GoFrugal exports failed.')
+                finally:
+                    context.close()
+
+    if args.stock_only:
+        found = [validate.read_report(path.name, path.read_bytes())
+                 for path in sorted(stage.glob('3434_*.xls'))]
+        opening, closing = validate.validate_dates({'3434': found}, first, end)
+        verify_snapshots(opening, closing, stock_csv, end)
+    else:
+        verify_batch(stage, stock_csv, first, end)
+    export_budget()
     count = 2 if args.stock_only else 13
     print(f'Validated {count} XLS files and 1 closing 3434 CSV for {first:%Y-%m}.', flush=True)
 
