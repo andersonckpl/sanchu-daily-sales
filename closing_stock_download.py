@@ -298,31 +298,41 @@ def set_stock_date(browser, frame, day):
     calendar = end_date.locator(
         'xpath=ancestor::*[.//select and .//button[normalize-space(.)="Cancel"]'
         ' and .//button[normalize-space(.)="Apply"]][1]')
+    selects = calendar.locator('select.dropDown:visible')
+    selects.nth(1).wait_for(timeout=10000)
+    if selects.count() != 2:
+        raise RuntimeError('3434 requires a single End Date calendar.')
+    labels = (day.strftime('%b'), str(day.year))
+    date_label = calendar.locator('.sr-12date:visible')
+    for index in (1, 0):
+        control = selects.nth(index)
+        if control.evaluate('el => el.selectedOptions[0]?.textContent.trim()') != labels[index]:
+            control.select_option(label=labels[index])
     try:
-        pencil = calendar.locator('i.icons-pencil-icomoon:visible')
-        only(browser, pencil, '3434 End Date editor').dispatch_event('click', timeout=4000)
-        parts = (('DD', day.strftime('%d')), ('MM', day.strftime('%m')), ('YYYY', day.strftime('%Y')))
-        for placeholder, value in parts:
-            control = frame.locator(f'input[placeholder="{placeholder}"]:visible')
-            control.wait_for(timeout=4000)
-            print(f'3434 entering {placeholder}.', flush=True)
-            control.press_sequentially(value, delay=90)
-            print(f'3434 entered {placeholder}: {control.input_value(timeout=2500)!r}.', flush=True)
-        state = calendar.evaluate(r"""el => [...el.querySelectorAll('input, i, button, a')]
-            .filter(node => node.getClientRects().length)
-            .map(node => [node.tagName, String(node.className).slice(0,70),
-                node.getAttribute('placeholder'), node.getAttribute('title'),
-                node.value?.match(/^[0-9-]*$/)?.[0]]).slice(0, 22)""")
-        print(f'3434 controls before Apply: {state}; {stock_calendar_state(frame)}.', flush=True)
+        # Changing the dropdown updates End Date before the day grid can be used.
+        month_year = day.strftime('%m-%Y')
+        date_label.filter(has_text=re.compile(r'\b\d{2}-' + month_year + r'\b')).wait_for(timeout=5000)
+        pick = calendar.locator('td.clickable:not(.off):visible').filter(
+            has_text=re.compile(r'^\s*' + str(day.day) + r'\s*$'))
+        cell = only(browser, pick, '3434 calendar day')
+        cell.evaluate(r"""el => {
+            el.addEventListener('mousedown', event => event.preventDefault(), {once: true});
+        }""")
+        cell.click(timeout=6000)
+        print(f'3434 after date selection: {stock_calendar_state(frame)}; field {date_values(frame)}.',
+              flush=True)
+        wanted = day.strftime('%d-%m-%Y')
+        date_label.filter(has_text=re.compile(r'\b' + wanted + r'\b')).wait_for(timeout=5000)
         popup_apply = calendar.get_by_role('button', name='Apply', exact=True)
-        if popup_apply.is_visible():
+        try:
+            # Keep the date popup from closing on a scroll or outside-pointer event.
             only(browser, popup_apply, '3434 calendar Apply').dispatch_event('click', timeout=2500)
-        print(f'3434 date editor state after Apply: {stock_calendar_state(frame)}; '
-              f'field {date_values(frame)}.', flush=True)
+        except Exception:
+            # A closing popup may detach after applying the selected date.
+            pass
         confirm_dates(frame, day)
     except Exception:
-        print(f'Stock calendar for {day}: {stock_calendar_state(frame)}; '
-              f'field {date_values(frame)}.', flush=True)
+        print(f'Stock calendar for {day}: {stock_calendar_state(frame)}', flush=True)
         raise
     print(f'Stock snapshot date confirmed: {day}.', flush=True)
 
@@ -625,7 +635,8 @@ def main():
     with TemporaryDirectory(prefix='gofrugal-month-end-') as tmp, sync_playwright() as p:
         browser.ROOT = browser.PRIVATE = Path(tmp)
         context = p.chromium.launch_persistent_context(
-            tmp, channel='chrome', headless=True, accept_downloads=True, **browser_options())
+            tmp, channel='chrome', headless=os.environ.get('GOFRUGAL_STOCK_HEADFUL') != '1',
+            accept_downloads=True, **browser_options())
         try:
             context.set_default_timeout(15000)
             tab = context.pages[0] if context.pages else context.new_page()

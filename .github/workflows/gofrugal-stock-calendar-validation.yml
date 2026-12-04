@@ -28,6 +28,7 @@ jobs:
           GOFRUGAL_USERNAME: ${{ secrets.GOFRUGAL_USERNAME }}
           GOFRUGAL_PASSWORD: ${{ secrets.GOFRUGAL_PASSWORD }}
           SANCHU_CLOUD_DOWNLOAD_TEST: '1'
+          GOFRUGAL_STOCK_HEADFUL: '1'
         run: |
           umask 077
-          python -u closing_stock_download.py --output "$RUNNER_TEMP/closing-stock-calendar-validation" --trial --stock-only
+          xvfb-run -a python -u closing_stock_download.py --output "$RUNNER_TEMP/closing-stock-calendar-validation" --trial --stock-only
