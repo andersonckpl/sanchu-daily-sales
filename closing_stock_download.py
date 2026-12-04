@@ -299,23 +299,37 @@ def set_stock_date(browser, frame, day):
         'xpath=ancestor::*[.//select and .//button[normalize-space(.)="Cancel"]'
         ' and .//button[normalize-space(.)="Apply"]][1]')
     try:
-        pencil = calendar.locator('i.icons-pencil-icomoon:visible')
-        only(browser, pencil, '3434 End Date editor').dispatch_event('click', timeout=5000)
-        parts = (('DD', day.strftime('%d')), ('MM', day.strftime('%m')), ('YYYY', day.strftime('%Y')))
-        for placeholder, value in parts:
-            control = calendar.get_by_placeholder(placeholder, exact=True)
-            control.wait_for(timeout=5000)
-            control.press('ControlOrMeta+a')
-            control.press_sequentially(value)
-            if control.input_value() != value:
-                raise RuntimeError(f'3434 End Date editor did not retain {placeholder}.')
-        editor = calendar.evaluate(r"""el => [...el.querySelectorAll('input, i, button')]
-            .filter(node => node.getClientRects().length)
-            .map(node => [node.tagName, String(node.className).slice(0,70),
-                          node.getAttribute('placeholder')]).slice(0, 20)""")
-        print(f'3434 date editor filled for {day}; controls: {editor}', flush=True)
+        frame.evaluate(r"""values => {
+            const visible = el => Boolean(el.getClientRects().length);
+            const pencils = [...document.querySelectorAll('i.icons-pencil-icomoon')].filter(visible);
+            if (pencils.length !== 1) throw Error('Ambiguous calendar pencil');
+            pencils[0].click();
+            const fields = values.map(([placeholder]) => [...document.querySelectorAll('input')]
+                .filter(el => visible(el) && el.placeholder === placeholder && !el.readOnly));
+            if (fields.some(matches => matches.length !== 1)) throw Error('Ambiguous date editor inputs');
+            for (let i = 0; i < fields.length; i++) {
+                const el = fields[i][0], value = values[i][1];
+                el.value = value;
+                el.dispatchEvent(new Event('input', {bubbles: true}));
+                el.dispatchEvent(new Event('change', {bubbles: true}));
+                el.dispatchEvent(new KeyboardEvent('keyup', {key: value.at(-1), bubbles: true}));
+            }
+        }""", [['DD', day.strftime('%d')], ['MM', day.strftime('%m')], ['YYYY', day.strftime('%Y')]])
+        state = frame.evaluate(r"""() => {
+            const visible = el => Boolean(el.getClientRects().length);
+            return [...document.querySelectorAll('input[placeholder="DD"], input[placeholder="MM"], input[placeholder="YYYY"]')]
+                .filter(visible).map(el => ({
+                    placeholder: el.placeholder, value: el.value.match(/^\d*$/)?.[0],
+                    events: [...el.attributes].map(a => a.name).filter(n => /key|input|change|blur/i.test(n)),
+                    nearby: [...el.parentElement.parentElement.querySelectorAll('i, button, a')]
+                        .slice(0, 14).map(node => [node.tagName, String(node.className).slice(0, 65),
+                            node.getAttribute('title')])
+                }));
+        }""")
+        print(f'3434 date editor filled for {day}: {state}; {stock_calendar_state(frame)}.', flush=True)
         popup_apply = calendar.get_by_role('button', name='Apply', exact=True)
-        only(browser, popup_apply, '3434 calendar Apply').click(timeout=5000)
+        if popup_apply.is_visible():
+            only(browser, popup_apply, '3434 calendar Apply').dispatch_event('click', timeout=2500)
         print(f'3434 date editor state after Apply: {stock_calendar_state(frame)}; '
               f'field {date_values(frame)}.', flush=True)
         confirm_dates(frame, day)
