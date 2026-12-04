@@ -61,6 +61,7 @@ jobs:
           GOFRUGAL_PASSWORD: ${{ secrets.GOFRUGAL_PASSWORD }}
           SANCHU_CLOUD_DOWNLOAD_TEST: '1'
           STOCK_ONLY: ${{ inputs.stock_only }}
+          GOFRUGAL_STOCK_HEADFUL: '1'
         run: |
           set -euo pipefail
           args=()
@@ -72,7 +73,7 @@ jobs:
             fi
             if [[ "$STOCK_ONLY" == true ]]; then args+=(--stock-only); fi
           fi
-          python closing_stock_schedule.py python -u closing_stock_download.py \
+          python closing_stock_schedule.py xvfb-run -a python -u closing_stock_download.py \
             --output "$RUNNER_TEMP/closing-stock-files" "${args[@]}"
       - name: Encrypt the validated exports with the Mac sync key
         if: ${{ !inputs.stock_only }}
