@@ -96,3 +96,37 @@ jobs:
           retention-days: 7
           compression-level: 0
           if-no-files-found: error
+      - name: Build and encrypt the Final Comparison workbook
+        id: final_comparison
+        if: ${{ !inputs.stock_only }}
+        continue-on-error: true
+        env:
+          RECIPIENT: ${{ vars.MADURAI_REPORTS_AGE_RECIPIENT }}
+        run: |
+          set -euo pipefail
+          umask 077
+          shopt -s nullglob
+          raw="$RUNNER_TEMP/closing-stock-files/xls"
+          closing=("$raw"/3434_Closing_*.xls)
+          if [[ "${#closing[@]}" != 1 || ! "${closing[0]##*/}" =~ ^3434_Closing_([0-9]{4}-(0[1-9]|1[0-2]))[.]xls$ ]]; then
+            echo 'Expected one verified 3434 closing file with a reporting month.' >&2
+            exit 1
+          fi
+          month="${BASH_REMATCH[1]}"
+          comparison="$RUNNER_TEMP/closing-stock-comparison"
+          python closing_stock_schedule.py python closing_stock_validation.py --month "$month" \
+            --input "$raw" --output "$comparison"
+          python closing_stock_schedule.py age --encrypt --recipient "$RECIPIENT" \
+            --output "$RUNNER_TEMP/final-comparison.age" \
+            "$comparison/Closing_Stock_Validation_$month.xlsx"
+          python closing_stock_schedule.py
+      - name: Publish the encrypted Final Comparison workbook
+        if: ${{ steps.final_comparison.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ (github.event_name == 'schedule' || inputs.recovery_date != '') && 'closing-stock-final-comparison' || 'closing-stock-final-comparison-trial' }}
+          path: ${{ runner.temp }}/final-comparison.age
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error

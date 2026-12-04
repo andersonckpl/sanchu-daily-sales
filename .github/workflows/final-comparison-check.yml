@@ -1,0 +1,94 @@
+name: GoFrugal Final Comparison verification
+on:
+  push:
+    branches: [analysis/gofrugal-final-comparison-check]
+    paths:
+      - .github/workflows/final-comparison-check.yml
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Install workbook and encryption dependencies
+        run: |
+          python -m pip install --disable-pip-version-check xlrd==2.0.2 xlwt==1.3.0 openpyxl==3.1.5
+          if ! command -v age >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends age
+          fi
+      - name: Generate and validate 13 synthetic GoFrugal inputs
+        run: |
+          python - <<'PY'
+          import importlib.util
+          import os
+          from pathlib import Path
+          import xlwt
+          import closing_stock_validation as production
+          spec = importlib.util.spec_from_file_location('fixture', 'tests/test_closing_stock_validation.py')
+          fixture = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(fixture)
+          root = Path(os.environ['RUNNER_TEMP']) / 'closing-stock-files' / 'xls'
+          root.mkdir(parents=True)
+          def write_inputs(reports, month, output):
+              for rid, values in reports.items():
+                  for _, title, columns, rows, _ in values:
+                      label = ('_Opening' if '31-10-2026' in title else '_Closing') if rid == '3434' else ''
+                      book = xlwt.Workbook()
+                      sheet = book.add_sheet('GoFrugal')
+                      sheet.write(2, 0, title)
+                      for field, index in columns.items():
+                          sheet.write(3, index, field)
+                      for row_index, row in enumerate(rows, 4):
+                          for col_index, value in enumerate(row):
+                              sheet.write(row_index, col_index, value)
+                      book.save(str(root / f'{rid}{label}_{month}.xls'))
+              production.reconcile(reports, month, output)
+          fixture.reconcile = write_inputs
+          fixture.ClosingStockTest().test_retains_negative_stock_and_exposes_raw_sales_variance()
+          assert len(list(root.glob('*.xls'))) == 13
+          PY
+      - name: Run the production Final Comparison command
+        env:
+          RECIPIENT: ${{ vars.MADURAI_REPORTS_AGE_RECIPIENT }}
+        run: |
+          set -euo pipefail
+          umask 077
+          shopt -s nullglob
+          raw="$RUNNER_TEMP/closing-stock-files/xls"
+          closing=("$raw"/3434_Closing_*.xls)
+          if [[ "${#closing[@]}" != 1 || ! "${closing[0]##*/}" =~ ^3434_Closing_([0-9]{4}-(0[1-9]|1[0-2]))[.]xls$ ]]; then
+            echo 'Expected one verified 3434 closing file with a reporting month.' >&2
+            exit 1
+          fi
+          month="${BASH_REMATCH[1]}"
+          comparison="$RUNNER_TEMP/closing-stock-comparison"
+          python closing_stock_schedule.py python closing_stock_validation.py --month "$month" \
+            --input "$raw" --output "$comparison"
+          python closing_stock_schedule.py age --encrypt --recipient "$RECIPIENT" \
+            --output "$RUNNER_TEMP/final-comparison.age" \
+            "$comparison/Closing_Stock_Validation_$month.xlsx"
+          python closing_stock_schedule.py
+      - name: Confirm valid workbook and encrypted output
+        run: |
+          test -s "$RUNNER_TEMP/final-comparison.age"
+          python - <<'PY'
+          from pathlib import Path
+          from os import environ
+          from openpyxl import load_workbook
+          path = Path(environ['RUNNER_TEMP']) / 'closing-stock-comparison' / 'Closing_Stock_Validation_2026-11.xlsx'
+          with path.open('rb') as handle:
+              workbook = load_workbook(handle, read_only=True, data_only=True)
+              assert workbook['Summary']['B1'].value == '2026-11'
+              assert workbook['Differences'].max_row-1 == workbook['Summary']['B3'].value > 0
+              assert workbook['Sources'].max_row == 14
+              workbook.close()
+          print('Verified the Final Comparison workbook and encrypted output.')
+          PY

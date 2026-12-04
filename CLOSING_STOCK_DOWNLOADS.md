@@ -12,12 +12,15 @@ GoFrugal returns CSV for the XLS request. The closing CSV and XLS must match.
 GoFrugal logins use the existing Actions secrets. The artifact contains the
 13 XLS files and the closing 3434 CSV, encrypted with the same recipient
 configured for the Madurai workbooks. The key stays on the Mac. The artifact
-expires after seven days.
+expires after seven days. GitHub also runs the stock reconciliation on the
+same 13 XLS files and produces a separately encrypted Final Comparison workbook.
+It compares calculated and GoFrugal closing quantities by outlet and item code.
+If comparison generation fails, the validated exports remain available.
 
 Once the existing Sanchu Reports Sync agent has been updated, it installs each
 scheduled bundle during the 11:00–13:00 IST window:
 
-- `~/Documents/Automations/Reports/Closing Stock/<run date>/` gets 13 XLS files.
+- `~/Documents/Automations/Reports/Closing Stock/<run date>/` gets 13 XLS files and `Final_Comparison_YYYY-MM.xlsx`.
 - `~/Documents/Automations/Closing Stock/Input/` gets the closing 3434 CSV.
   Earlier 3434 CSVs move to `Closing Stock/Archive/GoFrugal 3434/`. Other input
   files remain in place.
