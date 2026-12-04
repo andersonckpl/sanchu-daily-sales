@@ -298,82 +298,30 @@ def set_stock_date(browser, frame, day):
     calendar = end_date.locator(
         'xpath=ancestor::*[.//select and .//button[normalize-space(.)="Cancel"]'
         ' and .//button[normalize-space(.)="Apply"]][1]')
-    pencil = calendar.locator(
-        '[class*="pencil"]:visible, [class~="fa-edit"]:visible, [class~="fa-pen"]:visible,'
-        ' [title="Edit"]:visible, [aria-label="Edit"]:visible')
-    editor_state = calendar.evaluate(r"""root => {
-        const d = root.querySelector('.sr-12date');
-        const box = d?.parentElement?.parentElement;
-        const describe = el => [el.tagName, String(el.className).slice(0,70),
-            el.getAttribute('type'), el.getAttribute('placeholder'), el.getAttribute('pattern'),
-            el.hasAttribute('readonly'), Boolean(el.getClientRects().length)];
-        return {date: d ? describe(d) : null, nearby: [...(box?.querySelectorAll('input, i, svg, button, a') || [])]
-            .slice(0, 16).map(describe)};
-    }""")
-    print(f'3434 date editor controls: {editor_state}', flush=True)
-    if pencil.count() == 1:
-        requested = day.strftime('%d-%m-%Y')
-        pencil.dispatch_event('click', timeout=3000)
-        control = calendar.locator('input:visible:not([readonly]):not([disabled])')
-        input_state = control.evaluate_all(r"""els => els.map(el => ({
-            type: el.type, placeholder: el.placeholder, maxlength: el.maxLength,
-            value: el.value.match(/^[0-9\/.-]*$/)?.[0]
-        }))""")
-        print(f'3434 visible date inputs: {input_state}', flush=True)
-        if control.count() == 1:
-            original = control.input_value()
-            if control.get_attribute('type') == 'date':
-                value = day.isoformat()
-            elif '/' in original or '/' in (control.get_attribute('placeholder') or ''):
-                value = day.strftime('%d/%m/%Y')
-            else:
-                value = requested
-            control.fill(value, timeout=4000)
-            control.press('Tab', timeout=4000)
-            print(f'3434 state after typing: {stock_calendar_state(frame)}; {date_values(frame)}',
-                  flush=True)
-            apply = calendar.get_by_role('button', name='Apply', exact=True)
-            if apply.is_visible():
-                apply.dispatch_event('click', timeout=4000)
-            try:
-                confirm_dates(frame, day)
-                print(f'Stock snapshot date confirmed via the date editor: {day}.', flush=True)
-                return
-            except Exception:
-                print(f'3434 date editor did not commit {day}. Reopening the picker.', flush=True)
-        if end_date.is_visible():
-            calendar.get_by_role('button', name='Cancel', exact=True).dispatch_event('click', timeout=3000)
-        field.click()
-        end_date.wait_for(timeout=6000)
-    selects = calendar.locator('select.dropDown:visible')
-    selects.nth(1).wait_for(timeout=10000)
-    if selects.count() != 2:
-        raise RuntimeError('3434 requires a single End Date calendar.')
-    labels = (day.strftime('%b'), str(day.year))
-    date_label = calendar.locator('.sr-12date:visible')
-    for index in (1, 0):
-        control = selects.nth(index)
-        if control.evaluate('el => el.selectedOptions[0]?.textContent.trim()') != labels[index]:
-            control.select_option(label=labels[index])
     try:
-        # Changing the dropdown updates End Date before the day grid can be used.
-        month_year = day.strftime('%m-%Y')
-        date_label.filter(has_text=re.compile(r'\b\d{2}-' + month_year + r'\b')).wait_for(timeout=5000)
-        pick = calendar.locator('td.clickable:not(.off):visible').filter(
-            has_text=re.compile(r'^\s*' + str(day.day) + r'\s*$'))
-        only(browser, pick, '3434 calendar day').click(timeout=6000)
-        wanted = day.strftime('%d-%m-%Y')
-        date_label.filter(has_text=re.compile(r'\b' + wanted + r'\b')).wait_for(timeout=5000)
+        pencil = calendar.locator('i.icons-pencil-icomoon:visible')
+        only(browser, pencil, '3434 End Date editor').dispatch_event('click', timeout=5000)
+        parts = (('DD', day.strftime('%d')), ('MM', day.strftime('%m')), ('YYYY', day.strftime('%Y')))
+        for placeholder, value in parts:
+            control = calendar.get_by_placeholder(placeholder, exact=True)
+            control.wait_for(timeout=5000)
+            control.press('ControlOrMeta+a')
+            control.press_sequentially(value)
+            if control.input_value() != value:
+                raise RuntimeError(f'3434 End Date editor did not retain {placeholder}.')
+        editor = calendar.evaluate(r"""el => [...el.querySelectorAll('input, i, button')]
+            .filter(node => node.getClientRects().length)
+            .map(node => [node.tagName, String(node.className).slice(0,70),
+                          node.getAttribute('placeholder')]).slice(0, 20)""")
+        print(f'3434 date editor filled for {day}; controls: {editor}', flush=True)
         popup_apply = calendar.get_by_role('button', name='Apply', exact=True)
-        try:
-            # Keep the date popup from closing on a scroll or outside-pointer event.
-            only(browser, popup_apply, '3434 calendar Apply').dispatch_event('click', timeout=2500)
-        except Exception:
-            # A closing popup may detach after applying the selected date.
-            pass
+        only(browser, popup_apply, '3434 calendar Apply').click(timeout=5000)
+        print(f'3434 date editor state after Apply: {stock_calendar_state(frame)}; '
+              f'field {date_values(frame)}.', flush=True)
         confirm_dates(frame, day)
     except Exception:
-        print(f'Stock calendar for {day}: {stock_calendar_state(frame)}', flush=True)
+        print(f'Stock calendar for {day}: {stock_calendar_state(frame)}; '
+              f'field {date_values(frame)}.', flush=True)
         raise
     print(f'Stock snapshot date confirmed: {day}.', flush=True)
 
