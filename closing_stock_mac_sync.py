@@ -14,6 +14,8 @@ from madurai_reports.mac_sync import KEY, REPO, gh_json
 
 WORKFLOW = 'closing-stock-download.yml'
 ARTIFACT = 'closing-stock-downloads'
+COMPARISON_ARTIFACT = 'closing-stock-final-comparison'
+COMPARISON_PARTS = {'xl/workbook.xml', '[Content_Types].xml'}
 CODES = Counter('3138 3130 3123 3126 3218 30000004 30000005 3332 3230 13033 40000256 3434 3434'.split())
 
 
@@ -79,28 +81,53 @@ def publish(xls, csv_file, destination, input_dir):
         raise
 
 
+def download_and_decrypt(run, artifact, encrypted_name, target):
+    stage = target.parent
+    subprocess.run(['gh', 'run', 'download', str(run), '--repo', REPO,
+                    '--name', artifact, '--dir', str(stage)], check=True, timeout=180)
+    subprocess.run(['age', '--decrypt', '--identity', str(KEY), '--output', str(target),
+                    str(stage / encrypted_name)], check=True, timeout=120)
+
+
 def sync_closing_stock(today, output):
     now = datetime.now(IST)
     if now.date() != today or not active(now):
         return
     root = output / 'Closing Stock'
     destination = root / today.isoformat()
-    if destination.is_dir():
+    previous = today.replace(day=1) - timedelta(days=1)
+    comparison = destination / f'Final_Comparison_{previous:%Y-%m}.xlsx'
+    if destination.is_dir() and comparison.is_file():
         return
-    run = fetch(today)
+    run_marker = destination / '.gofrugal-run'
+    run = int(run_marker.read_text().strip()) if run_marker.is_file() else fetch(today)
     if run is None:
         return
     root.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(prefix='.closing-stock-', dir=root) as temporary:
-        stage = Path(temporary)
-        subprocess.run(['gh', 'run', 'download', str(run), '--repo', REPO,
-                        '--name', ARTIFACT, '--dir', str(stage)], check=True, timeout=180)
-        archive = stage / 'closing-stock.zip'
-        subprocess.run(['age', '--decrypt', '--identity', str(KEY), '--output', str(archive),
-                        str(stage / 'closing-stock.age')], check=True, timeout=120)
-        xls, csv_file = unpack(archive, stage, today)
+    if not destination.is_dir():
+        with TemporaryDirectory(prefix='.closing-stock-', dir=root) as temporary:
+            stage = Path(temporary)
+            archive = stage / 'closing-stock.zip'
+            download_and_decrypt(run, ARTIFACT, 'closing-stock.age', archive)
+            xls, csv_file = unpack(archive, stage, today)
+            (xls / run_marker.name).write_text(f'{run}\n')
+            now = datetime.now(IST)
+            if now.date() != today or not active(now):
+                return
+            publish(xls, csv_file, destination, output.parent / 'Closing Stock' / 'Input')
+        print(f'Closing stock: 13 XLS exports and the closing 3434 CSV synced from run {run}.')
+
+    artifacts = gh_json(f'repos/{REPO}/actions/runs/{run}/artifacts')['artifacts']
+    if not any(a['name'] == COMPARISON_ARTIFACT and not a['expired'] for a in artifacts):
+        return
+    with TemporaryDirectory(prefix='.final-comparison-', dir=root) as temporary:
+        workbook = Path(temporary) / comparison.name
+        download_and_decrypt(run, COMPARISON_ARTIFACT, 'final-comparison.age', workbook)
+        with ZipFile(workbook) as zipped:
+            if not COMPARISON_PARTS <= set(zipped.namelist()) or zipped.testzip() is not None:
+                raise ValueError('The Final Comparison artifact is not a valid XLSX workbook.')
         now = datetime.now(IST)
         if now.date() != today or not active(now):
             return
-        publish(xls, csv_file, destination, output.parent / 'Closing Stock' / 'Input')
-    print(f'Closing stock: 13 XLS exports and the closing 3434 CSV synced from run {run}.')
+        os.replace(workbook, comparison)
+    print(f'Closing stock: Final Comparison synced from run {run}.')
