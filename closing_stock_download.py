@@ -291,45 +291,74 @@ def stock_calendar_state(frame):
 
 
 def set_stock_date(browser, frame, day):
+    wanted = day.strftime('%d-%m-%Y')
     field = date_field(frame)
-    field.click()
     end_date = frame.get_by_text('End Date', exact=True).filter(visible=True)
-    end_date.wait_for(timeout=10000)
     calendar = end_date.locator(
         'xpath=ancestor::*[.//select and .//button[normalize-space(.)="Cancel"]'
         ' and .//button[normalize-space(.)="Apply"]][1]')
     selects = calendar.locator('select.dropDown:visible')
-    selects.nth(1).wait_for(timeout=10000)
-    if selects.count() != 2:
-        raise RuntimeError('3434 requires a single End Date calendar.')
-    labels = (day.strftime('%b'), str(day.year))
     date_label = calendar.locator('.sr-12date:visible')
-    for index in (1, 0):
-        control = selects.nth(index)
-        if control.evaluate('el => el.selectedOptions[0]?.textContent.trim()') != labels[index]:
-            control.select_option(label=labels[index])
-    try:
-        # Changing the dropdown updates End Date before the day grid can be used.
-        month_year = day.strftime('%m-%Y')
-        date_label.filter(has_text=re.compile(r'\b\d{2}-' + month_year + r'\b')).wait_for(timeout=5000)
-        pick = calendar.locator('td.clickable:not(.off):visible').filter(
-            has_text=re.compile(r'^\s*' + str(day.day) + r'\s*$'))
-        only(browser, pick, '3434 calendar day').click(timeout=6000)
-        wanted = day.strftime('%d-%m-%Y')
-        date_label.filter(has_text=re.compile(r'\b' + wanted + r'\b')).wait_for(timeout=5000)
-        popup_apply = calendar.get_by_role('button', name='Apply', exact=True)
-        try:
-            # Keep the date popup from closing on a scroll or outside-pointer event.
-            only(browser, popup_apply, '3434 calendar Apply').dispatch_event('click', timeout=2500)
-        except Exception:
-            # A closing popup may detach after applying the selected date.
-            pass
-        confirm_dates(frame, day)
-    except Exception:
-        print(f'Stock calendar for {day}: {stock_calendar_state(frame)}', flush=True)
-        raise
-    print(f'Stock snapshot date confirmed: {day}.', flush=True)
+    exact_date = date_label.filter(has_text=re.compile(r'\b' + wanted + r'\b'))
 
+    def committed():
+        return date_values(frame) in ([[wanted]], [[wanted, wanted]])
+
+    for use_popup_click in (True, False):
+        try:
+            if not end_date.is_visible():
+                field.click()
+            end_date.wait_for(timeout=6000)
+            selects.nth(1).wait_for(timeout=6000)
+            if selects.count() != 2:
+                raise RuntimeError('3434 requires a single End Date calendar.')
+            labels = (day.strftime('%b'), str(day.year))
+            for index in (1, 0):
+                control = selects.nth(index)
+                if control.evaluate('el => el.selectedOptions[0]?.textContent.trim()') != labels[index]:
+                    control.select_option(label=labels[index])
+            date_label.filter(has_text=re.compile(r'\b\d{2}-' + day.strftime('%m-%Y')
+                                                 + r'\b')).wait_for(timeout=5000)
+            if not exact_date.is_visible():
+                pick = calendar.locator('td.clickable:not(.off):visible').filter(
+                    has_text=re.compile(r'^\s*' + str(day.day) + r'\s*$'))
+                cell = only(browser, pick, '3434 calendar day')
+                print(f'3434 day selection for {day}: {stock_calendar_state(frame)}', flush=True)
+                if use_popup_click:
+                    # Let the picker handle the day click before outside-click code
+                    # sees a day cell replaced by the picker during its redraw.
+                    calendar.evaluate(r"""(popup, day) => {
+                        const matches = [...popup.querySelectorAll('td.clickable:not(.off)')]
+                            .filter(el => el.textContent.trim() === day && el.getClientRects().length);
+                        if (matches.length !== 1) throw Error('Ambiguous calendar day');
+                        const keepInside = event => event.stopPropagation();
+                        popup.addEventListener('click', keepInside);
+                        try { matches[0].click(); }
+                        finally { popup.removeEventListener('click', keepInside); }
+                    }""", str(day.day))
+                else:
+                    cell.click(timeout=6000)
+                print(f'3434 state after day selection: {stock_calendar_state(frame)}; '
+                      f'field {date_values(frame)}', flush=True)
+            if exact_date.is_visible():
+                popup_apply = calendar.get_by_role('button', name='Apply', exact=True)
+                only(browser, popup_apply, '3434 calendar Apply').dispatch_event('click', timeout=2500)
+                print(f'3434 state after calendar Apply: {stock_calendar_state(frame)}; '
+                      f'field {date_values(frame)}', flush=True)
+            if committed():
+                confirm_dates(frame, day)
+                print(f'Stock snapshot date confirmed: {day}.', flush=True)
+                return
+            confirm_dates(frame, day)
+            print(f'Stock snapshot date confirmed: {day}.', flush=True)
+            return
+        except Exception:
+            print(f'Stock calendar for {day}: {stock_calendar_state(frame)}; '
+                  f'field {date_values(frame)}', flush=True)
+            if not use_popup_click:
+                raise
+            if end_date.is_visible():
+                calendar.get_by_role('button', name='Cancel', exact=True).click(timeout=2500)
 
 def exclude_zero_stock(frame):
     frame.get_by_role('listitem', name='Filters', exact=True).click()
