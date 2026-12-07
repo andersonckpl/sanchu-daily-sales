@@ -17,8 +17,13 @@ same 13 XLS files and produces a separately encrypted Final Comparison workbook.
 It compares calculated and GoFrugal closing quantities by outlet and item code.
 If comparison generation fails, the validated exports remain available.
 
-Once the existing Sanchu Reports Sync agent has been updated, it installs each
-scheduled bundle during the 11:00–13:00 IST window:
+Once the existing Sanchu Reports Sync agent has been updated, it syncs each
+reporting month once, including on a later day when the Mac comes online and an
+eligible artifact is still available. It picks a successful run for the
+previous reporting month, prefers one with both artifacts, and records a local
+receipt for each month so repeated checks or later GitHub runs cannot trigger
+another download. If the raw reports arrive first, it retries only the
+comparison from the same run:
 
 - `~/Documents/Automations/Reports/Closing Stock/<run date>/` gets 13 XLS files and `Final_Comparison_YYYY-MM.xlsx`.
 - `~/Documents/Automations/Closing Stock/Input/` gets the closing 3434 CSV.
