@@ -86,7 +86,8 @@ def render(data,target):
         b=(prev['revenue']/days if key=='ads' else prev[key]) if prev else None
         values=[money(a),money(b),delta(a,b)] if key!='walkins' else [number(a),number(b),delta(a,b)]
         y=row(label,values+[''],y,'text',label=='Revenue',compact=True)
-    y+=8;targets=data.get('targets',{})
+    y+=8
+    y=row('Monthly Revenue Target',[money(targets.get('current_monthly')),money(targets.get('previous_monthly')),'',''],y,'text',target_row=True,compact=True)
     y=row('MTD ADS – Target',[money(targets.get('current_ads')),money(targets.get('previous_ads')),'—',money(targets.get('required_ads'))],y,'text',target_row=True,compact=True)
     y+=21
     y=note('Pet walk-ins count unique pets per day. Categories can overlap. Consultation / Review counts billed units.',y)
