@@ -122,15 +122,19 @@ def day_score(rows):
     return value
 
 
-def target_data(asof,monthly_target=None):
+def target_data(asof,monthly_target=None,*,unit='Madurai',prefer_local=True):
+    defaults_path=Path(__file__).with_name('daily_sales_targets.json')
+    defaults=json.loads(defaults_path.read_text(encoding='utf-8')) if defaults_path.exists() else {}
     path=ROOT/'scorecard_targets.json'
-    config=json.loads(path.read_text(encoding='utf-8')) if path.exists() else {'monthly_revenue_targets':{}}
-    targets=config['monthly_revenue_targets']
+    config=json.loads(path.read_text(encoding='utf-8')) if unit=='Madurai' and path.exists() else {'monthly_revenue_targets':{}}
+    local_targets=config['monthly_revenue_targets']
     if monthly_target is not None:
         amount=Decimal(str(monthly_target))
         if not amount.is_finite() or amount<=0:raise ValueError('Monthly revenue target must be positive and finite.')
-        targets[asof.strftime('%Y-%m')]=str(amount)
+        local_targets[asof.strftime('%Y-%m')]=str(amount)
         temp=path.with_suffix('.json.tmp');temp.write_text(json.dumps(config,indent=2)+'\n',encoding='utf-8');temp.replace(path)
+    unit_targets=defaults.get(unit,{})
+    targets={**unit_targets,**local_targets} if prefer_local else {**local_targets,**unit_targets}
     def read(month):
         value=targets.get(month.strftime('%Y-%m'))
         if value is None:return None
