@@ -86,6 +86,7 @@ def split(hospital, retail, start, end):
                 "source": "Vetbuddy", "date": day, "bill": bill, "name": name,
                 "qty": qty, "visit": qty > 0, "patient": rules.text(row["Patient"]),
                 "client": client, "raw_client": client, "row": 0,
+                "raw_doctor": rules.text(row["Doctor"]),
                 "raw_category": raw_category, "subcategory": subcategory,
                 "category": rules.service_group(raw_category, subcategory),
                 "sales": sales, "returns": returns, "revenue": sales - returns,
@@ -97,6 +98,7 @@ def split(hospital, retail, start, end):
         target = excluded if vow else regular
         target.extend({"source": "GoFrugal", "date": day, "bill": bill,
                        "visit": rules.amount(row["Sold Qty"]) > 0,
+                       "item": rules.text(row["ItemCode"]), "client": rules.text(row["Customer Code"]),
                        "revenue": rules.amount(row["Item Amt BeforeGST"])} for row in lines)
     if len(regular) + len(excluded) != sum(map(len, hospital.values())) + sum(map(len, retail.values())):
         raise ValueError("Regular and VOW lines failed reconciliation.")
@@ -107,9 +109,9 @@ def load(hospital_path, retail_rows, start, end):
     hospital = grouped(rules.excel_rows(hospital_path), "Invoice #", "Date",
                       ("Date", "Primary Phone", "Services and Goods", "Performed/Carted Clinic",
                        "Net Sales", "Net Return", "Qty", "Client ID", "Patient",
-                       "Plan Category", "Plan SubCategory"))
+                       "Plan Category", "Plan SubCategory", "Doctor"))
     retail = grouped(retail_rows, "Bill No", "Bill Dt.",
-                     ("Bill Dt.", "Outlet Name", "Customer Code", "Sold Qty",
+                     ("Bill Dt.", "Outlet Name", "Customer Code", "ItemCode", "Sold Qty",
                       "Item Amt BeforeGST", *RETAIL_PHONES), OUTLET)
     return split(hospital, retail, start, end)
 

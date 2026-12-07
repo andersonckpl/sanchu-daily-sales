@@ -36,12 +36,12 @@ def render(data,target):
     day=date.fromisoformat(data['date']);left=34;right=1166;edges=[34,470,702,934,1166]
     box(left,28,1132,117,'#153643',17)
     text(58,47,'30-SEC SALE REVIEW',31,'#ffffff',True)
-    text(58,94,'MADURAI',22,'#9bd9d1',True)
+    text(58,94,data.get('unit_label', 'MADURAI'),22,'#9bd9d1',True)
     text(1140,58,day.strftime('%d %B %Y'),24,'#ffffff',right=True)
     text(1140,99,'Sales before GST',15,'#bdd1d8',right=True)
     y=165
     box(left,y,1132,70,'#dfeaec',10)
-    text(54,y+25,'MADURAI',21,heavy=True)
+    text(54,y+25,data.get('unit_label', 'MADURAI'),21,heavy=True)
     labels=['Yesterday','Previous day sale','Previous weekday sale']
     for i,column in enumerate(data['daily_comparison']):
         when=date.fromisoformat(column['date'])
@@ -91,7 +91,7 @@ def render(data,target):
     y+=21
     y=note('Pet walk-ins count unique pets per day. Categories can overlap. Consultation / Review counts billed units.',y)
     y=note('Boarding/day-care: unique pets billed for those services, not occupancy. Pet Store Bills: GoFrugal sale bills, counted separately.',y)
-    y=note('GoFrugal Unit sales exclude bills with VOW in the PO No.',y)
+    y=note(data.get('retail_vow_note', 'GoFrugal Unit sales exclude bills with VOW in the PO No.'),y)
     if data.get('november_vow_adjustment'):
         y=note('November MTD deducts the remaining balance of the approved 2 Nov GoFrugal VOW adjustment.',y)
     if targets.get('current_monthly') is None:y=note('Monthly revenue target not supplied; target shown as a dash.',y,'#8c6527')
