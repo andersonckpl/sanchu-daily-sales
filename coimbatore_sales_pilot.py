@@ -202,7 +202,7 @@ def render(path, day, regular, excluded, service_master):
     row(270, "VetBuddy", money(score["hospital_revenue"]), width=551)
     row(270, "GoFrugal", money(score["retail_revenue"]), x=639, width=551)
     row(335, "Total pet walk-ins", score["walkins"], width=551)
-    row(335, "Monthly revenue target", money(targets["current_monthly"]), x=639, width=551)
+    row(335, "Monthly target", money(targets["current_monthly"]), x=639, width=551)
     row(400, "MTD regular sales", money(mtd), width=551)
     row(400, "ADS target", money(ads_target), x=639, width=551)
     row(465, "MTD ADS actual", money(ads), width=551)
