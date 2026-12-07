@@ -177,7 +177,35 @@ def analyze(calls, report_date, *, include_customer_returns=True):
     return day_calls, details
 
 
-def make_workbook(day_calls, details, report_date, target, *, site_name="Madurai", line_names=NAMES):
+DAILY_TABS = ['Summary', 'Phone lines', 'Missed by Hour', 'Missed call detail', 'Inbound and callbacks']
+MTD_TAB = 'MTD Call Details'
+
+
+def write_mtd_sheet(wb, day, site_name, mtd):
+    rows, missing = mtd
+    ws = wb.create_sheet(MTD_TAB)
+    ws.append([f'{site_name} | Incoming and missed | {day:%b %Y} through {day:%d %b} (IST)'])
+    ws.append(['Unavailable source dates: ' + ', '.join(day.isoformat() for day in missing)
+               if missing else 'Source dates verified for the full period.'])
+    ws.append(['Call ID', 'Call start (IST)', 'Call type', 'Call tag', 'Duration (sec)',
+               'Caller ID', 'Caller name', 'Line phone', 'Customer phone'])
+    ws['A1'].font = Font(name='Aptos', size=14, bold=True, color='17365D')
+    for cell, width in zip(ws[3], (38, 25, 16, 16, 17, 26, 32, 20, 20)):
+        cell.font = Font(name='Aptos', size=10, bold=True, color='FFFFFF')
+        cell.fill = PatternFill('solid', fgColor='17365D')
+        ws.column_dimensions[cell.column_letter].width = width
+    for row in rows:
+        ws.append(row)
+        for cell in ws[ws.max_row]:
+            if cell.data_type == 'f':
+                cell.data_type = 's'
+        ws.cell(ws.max_row, 2).number_format = 'dd mmm yyyy hh:mm:ss'
+    ws.freeze_panes = 'A4'
+    ws.auto_filter.ref = f'A3:I{ws.max_row}'
+    ws.sheet_view.showGridLines = False
+
+
+def make_workbook(day_calls, details, report_date, target, *, site_name="Madurai", line_names=NAMES, mtd=None):
     coimbatore = site_name == "Coimbatore"
     wb = Workbook()
     summary = wb.active
@@ -372,6 +400,8 @@ def make_workbook(day_calls, details, report_date, target, *, site_name="Madurai
         detail.column_dimensions["G"].width = 29
     evidence.column_dimensions["E"].width = 20
     evidence.column_dimensions["F"].width = 24
+    if mtd is not None:
+        write_mtd_sheet(wb, report_date, site_name, mtd)
     target.parent.mkdir(parents=True, exist_ok=True)
     wb.save(target)
 

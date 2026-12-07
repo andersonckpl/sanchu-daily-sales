@@ -69,7 +69,8 @@ def validate(payload, day):
         tree = ElementTree.fromstring(excel.read('xl/workbook.xml'))
         ns = {'s': 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
         tabs = [node.attrib['name'] for node in tree.findall('s:sheets/s:sheet', ns)]
-        if tabs != ['Summary', 'Phone lines', 'Missed by Hour', 'Missed call detail', 'Inbound and callbacks']:
+        expected = ['Summary', 'Phone lines', 'Missed by Hour', 'Missed call detail', 'Inbound and callbacks']
+        if tabs not in (expected, expected + ['MTD Call Details']):
             raise ValueError('Workbook sheet structure differs.')
     rows = list(csv.reader(io.StringIO(files[csv_name].decode('utf-8-sig'))))
     expected_header = ['Call Id', 'Call Start Date (IST)', 'Call Type', 'Call Tag', 'Duration (in Sec)',

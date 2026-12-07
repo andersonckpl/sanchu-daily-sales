@@ -119,7 +119,7 @@ def coimbatore_runo(today, day, token):
             ns = {'s': 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
             names = [node.get('name') for node in root.findall('s:sheets/s:sheet', ns)]
             expected = ['Summary', 'Phone lines', 'Missed by Hour', 'Missed call detail', 'Inbound and callbacks']
-            if excel.testzip() is not None or names != expected:
+            if excel.testzip() is not None or names not in (expected, expected + ['MTD Call Details']):
                 raise ValueError('Coimbatore workbook failed validation.')
         return workbook
     return None
