@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -6,13 +6,23 @@ import unittest
 from PIL import Image
 
 import coimbatore_sales_pilot as pilot
-from daily_sales_dashboard import day_score
+from daily_sales_dashboard import coverage_days, day_score
+from daily_sales_image import render
 import daily_sales_rules as rules
 
 
 class CoimbatoreSalesPilotTests(unittest.TestCase):
+    def test_delivery_window_has_ten_mornings(self):
+        self.assertEqual((pilot.END - pilot.START).days + 1, 10)
+        self.assertFalse(pilot.authorized(datetime.combine(pilot.START - timedelta(days=1), time(9, 5), pilot.IST)))
+        self.assertFalse(pilot.authorized(datetime.combine(pilot.START, time(9, 4), pilot.IST)))
+        self.assertTrue(pilot.authorized(datetime.combine(pilot.START, time(9, 5), pilot.IST)))
+        self.assertTrue(pilot.authorized(datetime.combine(pilot.END, time(9, 59), pilot.IST)))
+        self.assertFalse(pilot.authorized(datetime.combine(pilot.END, time(10), pilot.IST)))
+        self.assertFalse(pilot.authorized(datetime.combine(pilot.END + timedelta(days=1), time(9, 5), pilot.IST)))
+
     def test_zero_value_tracking_lines_allow_scorecard_to_render(self):
-        report_day = date(2026, 11, 24)
+        report_day = date(2026, 12, 7)
         clinic = 'Sanchu Animal Hospital - Coimbatore (Division of CKR Retail Pvt Ltd)'
         common = {
             'Performed/Carted Clinic': clinic, 'Primary Phone': '', 'Qty': 1,
@@ -27,7 +37,7 @@ class CoimbatoreSalesPilotTests(unittest.TestCase):
                                                'Patient': 'Max', 'Net Sales': 250, 'Net Return': 0})],
         }
         retail = {
-            (report_day, 'R'): [{'Customer Code': 'REGULAR', 'Sold Qty': 1, 'Item Amt BeforeGST': 100}],
+            (report_day, 'R'): [{'Customer Code': 'REGULAR', 'ItemCode': 'FOOD', 'Sold Qty': 1, 'Item Amt BeforeGST': 100}],
             (report_day, 'V'): [{'Customer Code': '15N51563', 'Sold Qty': 1, 'Item Amt BeforeGST': 50}],
         }
         regular, excluded = pilot.split(hospital, retail, report_day, report_day)
@@ -37,8 +47,16 @@ class CoimbatoreSalesPilotTests(unittest.TestCase):
             master.write_text('Service name,PowerBI plan,PowerBI subcategory,Count as service walk-in\n'
                               'Consultation,Services,Consultation,1\n'
                               'Prescription Rx,Treatment,Prescription,0\n', encoding='utf-8')
+            (root / 'item_master.csv').write_text('Item Code,Generic,KOM,Generic Category\nFOOD,Food,Food,Food\n',
+                                                  encoding='utf-8')
             output = root / 'scorecard.png'
-            pilot.render(output, report_day, regular, excluded, master)
+            coverage = coverage_days(date(2026, 11, 1), report_day)
+            data = pilot.build_scorecard(report_day, regular, excluded, coverage, [], root)
+            self.assertEqual(data['targets']['current_monthly'], 2800000)
+            self.assertEqual(data['targets']['previous_monthly'], 3000000)
+            self.assertEqual(data['unit_label'], 'COIMBATORE')
+            self.assertEqual(data['issues'], [])
+            render(data, output)
             with Image.open(output) as image:
                 self.assertEqual(image.format, 'PNG')
                 image.verify()
