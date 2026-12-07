@@ -2,7 +2,8 @@ name: Coimbatore provisional WhatsApp pilot
 
 on:
   schedule:
-    - cron: '35 3 24-30 11 *' # 09:05 IST. Python also gates the exact pilot year and dates.
+    - cron: '35 3 8-17 12 *' # 09:05 IST
+    - cron: '0 4 8-17 12 *' # 09:30 IST backup if no send attempt was recorded
   workflow_dispatch:
     inputs:
       send_to_test_number:
@@ -28,18 +29,20 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Check the seven-day delivery window
+      - name: Check the pilot window and delivery attempt
         id: gate
         env:
           EVENT_NAME: ${{ github.event_name }}
           MANUAL_SEND: ${{ inputs.send_to_test_number }}
           GREEN_API_TEST_NUMBER: ${{ secrets.GREEN_API_TEST_NUMBER }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           python3 - <<'PY'
           from datetime import datetime
           import os
           import re
-          from coimbatore_sales_pilot import IST, authorized
+          from cloud_delivery_policy import pilot_verified
+          from coimbatore_sales_pilot import IST, authorized, delivery_tag
 
           now = datetime.now(IST)
           scheduled = os.environ['EVENT_NAME'] == 'schedule'
@@ -50,8 +53,12 @@ jobs:
           send = (scheduled or manual_send) and allowed
           if send and not re.fullmatch(r'[1-9][0-9]{7,14}', os.environ['GREEN_API_TEST_NUMBER'].strip()):
               raise SystemExit('The configured Green API test recipient is unavailable.')
+          if send and pilot_verified(os.environ['GH_TOKEN'], delivery_tag(now.date())):
+              print('A send attempt was already recorded for today.')
+              send = False
+          build_only = not scheduled and not manual_send
           with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
-              print('build=' + str(not scheduled or allowed).lower(), file=out)
+              print('build=' + str(send or build_only).lower(), file=out)
               print('send=' + str(send).lower(), file=out)
               print('day=' + str(now.date()), file=out)
           PY

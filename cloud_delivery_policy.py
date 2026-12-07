@@ -49,10 +49,10 @@ def send_allowed(now, pilot_delivered):
             and now.time() >= SALES_DELIVERY_TIME)
 
 
-def pilot_verified(token):
-    ref = 'refs/tags/' + PILOT_TAG
+def pilot_verified(token, tag=PILOT_TAG):
+    ref = 'refs/tags/' + tag
     request = Request(
-        'https://api.github.com/repos/' + REPO + '/git/ref/tags/' + PILOT_TAG,
+        'https://api.github.com/repos/' + REPO + '/git/ref/tags/' + tag,
         headers={'Authorization': 'Bearer ' + token, 'Accept': 'application/vnd.github+json',
                  'User-Agent': 'SanchuDailySales', 'X-GitHub-Api-Version': '2022-11-28'},
     )
