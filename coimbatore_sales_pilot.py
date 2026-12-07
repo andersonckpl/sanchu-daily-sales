@@ -1,5 +1,4 @@
 """Build and deliver the seven-day, test-chat-only Coimbatore pilot."""
-from calendar import monthrange
 from collections import defaultdict
 from contextlib import redirect_stderr, redirect_stdout
 import csv
@@ -15,12 +14,11 @@ from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import daily_sales_rules as rules
-from daily_sales_dashboard import day_score, money
+from daily_sales_dashboard import day_score, money, target_data
 
 IST = ZoneInfo("Asia/Kolkata")
 START = date(2026, 11, 24)
 END = date(2026, 11, 30)
-TARGET = 3_000_000
 CODES = {"15N51563", "9N57007"}
 RETAIL_PHONES = ("Telephone", "Phone1", "Mobile No/SMS Alerts", "Mobile2")
 OUTLET = "Sanchu Coimbatore"
@@ -181,7 +179,8 @@ def render(path, day, regular, excluded, service_master):
     diagnostics = rules.visits([r for r in hospital if r["walkin_category"] == "Diagnostic"])
     mtd = rules.total(regular)
     ads = mtd / day.day
-    ads_target = TARGET / monthrange(day.year, day.month)[1]
+    targets = target_data(day, unit="Coimbatore")
+    ads_target = targets["current_ads"]
 
     image = Image.new("RGB", (1250, 1050), "#ECF3F4")
     draw = ImageDraw.Draw(image)
@@ -203,11 +202,11 @@ def render(path, day, regular, excluded, service_master):
     row(270, "VetBuddy", money(score["hospital_revenue"]), width=551)
     row(270, "GoFrugal", money(score["retail_revenue"]), x=639, width=551)
     row(335, "Total pet walk-ins", score["walkins"], width=551)
-    row(335, "November target", money(TARGET), x=639, width=551)
+    row(335, "Monthly revenue target", money(targets["current_monthly"]), x=639, width=551)
     row(400, "MTD regular sales", money(mtd), width=551)
     row(400, "ADS target", money(ads_target), x=639, width=551)
     row(465, "MTD ADS actual", money(ads), width=551)
-    row(465, "MTD ADS attainment", f"{ads / ads_target:.1%}", x=639, width=551)
+    row(465, "MTD ADS attainment", f"{ads / ads_target:.1%}" if ads_target is not None else "—", x=639, width=551)
     label(60, 544, "Clinical and store activity", 29, bold=True)
     for index, (title, value) in enumerate([
         ("Consultation / review units", f'{score["consultations"]:g}'),
