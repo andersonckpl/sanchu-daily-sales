@@ -1,16 +1,16 @@
 """Prepare the Coimbatore workbook from a daily Runo read."""
 from datetime import datetime, timedelta
 
-from .analysis_engine import analyze, make_workbook
+from .analysis_engine import DAILY_TABS, MTD_TAB, analyze, make_workbook
 from .api_check import CheckError, IST, canonical, get, users_map
-from .cloud_build import phone_calls
+from .cloud_build import month_inbound, phone_calls
 from .reference_check import fetch_rows
 
 LINE_NAMES = ('Sanchu Coimbatore', 'Sanchu Coimbatore Petstore')
 SITE = 'Coimbatore'
 
 
-def build(day, records, target):
+def build(day, records, target, *, mtd=None):
     names = {canonical(name): name for name in LINE_NAMES}
     selected = []
     for row in records:
@@ -30,7 +30,7 @@ def build(day, records, target):
         day_calls, details = analyze(calls, day)
     else:
         day_calls, details = [], []
-    make_workbook(day_calls, details, day, target, site_name=SITE, line_names=LINE_NAMES)
+    make_workbook(day_calls, details, day, target, site_name=SITE, line_names=LINE_NAMES, mtd=mtd)
 
 
 def download_and_build(day, key, target):
@@ -39,8 +39,11 @@ def download_and_build(day, key, target):
     units = [u for u in users.values() if canonical(u['name']) in expected]
     if {canonical(u['name']) for u in units} != expected or len(units) != len(expected):
         raise CheckError('coimbatore_runo_lines_not_uniquely_available')
-    records = fetch_rows(day, users, lambda path, params: get(path, key, params), include_phones=True)
-    build(day, records, target)
+    fetch = lambda path, params: get(path, key, params)
+    records = fetch_rows(day, users, fetch, include_phones=True)
+    mtd = month_inbound(day, records, users, fetch, LINE_NAMES)
+    build(day, records, target, mtd=mtd)
+    print(f'Coimbatore MTD inbound: {len(mtd[0])} calls; {len(mtd[1])} unavailable dates.')
 
 
 def verify_workbook(target, day):
@@ -49,8 +52,7 @@ def verify_workbook(target, day):
     with target.open('rb') as stream:
         workbook = load_workbook(stream, read_only=True, data_only=True)
         try:
-            expected = ['Summary', 'Phone lines', 'Missed by Hour', 'Missed call detail', 'Inbound and callbacks']
-            if workbook.sheetnames != expected:
+            if workbook.sheetnames not in (DAILY_TABS, DAILY_TABS + [MTD_TAB]):
                 raise CheckError('coimbatore_workbook_tabs_differ')
             summary = workbook['Summary']
             if summary['A1'].value != 'Coimbatore Daily Runo Analysis' or summary['B1'].value != day.strftime('%d %b %Y'):

@@ -1,6 +1,7 @@
 """Build the usual Madurai call analysis from validated, API-derived phone calls."""
 import argparse
 import csv
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 import hashlib
 import json
@@ -8,6 +9,7 @@ import os
 from pathlib import Path
 import shutil
 import sys
+from time import monotonic
 from zoneinfo import ZoneInfo
 
 try:
@@ -88,7 +90,46 @@ def measures(calls, details):
                                         for d in details)}
 
 
-def build(day, records, output):
+def month_inbound(day, records, users, fetch, line_names):
+    """Collect completed IST dates and retain only the workbook's inbound rows."""
+    first = day.replace(day=1)
+    history = [day - timedelta(days=offset) for offset in range(1, day.day)]
+    names = {canonical(name): name for name in line_names}
+    deadline = monotonic() + 240
+
+    def historical(day):
+        def bounded_fetch(path, query):
+            if monotonic() >= deadline:
+                raise CheckError('runo_mtd_history_time_limit')
+            return fetch(path, query)
+
+        try:
+            return day, fetch_rows(day, users, bounded_fetch, include_phones=True)
+        except (CheckError, OSError, ValueError):
+            return day, None
+
+    by_date = {day: records}
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        by_date.update(executor.map(historical, history))
+    rows = {}
+    missing = []
+    for requested, source in sorted(by_date.items()):
+        if source is None:
+            missing.append(requested)
+            continue
+        for call in source:
+            name = names.get(canonical(call.get('name')))
+            if not name or call['type'] not in ('incoming', 'missed'):
+                continue
+            stamp = datetime.fromtimestamp(call['start'], IST).replace(tzinfo=None)
+            if not first <= stamp.date() <= day:
+                raise CheckError('runo_mtd_call_date_differs')
+            rows[call['id']] = (call['id'], stamp, call['type'], call['tag'], call['duration'],
+                                call['caller'], name, call.get('line_phone'), call.get('customer'))
+    return sorted(rows.values(), key=lambda row: (row[1], row[0])), missing
+
+
+def build(day, records, output, *, mtd=None):
     from openpyxl import load_workbook
     rows, excluded = phone_calls(records)
     if not rows:
@@ -115,10 +156,11 @@ def build(day, records, output):
             writer.writerow([c['id'], c['start'].isoformat(sep=' '), c['type'], c['tag'], c['seconds'],
                              c['caller_id'], c['name'], c['line_phone'], c['customer']])
     workbook = output / ('Daily Runo Analysis ' + str(day) + '.xlsx')
-    engine.make_workbook(day_calls, details, day, workbook)
+    engine.make_workbook(day_calls, details, day, workbook, mtd=mtd)
     saved = load_workbook(workbook, read_only=True, data_only=True)
     try:
-        if saved.sheetnames != ['Summary', 'Phone lines', 'Missed by Hour', 'Missed call detail', 'Inbound and callbacks']:
+        expected = engine.DAILY_TABS + ([engine.MTD_TAB] if mtd is not None else [])
+        if saved.sheetnames != expected:
             raise CheckError('analysis_workbook_tabs_differ')
         if saved['Summary']['B6'].value != metrics['inbound_answered'] or saved['Summary']['C6'].value != metrics['missed_inbound']:
             raise CheckError('analysis_workbook_totals_differ')
@@ -159,8 +201,12 @@ def main():
         if not key:
             raise CheckError('RUNO_API_KEY_missing')
         users = users_map(get('/user', key))
-        records = fetch_rows(day, users, lambda path, query: get(path, key, query), include_phones=True)
-        result.update(build(day, records, output))
+        fetch = lambda path, query: get(path, key, query)
+        records = fetch_rows(day, users, fetch, include_phones=True)
+        mtd = month_inbound(day, records, users, fetch, NAMES)
+        result.update(build(day, records, output, mtd=mtd))
+        result.update(mtd_inbound_calls=len(mtd[0]), mtd_missing_dates=[str(date) for date in mtd[1]])
+        print(f'Madurai MTD inbound: {len(mtd[0])} calls; {len(mtd[1])} unavailable dates.')
         if args.date is None and datetime.now(IST).date() != today:
             raise CheckError('india_date_changed_during_daily_build')
         result.update(status='passed', prepared_at_IST=datetime.now(IST).isoformat())
