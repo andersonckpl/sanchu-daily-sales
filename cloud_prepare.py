@@ -116,7 +116,7 @@ def main():
                 dashboard.MASTERS = root / 'Masters'
                 records, coverage, flags, sources, retail_vow = dashboard.load_sources(vb_files, gf_files)
                 data = dashboard.build(records, coverage, day, flags, sources, retail_vow=retail_vow)
-                data['targets'] = dashboard.target_data(day, None)
+                data['targets'] = dashboard.target_data(day, prefer_local=False)
                 data['targets'].update(dashboard.required_ads(day, data['targets']['current_monthly'],
                                       data['mtd']['revenue'] if data['mtd'] else None))
                 result['issue_count'] = len(data['issues'])
