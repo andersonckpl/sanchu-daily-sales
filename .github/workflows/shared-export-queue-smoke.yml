@@ -1,0 +1,41 @@
+name: Shared export queue smoke test
+
+on:
+  push:
+    branches: [test/shared-export-queue]
+    paths: [.github/workflows/shared-export-queue-smoke.yml]
+
+permissions: {}
+
+jobs:
+  fixture:
+    name: Queue fixture (${{ matrix.report }})
+    if: github.ref == 'refs/heads/test/shared-export-queue'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    strategy:
+      fail-fast: false
+      matrix:
+        report: [madurai-sales, madurai-workbooks, groomers-dashboard, no-show, coimbatore-pilot]
+    concurrency:
+      group: synthetic-export-queue-${{ github.run_id }}-${{ github.run_attempt }}
+      queue: max
+    continue-on-error: ${{ matrix.report != 'coimbatore-pilot' }}
+    steps:
+      - name: Hold the simulated portal login, then release it
+        env:
+          REPORT: ${{ matrix.report }}
+        run: |
+          python3 -u - <<'PY'
+          import json
+          import os
+          import time
+
+          report = os.environ["REPORT"]
+          expected_failure = report != "coimbatore-pilot"
+          print("QUEUE_FIXTURE " + json.dumps({"report": report, "event": "enter", "time_ns": time.time_ns()}))
+          time.sleep(20)
+          print("QUEUE_FIXTURE " + json.dumps({"report": report, "event": "exit", "time_ns": time.time_ns(), "intentional_failure": expected_failure}))
+          if expected_failure:
+              raise SystemExit(23)
+          PY
