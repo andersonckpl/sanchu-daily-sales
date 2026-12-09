@@ -108,7 +108,7 @@ class VowExclusionTests(unittest.TestCase):
 
 class GoFrugalVowTests(unittest.TestCase):
     header = ['Outlet Name', 'Bill No', 'ItemCode', 'Customer Code', 'Bill Dt.',
-              'Item Name', 'Item Amt BeforeGST', 'Sold Qty', 'PO No']
+              'Item Name', 'Item Amt BeforeGST', 'Sold Qty', 'PO No', 'Telephone']
     masters = {'I1': ('Goods', 'Retail', 'Medicine')}
     engine = ENGINES[0]
 
@@ -127,8 +127,8 @@ class GoFrugalVowTests(unittest.TestCase):
         return path
 
     @staticmethod
-    def line(day, bill, revenue, po='', *, outlet='Sanchu Madurai', qty=1, item='I1'):
-        return [outlet, bill, item, 'R1', day, 'Retail medicine', revenue, qty, po]
+    def line(day, bill, revenue, po='', *, outlet='Sanchu Madurai', qty=1, item='I1', phone=''):
+        return [outlet, bill, item, 'R1', day, 'Retail medicine', revenue, qty, po, phone]
 
     def hospital(self, first, last, rows):
         from openpyxl import Workbook
@@ -138,10 +138,11 @@ class GoFrugalVowTests(unittest.TestCase):
         sheet = workbook.active
         sheet.append([self.engine.CLINIC, f'From {first:%b %d, %Y} To {last:%b %d, %Y}'])
         sheet.append(['Sr No.', 'Date', 'Client ID', 'Invoice #', 'Services and Goods', 'Net Sales',
-                      'Net Return', 'Qty', 'Doctor', 'Plan Category', 'Plan SubCategory', 'Patient'])
-        for index, (day, bill, revenue) in enumerate(rows, 1):
-            sheet.append([index, day, '1', bill, 'Consultation', revenue, 0, 1,
-                          'Dr Test', 'Treatment', 'Consultation', 'Fido'])
+                      'Net Return', 'Qty', 'Doctor', 'Plan Category', 'Plan SubCategory', 'Patient', 'Primary Phone'])
+        for index, (day, bill, revenue, *details) in enumerate(rows, 1):
+            service, phone = details or ('Consultation', '')
+            sheet.append([index, day, '1', bill, service, revenue, 0, 1,
+                          'Dr Test', 'Treatment', 'Consultation', 'Fido', phone])
         workbook.save(path)
         workbook.close()
         return path
@@ -156,7 +157,7 @@ class GoFrugalVowTests(unittest.TestCase):
             self.line(first, 'B', 100, 'VOW', outlet='Sanchu Coimbatore'),
             self.line(last, 'A', 90),
             self.line(last, 'C', 60, 'MDUVOW123'),
-        ], header=self.header[:-1] + ['P.O. No.'])
+        ], header=self.header[:-2] + ['P.O. No.', 'Telephone'])
         unit, flags, _, excluded = self.engine.parse(hospital, retail, self.masters, {})
         self.assertEqual([(row['source'], row['date'], row['bill']) for row in unit],
                          [('Vetbuddy', first, 'A'), ('GoFrugal', first, 'B'), ('GoFrugal', last, 'A')])
@@ -187,9 +188,47 @@ class GoFrugalVowTests(unittest.TestCase):
     def test_missing_po_column_fails_before_unit_sales_are_reported(self):
         day = date(2026, 11, 17)
         hospital = self.hospital(day, day, [(day, 'A', 50)])
-        retail = self.retail(day, day, [self.line(day, 'R', 100)[:-1]], header=self.header[:-1])
+        retail = self.retail(day, day, [self.line(day, 'R', 100)[:-2]], header=self.header[:-2])
         with self.assertRaisesRegex(ValueError, 'one PO No column'):
             self.engine.parse(hospital, retail, self.masters, {})
+
+    def test_daily_scorecard_flags_untagged_bills_using_the_matching_hospital_export(self):
+        from daily_sales_dashboard import build, load_sources
+        from daily_sales_image import render
+        from PIL import Image
+
+        masters = self.root / 'Masters'
+        masters.mkdir()
+        (masters / 'item_master.csv').write_text('Item Code,Generic,KOM,Generic Category\nI1,Goods,Retail,Medicine\n')
+        (masters / 'service_master.csv').write_text(
+            'Service name,PowerBI plan,PowerBI subcategory,Count as service walk-in\n'
+            'Consultation,Clinical,Consultation,1\n')
+        first, day = date(2026, 12, 1), date(2026, 12, 2)
+        earlier = self.hospital(first, first, [(first, 'H0', 40)])
+        later = self.hospital(day, day, [
+            (day, 'H1', 50),
+            (day, 'V1', 40, 'Consultation VOW', ''),
+            (day, 'V1', 10, 'Medicine', '+91 98765-43210'),
+        ])
+        retail = self.retail(first, day, [
+            self.line(first, 'REUSED', 20, phone='09876543210'),
+            self.line(day, 'REUSED', 30, phone='09876543210'),
+            self.line(day, 'REUSED', 10),
+            self.line(day, 'TAGGED', 50, 'MDU-vow-1'),
+            self.line(day, 'TAGGED', 20, phone='09876543210'),
+        ])
+        with patch('daily_sales_dashboard.MASTERS', masters):
+            unit, coverage, flags, sources, vow = load_sources([earlier, later], [retail])
+            scorecard = build(unit, coverage, day, flags, sources, retail_vow=vow)
+        self.assertEqual(scorecard['daily']['retail_revenue'], 40)
+        self.assertEqual(scorecard['gofrugal_vow_violation_bills'], 1)
+        self.assertEqual([(r['date'], r['bill']) for r in unit if r.get('vow_violation')],
+                         [(day, 'REUSED'), (day, 'REUSED')])
+        self.assertEqual(scorecard['gofrugal_vow_excluded']['daily'], {'bills': 1, 'revenue': 70})
+        output = self.root / 'Daily Sales.png'
+        render(scorecard, output)
+        with Image.open(output) as image:
+            image.verify()
 
     def test_daily_scorecard_and_workbook_keep_vow_out_of_unit_totals(self):
         from daily_sales_dashboard import build, load_sources

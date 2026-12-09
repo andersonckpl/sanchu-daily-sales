@@ -41,25 +41,38 @@ def load_sources(vb_files,gf_files):
     groups={'Vetbuddy':[],'GoFrugal':[]};flags=[]
     for source,paths in [('Vetbuddy',vb_files),('GoFrugal',gf_files)]:
         for path in paths:
+            phone_audit = {}
             records,issues,span,vow=rules.parse(path if source=='Vetbuddy' else vb_files[0],
-                path if source=='GoFrugal' else gf_files[0],master,roles)
+                path if source=='GoFrugal' else gf_files[0],master,roles,phone_audit=phone_audit)
             a,b=(span['vb_start'],span['vb_end']) if source=='Vetbuddy' else (span['gf_start'],span['gf_end'])
-            groups[source].append((a,b,[r for r in records if r['source']==source],path,vow if source=='GoFrugal' else []))
+            groups[source].append((a,b,[r for r in records if r['source']==source],path,
+                                   vow if source=='GoFrugal' else [], phone_audit[source]))
             flags.extend(issues)
     combined=[];coverage={};provenance=[];retail_vow=[]
+    vow_phones, untagged_phones = set(), {}
     for source,exports in groups.items():
         # Later explicit inputs replace whole calendar days covered by older
         # reports. No line-level deduplication: identical billed lines may be real.
         owner={}
-        for i,(a,b,records,path,_) in enumerate(exports):
+        for i,(a,b,records,path,_,_) in enumerate(exports):
             owner.update({day:i for day in coverage_days(a,b)})
             provenance.append({'source':source,'file':str(path.resolve()),'from':str(a),'to':str(b),
                 'sha256':hashlib.sha256(path.read_bytes()).hexdigest(),
                 'downloaded_at_IST':download_time(path,source,a,b)})
         coverage[source]=set(owner)
-        for i,(_,_,records,_,vow) in enumerate(exports):
+        for i,(_,_,records,_,vow,phones) in enumerate(exports):
             combined.extend(r for r in records if owner[r['date']]==i)
             retail_vow.extend(r for r in vow if owner[r['date']]==i)
+            if source == 'Vetbuddy':
+                vow_phones.update((day, phone) for day, phone in phones if owner[day] == i)
+            else:
+                untagged_phones.update((key, values) for key, values in phones.items()
+                                       if owner[key[0]] == i)
+    violations = {key for key, phones in untagged_phones.items()
+                  if any((key[0], phone) in vow_phones for phone in phones)}
+    for row in combined:
+        if row['source'] == 'GoFrugal' and (row['date'], row['bill']) in violations:
+            row['vow_violation'] = True
     flags=list(dict.fromkeys(tuple(x) for x in flags))
     rules.enrich(combined,MASTERS/'service_master.csv',flags)
     service_self_check.resolve(combined,flags)
@@ -233,6 +246,7 @@ def build(records,coverage,asof,flags,provenance,*,retail_vow=()):
         'masters':{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in MASTERS.glob('*.csv')},
         'service_mapping_check':service_self_check.report(records,asof,asof),
         'source_flags':[list(x) for x in flags],
+        'gofrugal_vow_violation_bills':rules.vow_violation_bill_count(gf),
         'gofrugal_vow_excluded': {'daily': {'bills': len(daily_vow), 'revenue': rules.total(daily_vow)},
                                   'mtd': {'bills': len(mtd_vow), 'revenue': rules.total(mtd_vow)} if mtd is not None else None},
         'november_vow_adjustment':any(r.get('manual_adjustment') for r in select(records,full_start,asof))}

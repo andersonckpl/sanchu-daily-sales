@@ -38,7 +38,7 @@ class CoimbatoreSalesPilotTests(unittest.TestCase):
         }
         retail = {
             (report_day, 'R'): [{'Customer Code': 'REGULAR', 'ItemCode': 'FOOD', 'Sold Qty': 1, 'Item Amt BeforeGST': 100}],
-            (report_day, 'V'): [{'Customer Code': '15N51563', 'Sold Qty': 1, 'Item Amt BeforeGST': 50}],
+            (report_day, 'V'): [{'PO No': 'CBE-VoW', 'Sold Qty': 1, 'Item Amt BeforeGST': 50}],
         }
         regular, excluded = pilot.split(hospital, retail, report_day, report_day)
         with TemporaryDirectory() as folder:
@@ -67,3 +67,26 @@ class CoimbatoreSalesPilotTests(unittest.TestCase):
         self.assertEqual(score['hospital_abv_pet_days'], 1)
         self.assertEqual(score['pet_store_bills'], 1)
         self.assertEqual(rules.total(excluded), 300)
+
+    def test_po_tag_controls_exclusion_and_same_day_phones_only_flag_bills(self):
+        report_day = date(2026, 12, 8)
+        next_day = report_day + timedelta(days=1)
+        hospital_line = {
+            'Performed/Carted Clinic': 'Sanchu Animal Hospital - Coimbatore (Division of CKR Retail Pvt Ltd)',
+            'Primary Phone': '+91 98765-43210', 'Services and Goods': 'Consultation VOW',
+            'Qty': 1, 'Plan Category': 'Treatment', 'Plan SubCategory': 'Consultation',
+            'Client ID': '1', 'Patient': 'Spot', 'Net Sales': 100, 'Net Return': 0,
+        }
+        retail_line = {'Phone1': '09876543210', 'Sold Qty': 1, 'Item Amt BeforeGST': 20, 'PO No': ''}
+        hospital = {(report_day, 'H'): [hospital_line]}
+        retail = {
+            (report_day, 'TAGGED'): [retail_line, dict(retail_line, **{'PO No': 'CBE-vow-1'})],
+            (report_day, 'MISSED'): [retail_line, retail_line],
+            (report_day, 'OLD-CODE'): [dict(retail_line, **{'Phone1': '', 'Customer Code': '15N51563'})],
+            (next_day, 'NEXT-DAY'): [retail_line],
+        }
+        regular, excluded = pilot.split(hospital, retail, report_day, next_day)
+        self.assertEqual([row['bill'] for row in excluded], ['H', 'TAGGED', 'TAGGED'])
+        self.assertEqual([row['bill'] for row in regular if row['vow_violation']], ['MISSED', 'MISSED'])
+        self.assertEqual(rules.vow_violation_bill_count(regular), 1)
+        self.assertEqual(rules.total(regular), 80)
