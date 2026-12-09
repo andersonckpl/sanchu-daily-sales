@@ -19,8 +19,6 @@ import daily_sales_rules as rules
 IST = ZoneInfo("Asia/Kolkata")
 START = date(2026, 12, 8)
 END = date(2026, 12, 17)
-CODES = {"15N51563", "9N57007"}
-RETAIL_PHONES = ("Telephone", "Phone1", "Mobile No/SMS Alerts", "Mobile2")
 OUTLET = "Sanchu Coimbatore"
 CLINIC = re.compile(r"Sanchu Animal Hospital - Coimbatore\s*\(Division of CKR Retail Pvt Ltd\)")
 
@@ -34,21 +32,11 @@ def delivery_tag(day):
     return f"coimbatore-whatsapp-pilot-{day}"
 
 
-def phone(value):
-    digits = re.sub(r"[^0-9]", "", rules.text(value))
-    for prefix in ("0091", "091", "91", "0"):
-        if len(digits) == 10 + len(prefix) and digits.startswith(prefix):
-            digits = digits[len(prefix):]
-            break
-    if re.fullmatch(r"[6-9][0-9]{9}", digits) and len(set(digits)) > 1:
-        return digits
-    return None
-
-
 def grouped(rows, bill_col, date_col, required, outlet=None):
     header = next((i for i, row in enumerate(rows[:15]) if bill_col in row), None)
     if header is None or not set(required).issubset(rows[header]):
         raise ValueError("Required sales export columns are missing.")
+    po_header = rules.po_number_header(rows[header]) if outlet else None
     bills = defaultdict(list)
     for line in rows[header + 1:]:
         row = dict(zip(rows[header], line))
@@ -57,6 +45,8 @@ def grouped(rows, bill_col, date_col, required, outlet=None):
         invoice = rules.text(row.get(bill_col))
         if not invoice:
             continue
+        if po_header:
+            row["PO No"] = row[po_header]
         billing_date = rules.report_date(row[date_col])
         bills[billing_date, invoice].append(row)
     return bills
@@ -75,7 +65,7 @@ def split(hospital, retail, start, end):
             raise ValueError("Unexpected clinic in the VetBuddy export.")
         vow = any(rules.is_vow_service(row["Services and Goods"]) for row in lines)
         if vow:
-            vow_phones.update((day, p) for row in lines if (p := phone(row["Primary Phone"])))
+            vow_phones.update((day, p) for row in lines if (p := rules.normalized_phone(row["Primary Phone"])))
         target = excluded if vow else regular
         for row in lines:
             name = rules.text(row["Services and Goods"])
@@ -95,13 +85,14 @@ def split(hospital, retail, start, end):
                 "sales": sales, "returns": returns, "revenue": sales - returns,
             })
     for (day, bill), lines in retail.items():
-        vow = any(rules.text(row["Customer Code"]).upper() in CODES or
-                  any((day, phone(row.get(column))) in vow_phones for column in RETAIL_PHONES)
-                  for row in lines)
+        vow = any(rules.has_vow_po(row.get("PO No")) for row in lines)
+        violation = not vow and any((day, phone) in vow_phones
+                                    for row in lines for phone in rules.retail_phones(row))
         target = excluded if vow else regular
         target.extend({"source": "GoFrugal", "date": day, "bill": bill,
                        "visit": rules.amount(row["Sold Qty"]) > 0,
                        "item": rules.text(row.get("ItemCode")),
+                        "vow_violation": violation,
                        "revenue": rules.amount(row["Item Amt BeforeGST"])} for row in lines)
     if len(regular) + len(excluded) != sum(map(len, hospital.values())) + sum(map(len, retail.values())):
         raise ValueError("Regular and VOW lines failed reconciliation.")
@@ -114,8 +105,8 @@ def load(hospital_path, retail_rows, start, end):
                        "Net Sales", "Net Return", "Qty", "Client ID", "Patient",
                        "Plan Category", "Plan SubCategory", "Doctor"))
     retail = grouped(retail_rows, "Bill No", "Bill Dt.",
-                      ("Bill Dt.", "Outlet Name", "Customer Code", "ItemCode", "Sold Qty",
-                      "Item Amt BeforeGST", *RETAIL_PHONES), OUTLET)
+                     ("Bill Dt.", "Outlet Name", "ItemCode", "Sold Qty",
+                      "Item Amt BeforeGST", *rules.RETAIL_PHONE_COLUMNS), OUTLET)
     return split(hospital, retail, start, end)
 
 
@@ -211,8 +202,6 @@ def build_scorecard(day, regular, excluded, covered, provenance, masters):
     data["targets"].update(dashboard.required_ads(day, data["targets"]["current_monthly"],
                                                  data["mtd"]["revenue"]))
     data["unit_label"] = "COIMBATORE"
-    data["retail_vow_note"] = ("Coimbatore unit sales exclude VOW bills using the existing Vetbuddy "
-                               "service and GoFrugal code/phone rules.")
     return data
 
 

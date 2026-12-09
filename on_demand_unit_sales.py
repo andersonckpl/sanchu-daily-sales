@@ -26,6 +26,8 @@ def request(unit, requested, now):
 
 
 def result(unit, day, partial, rows, provenance, started):
+    from daily_sales_rules import vow_violation_bill_count
+
     totals = {source: Decimal("0") for source in ("Vetbuddy", "GoFrugal")}
     snapshots = {}
     for item in provenance:
@@ -46,6 +48,7 @@ def result(unit, day, partial, rows, provenance, started):
     subtotals = {key: money(value) for key, value in totals.items()}
     return {"unit": unit, "report_date_IST": str(day), "intraday": partial,
             "vow_excluded": True, "basis": "before GST",
+            "gofrugal_vow_violation_bills": vow_violation_bill_count(rows),
             "total": money(sum(map(Decimal, subtotals.values()))),
             "source_totals": subtotals, "snapshot_times_IST": snapshots}
 

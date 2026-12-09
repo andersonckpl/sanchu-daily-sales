@@ -19,12 +19,45 @@ PERCENT = '0.0%;(0.0%);"–"'
 CLINIC = 'Sanchu Animal Hospital - Madurai (Division of CKR Retail Pvt Ltd)'
 PRICE_DATE = date(2026, 11, 6)
 WALKINS_RULE_VERSION = "pet-day-all-plan-categories-2026-11-17"
+RETAIL_PHONE_COLUMNS = ('Telephone', 'Phone1', 'Mobile No/SMS Alerts', 'Mobile2')
 
 
 def text(v):
     if v is None:return ''
     if isinstance(v, float) and v.is_integer():return str(int(v))
     return str(v).strip()
+
+
+def normalized_phone(value):
+    digits = re.sub(r'[^0-9]', '', text(value))
+    for prefix in ('0091', '091', '91', '0'):
+        if len(digits) == 10 + len(prefix) and digits.startswith(prefix):
+            digits = digits[len(prefix):]
+            break
+    if re.fullmatch(r'[6-9][0-9]{9}', digits) and len(set(digits)) > 1:
+        return digits
+    return None
+
+
+def retail_phones(row):
+    return {phone for column in RETAIL_PHONE_COLUMNS
+            if (phone := normalized_phone(row.get(column)))}
+
+
+def po_number_header(headers):
+    matches = [header for header in headers
+               if re.sub(r'[^a-z0-9]', '', text(header).casefold()) in {'pono', 'ponumber'}]
+    if len(matches) != 1:
+        raise ValueError('GoFrugal 3123 must have one PO No column to separate Vet on Wheels sales.')
+    return matches[0]
+
+
+def has_vow_po(value):
+    return 'vow' in text(value).casefold()
+
+
+def vow_violation_bill_count(records):
+    return len({(row['date'], row['bill']) for row in records if row.get('vow_violation')})
 
 
 def amount(v):
@@ -119,14 +152,16 @@ def report_date(value,context='Report date'):
     raise ValueError(context+': unsupported or invalid date '+repr(raw)+'. Expected YYYY-MM-DD or DD-MM-YYYY (DD/MM/YYYY is also accepted).')
 
 
-def parse(vb,gf,master,roles):
+def parse(vb,gf,master,roles,*,phone_audit=None):
     flags=[];vrows=excel_rows(vb);va,vb_end=period_vb(vrows)
     hi=next((i for i,r in enumerate(vrows[:15]) if 'Sr No.' in r and 'Invoice #' in r),None)
     if hi is None:raise ValueError('Vetbuddy headers not found.')
     headers=[text(v) for v in vrows[hi]]
     required={'Date','Client ID','Invoice #','Services and Goods','Net Sales','Net Return','Qty','Doctor','Plan Category','Plan SubCategory','Patient'}
+    if phone_audit is not None:required.add('Primary Phone')
     if not required.issubset(headers):raise ValueError('Missing Vetbuddy fields: '+str(sorted(required-set(headers))))
     records=[];seen_ids=set();missing_clients=0
+    hospital_phones = defaultdict(set)
     for n,row in enumerate(vrows[hi+1:],hi+2):
         r=dict(zip(headers,row));sr=r.get('Sr No.')
         if not isinstance(sr,(int,float)) or sr<=0:continue
@@ -142,6 +177,8 @@ def parse(vb,gf,master,roles):
         patient_id=parts.group(2) if parts else ''
         if parts:client=parts.group(1)
         if not bill:raise ValueError('Missing Vetbuddy invoice at row '+str(n))
+        if phone_audit is not None and (phone := normalized_phone(r['Primary Phone'])):
+            hospital_phones[dt.date(), bill].add(phone)
         if not client:client='UNKNOWN-INVOICE:'+bill;missing_clients+=1
         source_name=text(r['Doctor']);display,role=roles.get(source_name,(source_name or 'Unassigned','Doctor' if re.match(r'^Dr\.?\s',source_name,re.I) else 'Staff' if source_name else 'Unassigned'))
         if role not in ('Doctor','Staff','Unassigned'):raise ValueError('Invalid role in doctor master: '+role)
@@ -163,10 +200,9 @@ def parse(vb,gf,master,roles):
     ga,gb=(report_date(x,'GoFrugal report coverage') for x in match.groups())
     head=grows[gh];req={'Customer Code','Bill Dt.','Item Name','Item Amt BeforeGST','Sold Qty'}
     if not req.issubset(head):raise ValueError('GoFrugal input is not the expected 3123 format.')
-    po_headers = [header for header in head if re.sub(r'[^a-z0-9]', '', header.casefold()) in {'pono', 'ponumber'}]
-    if len(po_headers) != 1:
-        raise ValueError('GoFrugal 3123 must have one PO No column to separate Madurai Vet on Wheels sales.')
-    po_header = po_headers[0]
+    po_header = po_number_header(head)
+    if phone_audit is not None and not set(RETAIL_PHONE_COLUMNS).intersection(head):
+        raise ValueError('GoFrugal 3123 is missing phone columns for the VOW audit.')
     retail_rows = []
     vow_po_numbers = defaultdict(set)
     for n,row in enumerate(grows[gh+1:],gh+2):
@@ -179,17 +215,20 @@ def parse(vb,gf,master,roles):
         bill = text(r['Bill No'])
         if not bill:raise ValueError('Missing GoFrugal bill at row '+str(n))
         po_number = text(r[po_header])
-        if 'vow' in po_number.casefold():
+        if has_vow_po(po_number):
             vow_po_numbers[dt, bill].add(po_number)
         retail_rows.append((n, dt, bill, r))
 
     unknown = Counter()
     vow_lines = defaultdict(list)
+    untagged_phones = defaultdict(set)
     for n, dt, bill, r in retail_rows:
         q=amount(r['Sold Qty']);rev=amount(r['Item Amt BeforeGST'])
         if (dt, bill) in vow_po_numbers:
             vow_lines[dt, bill].append(dict(row=n, qty=q, revenue=rev))
             continue
+        if phone_audit is not None:
+            untagged_phones[dt, bill].update(retail_phones(r))
         k=text(r['ItemCode']);broad,cat,sub=master.get(k,('Unmapped','Unmapped','Unmapped'))
         if k not in master:unknown[k]+=1
         client=text(r['Customer Code'])
@@ -211,7 +250,12 @@ def parse(vb,gf,master,roles):
                         and row['date'] == VOW_ADJUSTMENT_DATE and row['bill'] == bill]
             if (not matching and expected) or abs(total(matching) - expected) > 0.005:
                 raise ValueError('The 2 November Vetbuddy VOW invoice amounts require review.')
-    records = exclude_vow_invoices(records, flags)
+    excluded_bills = set() if phone_audit is not None else None
+    records = exclude_vow_invoices(records, flags, excluded_bills=excluded_bills)
+    if phone_audit is not None:
+        phone_audit['Vetbuddy'] = {(day, phone) for day, bill in excluded_bills
+                                  for phone in hospital_phones.get((day, bill), ())}
+        phone_audit['GoFrugal'] = untagged_phones
     if ga <= VOW_ADJUSTMENT_DATE <= gb:
         # The historical exclusion has no bill IDs. Credit the net tagged sales
         # on that date towards the approved amount before applying its balance.
@@ -253,7 +297,7 @@ def is_vow_service(name):
     return key in VOW_SERVICE_KEYS
 
 
-def exclude_vow_invoices(records, flags):
+def exclude_vow_invoices(records, flags, *, excluded_bills=None):
     """Exclude known trial invoices and later Vetbuddy VOW invoices."""
     triggers = {}
     for row in records:
@@ -266,6 +310,8 @@ def exclude_vow_invoices(records, flags):
             if not text(row['bill']):
                 raise ValueError('VOW service has no invoice number; cannot safely exclude its invoice.')
             triggers.setdefault(key, set()).add('2 November VOW invoice reconciliation' if historical_invoice else text(row['name']))
+    if excluded_bills is not None:
+        excluded_bills.update(triggers)
     if not triggers:
         return records
     kept, excluded = [], {key: [] for key in triggers}
