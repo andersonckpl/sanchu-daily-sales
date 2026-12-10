@@ -25,7 +25,7 @@ CLINIC = re.compile(r"Sanchu Animal Hospital - Coimbatore\s*\(Division of CKR Re
 
 def authorized(now):
     local = now.astimezone(IST)
-    return START <= local.date() <= END and time(9, 5) <= local.time() < time(10)
+    return START <= local.date() <= END and local.time() >= time(9, 5)
 
 
 def delivery_tag(day):
