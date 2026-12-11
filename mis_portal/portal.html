@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+  <title>Sanchu | MIS Q&amp;A</title>
+  <style>/* PORTAL_CSS */</style>
+</head>
+<body>
+  <header class="top">
+    <div class="shell top-inner">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">S</span>Sanchu <span class="brand-secondary">Animal Hospital</span></div>
+      <span class="access">Internal MIS</span>
+    </div>
+  </header>
+  <main class="shell">
+    <section class="intro">
+      <div><h1>MIS Q&amp;A</h1><p>Ask about sales, services, and doctor ABV across Madurai and Coimbatore.</p></div>
+      <div class="coverage"><span id="coverageHeadline"></span><small id="coverageDates"></small></div>
+    </section>
+    <div class="workspace">
+      <section class="card controls">
+        <h2>Ask a question</h2>
+        <form id="questionForm">
+          <label for="question">Question</label>
+          <div class="question-row"><input id="question" placeholder="Top 10 services in Coimbatore" maxlength="300"><button type="submit">Ask</button></div>
+        </form>
+        <div class="examples" aria-label="Example questions">
+          <button type="button" data-question="Top 10 services in Coimbatore">Top services</button>
+          <button type="button" data-question="Compare doctor ABV">Doctor ABV</button>
+          <button type="button" data-question="Category revenue in Madurai">Category revenue</button>
+          <button type="button" data-question="Net sales and COGS for both units">Sales and COGS</button>
+        </div>
+        <form id="filterForm">
+          <label for="metric">Analysis</label>
+          <select id="metric">
+            <option value="services">Top 10 services</option>
+            <option value="doctor">Compare doctor ABV</option>
+            <option value="categories">Category revenue</option>
+            <option value="finance">GoFrugal sales and COGS</option>
+          </select>
+          <label for="unit">Unit</label>
+          <select id="unit"></select>
+          <div class="dates"><label>From<input type="date" id="start" required></label><label>Through<input type="date" id="end" required></label></div>
+          <div id="doctorFilters" hidden>
+            <label for="doctorA">Doctor A</label><select id="doctorA"></select>
+            <label for="doctorB">Doctor B <span class="optional">(optional)</span></label><select id="doctorB"></select>
+            <label for="unitB">Comparison unit</label><select id="unitB"></select>
+            <div class="dates"><label>Compare from<input type="date" id="startB"></label><label>Compare through<input type="date" id="endB"></label></div>
+          </div>
+          <button type="submit" class="apply">Run analysis</button>
+        </form>
+      </section>
+      <section class="card results" id="results" aria-live="polite"></section>
+    </div>
+    <footer>All dates use IST. Financial and clinical data come from separate source reports.</footer>
+  </main>
+  <script type="application/json" id="portal-data">PORTAL_DATA</script>
+  <script>// PORTAL_JS</script>
+</body>
+</html>
