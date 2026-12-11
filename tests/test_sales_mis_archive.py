@@ -34,7 +34,7 @@ class SalesMisArchiveTests(TestCase):
             folder = root / "2026/12"
             folder.mkdir(parents=True)
             path = folder / "2026-12-09_2026-12-10.fernet"
-            path.with_suffix(".age").write_bytes(b"source placeholder")
+            path.with_suffix(".vet.age").write_bytes(b"source placeholder")
             path.write_bytes(mis.index_cipher().encrypt(json.dumps({"doctor_days": [
                 ["2026-12-09", "Madurai", "Dr Example", 300, 2],
                 ["2026-12-10", "Madurai", "Dr Example", 600, 1],
@@ -45,6 +45,7 @@ class SalesMisArchiveTests(TestCase):
                 ["2026-12-10", "Madurai", "", "", "Consultation", "Clinical", "", 1, 900, 0, True],
             ]}).encode()))
             a, b = date(2026, 12, 9), date(2026, 12, 10)
+            self.assertEqual(mis.incomplete_retail(root), [(a, b)])
             row = mis.query(root, "Madurai", "example", a, b)
             self.assertEqual((row["net_before_gst"], row["eligible_pet_days"], row["abv"]), (900, 3, 300))
             self.assertEqual(mis.top_services(root, "Madurai", a, b), [
