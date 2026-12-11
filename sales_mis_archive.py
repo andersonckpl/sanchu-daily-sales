@@ -143,7 +143,7 @@ def retail_exports(root, first, last):
     with sales_subset.open("w", encoding="utf-8-sig", newline="") as handle:
         csv.writer(handle).writerows(rows[:header + 1] + selected_rows(rows, rows[header].index("Outlet Name"), header + 1))
 
-    from sales_mis_finance import reconcile, write_summary
+    from sales_mis_finance import is_vow_wastage, reconcile, write_summary
 
     reports = {}
     files = {sales_subset.name: sales_subset}
@@ -191,7 +191,7 @@ def retail_exports(root, first, last):
                     if report_id == "3218":
                         from daily_sales_rules import canonical
                         rows += [row for row in report[3]
-                                 if "vetonwheel" in canonical(row[outlet_column])
+                                 if is_vow_wastage(row[outlet_column])
                                  and any(canonical(unit) in canonical(row[outlet_column]) for unit in UNITS)]
                     writer.writerows([row[i] for i in report[2].values()] for row in rows)
                 files[subset.name] = subset
