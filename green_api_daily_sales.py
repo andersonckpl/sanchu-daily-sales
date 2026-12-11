@@ -14,8 +14,8 @@ from urllib.request import Request, urlopen
 
 import github_scorecard as scorecard
 from cloud_delivery_policy import (
-    PILOT_DATE, PILOT_TAG, REVIEW_DELIVERY_TIME, india_now, manual_recovery_open, morning_window_open,
-    pilot_verified, send_allowed,
+    PILOT_DATE, PILOT_TAG, REVIEW_DELIVERY_TIME, SALES_DELIVERY_TIME, india_now, manual_recovery_open, morning_window_open,
+    pilot_verified, sales_preparation_allowed, send_allowed,
 )
 
 PHONE_PATTERN = r'[1-9][0-9]{7,14}'
@@ -148,7 +148,12 @@ def main(*, review=False):
         current = india_now()
         return current.date() == delivery_day and policy(current, delivered)
 
-    if not policy(now, delivered):
+    def can_prepare():
+        current = india_now()
+        return current.date() == delivery_day and sales_preparation_allowed(current, delivered)
+
+    preparation_allowed = review_allowed if review else sales_preparation_allowed
+    if not preparation_allowed(now, delivered):
         print('Outside the authorized delivery window.')
         return
     commit = setting('GITHUB_SHA', r'[a-f0-9]{40}')
@@ -160,12 +165,15 @@ def main(*, review=False):
     numbers = daily_sales_recipients(is_pilot=is_pilot)
     report_day = delivery_day - timedelta(days=1)
 
-    deadline = monotonic() + 8 * 60
+    due = now.replace(hour=SALES_DELIVERY_TIME.hour, minute=SALES_DELIVERY_TIME.minute,
+                      second=0, microsecond=0)
+    preparation_seconds = 0 if review else max(0, (due - now).total_seconds())
+    deadline = monotonic() + preparation_seconds + 8 * 60
     while True:
         bundle = scorecard.download(delivery_day, token, review=review)
         if bundle is not None:
             break
-        if monotonic() >= deadline or not can_deliver():
+        if monotonic() >= deadline or not (can_deliver() if review else can_prepare()):
             raise DeliveryHold('The validated scorecard did not become available.')
         print('Waiting for the validated scorecard.', flush=True)
         sleep(30)
@@ -174,6 +182,10 @@ def main(*, review=False):
     state = green_request(f'{api}/waInstance{instance}/getStateInstance/{credential}')
     if state.get('stateInstance') != 'authorized':
         raise DeliveryHold('Green API instance is not authorized.')
+    if not review and preparation_seconds:
+        print('Scorecard ready. Holding for the 09:00 IST send.', flush=True)
+        while (remaining := (due - india_now()).total_seconds()) > 0:
+            sleep(remaining)
     with TemporaryDirectory() as folder:
         path = Path(folder) / scorecard.image_filename(report_day, review=review)
         path.write_bytes(image)
