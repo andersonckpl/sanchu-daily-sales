@@ -2,23 +2,28 @@ name: Daily Sales WhatsApp (Green API)
 
 on:
   schedule:
-    - cron: '2 2 * * *' # 07:32 IST first attempt.
-    - cron: '13 3 * * *' # 08:43 IST backup.
+    - cron: '13 3 * * *' # 08:43 IST: get a runner and load the validated image.
+    - cron: '34 3 * * *' # 09:04 IST: backup if the first run could not send.
   workflow_dispatch:
+    inputs:
+      operation:
+        description: Deliver at or after 09:00 IST or verify the image without sending
+        type: choice
+        options: [deliver, verify]
+        default: deliver
 
 permissions:
   actions: read
   contents: write
 
-concurrency:
-  group: green-api-daily-sales
-  cancel-in-progress: false
-
 jobs:
   deliver:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.operation == 'deliver')
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 35
+    concurrency:
+      group: green-api-daily-sales
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
         with:
@@ -33,15 +38,15 @@ jobs:
           python3 - <<'PY'
           import os
           import re
-          from cloud_delivery_policy import PILOT_DATE, india_now, pilot_verified, send_allowed
+          from cloud_delivery_policy import PILOT_DATE, india_now, pilot_verified, sales_preparation_allowed
 
           now = india_now()
           cron = os.environ['TRIGGER_CRON']
           correct_trigger = (not cron or
                              (now.date() == PILOT_DATE and cron == '40 4 20 11 *') or
-                             (now.date() > PILOT_DATE and cron in {'2 2 * * *', '13 3 * * *'}))
+                             (now.date() > PILOT_DATE and cron in {'13 3 * * *', '34 3 * * *'}))
           delivered = correct_trigger and now.date() > PILOT_DATE and pilot_verified(os.environ['GH_TOKEN'])
-          active = correct_trigger and send_allowed(now, delivered)
+          active = correct_trigger and sales_preparation_allowed(now, delivered)
           recipient_set = bool(re.fullmatch(r'[1-9][0-9]{7,14}', os.environ['GREEN_API_RECIPIENT_NUMBER'].strip()))
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
               print('send=' + str(active and recipient_set).lower(), file=output)
@@ -68,3 +73,34 @@ jobs:
           GREEN_API_RECIPIENT_NUMBER: ${{ secrets.GREEN_API_RECIPIENT_NUMBER }}
           GREEN_API_ADDITIONAL_NUMBERS: ${{ secrets.GREEN_API_ADDITIONAL_NUMBERS }}
         run: python cloud_delivery_policy.py python green_api_daily_sales.py
+
+  verify:
+    if: github.ref == 'refs/heads/main' && inputs.operation == 'verify'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate the current scorecard without sending to WhatsApp
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -m pip install --disable-pip-version-check 'Pillow==11.3.0'
+          python3 - <<'PY'
+          import os
+          from datetime import timedelta
+
+          from cloud_delivery_policy import india_now
+          from github_scorecard import download
+
+          today = india_now().date()
+          bundle = download(today, os.environ['GH_TOKEN'])
+          if bundle is None:
+              raise SystemExit('There is no validated scorecard for the prior day.')
+          _, _, provenance = bundle
+          print(f"Ready: report for {today - timedelta(days=1)} from Actions run {provenance['github_run_id']}.")
+          PY

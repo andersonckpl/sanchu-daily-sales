@@ -108,8 +108,8 @@ class DailyReviewTests(unittest.TestCase):
         self.assertFalse(sender.review_allowed(due, False))
         self.assertFalse(sender.review_allowed(due.replace(hour=10, minute=0), True))
         self.assertTrue(sender.review_allowed(due.replace(hour=9, minute=59), True))
-        self.assertFalse(sender.send_allowed(due.replace(hour=7, minute=31), True))
-        self.assertTrue(sender.send_allowed(due.replace(hour=7, minute=32), True))
+        self.assertFalse(sender.send_allowed(due.replace(hour=8, minute=59), True))
+        self.assertTrue(sender.send_allowed(due.replace(hour=9, minute=0), True))
         self.assertFalse(sender.send_allowed(due.replace(hour=10, minute=0), True))
         config = dict(GH_TOKEN='test', GITHUB_SHA='a' * 40, GREEN_API_TOKEN='test',
                       GREEN_API_URL='https://api.green-api.com', GREEN_API_MEDIA_URL='https://media.green-api.com',
@@ -126,6 +126,40 @@ class DailyReviewTests(unittest.TestCase):
         self.assertTrue(all(call.args[2].startswith('daily-review-whatsapp-attempt-') for call in create.call_args_list))
         self.assertEqual(request.call_count, 2)
         self.assertIn('chatId=10000000000@c.us', request.call_args.args[1])
+
+
+    def test_sales_preloads_verified_image_and_waits_before_claiming_delivery(self):
+        early = datetime(2026, 12, 11, 8, 45, tzinfo=IST)
+        due = early.replace(hour=9, minute=0)
+        self.assertFalse(sender.sales_preparation_allowed(early.replace(minute=39), True))
+        self.assertFalse(sender.sales_preparation_allowed(early, False))
+        self.assertTrue(sender.sales_preparation_allowed(early, True))
+        self.assertFalse(sender.send_allowed(early, True))
+        current = [early]
+        config = dict(GH_TOKEN='test', GITHUB_SHA='a' * 40, GREEN_API_TOKEN='test',
+                      GREEN_API_URL='https://api.green-api.com', GREEN_API_MEDIA_URL='https://media.green-api.com',
+                      GREEN_API_INSTANCE_ID='1', GREEN_API_RECIPIENT_NUMBER='10000000000',
+                      GREEN_API_ADDITIONAL_NUMBERS='20000000000')
+
+        def advance(seconds):
+            assert seconds == 900
+            download.assert_called_once()
+            claim.assert_not_called()
+            self.assertEqual(request.call_count, 1)
+            current[0] = due
+
+        with patch.dict(os.environ, config, clear=True), patch.object(sender, 'pilot_verified', return_value=True), \
+             patch.object(sender, 'india_now', side_effect=lambda: current[0]), \
+             patch.object(sender, 'sleep', side_effect=advance) as wait, \
+             patch.object(sender.scorecard, 'download', return_value=(b'dummy', {}, {'github_run_id': 42})) as download, \
+             patch.object(sender, 'claim_delivery', return_value=True) as claim, \
+             patch.object(sender, 'green_request', side_effect=[
+                 {'stateInstance': 'authorized'}, {'idMessage': '1'}, {'idMessage': '2'}
+             ]) as request:
+            sender.main()
+        wait.assert_called_once_with(900)
+        self.assertEqual(claim.call_count, 2)
+        self.assertEqual(request.call_count, 3)
 
 
 if __name__ == '__main__':

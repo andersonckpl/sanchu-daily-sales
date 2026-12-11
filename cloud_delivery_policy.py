@@ -10,7 +10,8 @@ from zoneinfo import ZoneInfo
 PILOT_DATE = date(2026, 11, 20)
 PILOT_TAG = 'daily-sales-whatsapp-pilot-delivered-2026-11-20'
 PILOT_TIME = time(10, 10)
-SALES_DELIVERY_TIME = time(7, 32)
+SALES_PREPARATION_TIME = time(8, 40)
+SALES_DELIVERY_TIME = time(9)
 REVIEW_DELIVERY_TIME = time(7, 44)
 MORNING_START = time(3)
 MORNING_END = time(10)
@@ -47,6 +48,13 @@ def send_allowed(now, pilot_delivered):
         return now.time() >= PILOT_TIME
     return (now.date() > PILOT_DATE and pilot_delivered and morning_window_open(now)
             and now.time() >= SALES_DELIVERY_TIME)
+
+
+def sales_preparation_allowed(now, pilot_delivered):
+    local = now.astimezone(IST)
+    return (send_allowed(local, pilot_delivered)
+            or (local.date() > PILOT_DATE and pilot_delivered
+                and SALES_PREPARATION_TIME <= local.time() < SALES_DELIVERY_TIME))
 
 
 def pilot_verified(token, tag=PILOT_TAG):
