@@ -1,0 +1,335 @@
+"""Collect dated exports and an encrypted doctor index for the private MIS."""
+import argparse
+import csv
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+from base64 import urlsafe_b64encode
+from collections import defaultdict
+from contextlib import redirect_stdout
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import patch
+from zipfile import ZIP_DEFLATED, ZipFile
+from zoneinfo import ZoneInfo
+
+from cryptography.fernet import Fernet
+
+IST = ZoneInfo("Asia/Kolkata")
+DAY = timedelta(days=1)
+UNITS = {"Madurai": "Sanchu Madurai", "Coimbatore": "Sanchu Coimbatore"}
+
+
+def days(first, last):
+    return (first + timedelta(days=i) for i in range((last - first).days + 1))
+
+
+def plan(last, covered):
+    fiscal = date(last.year - (last.month < 4), 4, 1)
+    missing = [day for day in days(fiscal, last) if day not in covered and day != last]
+    if last not in covered:
+        yield last, last
+    while missing:
+        first = end = missing.pop(0)
+        while missing and missing[0] == end + DAY and missing[0].month == first.month and (end-first).days < 27:
+            end = missing.pop(0)
+        yield first, end
+
+
+def coverage(archive):
+    seen = set()
+    for index in archive.glob("*/*/*.fernet"):
+        if not index.with_suffix(".age").is_file():
+            raise ValueError("Archive interval lacks its encrypted exports.")
+        first, last = map(date.fromisoformat, index.stem.split("_"))
+        span = set(days(first, last))
+        if seen.intersection(span):
+            raise ValueError("Archive intervals overlap.")
+        seen.update(span)
+    return seen
+
+
+def index_cipher():
+    from hmac import digest
+
+    master = os.environ["SANCHU_CLOUD_MASTER_KEY"].strip().encode("ascii")
+    Fernet(master)  # Validate the existing secret before deriving an independent key.
+    return Fernet(urlsafe_b64encode(digest(master, b"sales-mis-doctor-index-v1", "sha256")))
+
+
+def browser_paths(module, folder):
+    module.ROOT = folder
+    module.PRIVATE = folder / "profile"
+    module.OUT = folder / "exports"
+    module.AUTH_SUBMITTED = False
+    (module.PRIVATE / "chrome-profile").mkdir(parents=True, mode=0o700)
+
+
+def vet_exports(root, first, last):
+    import vetbuddy_download as vb
+    from coimbatore_sales_pilot import CLINIC
+
+    configure = vb.configure
+    madurai = vb.CLINIC
+
+    def coimbatore(page, start, end):
+        labels = page.locator("select[name=selclinic] option").all_text_contents()
+        matches = [label for item in labels if CLINIC.fullmatch(label := " ".join(item.split()))]
+        if len(matches) != 1:
+            raise ValueError("Coimbatore clinic selection is ambiguous.")
+        vb.CLINIC = matches[0]
+        configure(page, start, end)
+
+    args = SimpleNamespace(headless=True, login=False, refresh=True, test_relogin=False, diagnose=False)
+    locations = {}
+    for unit in UNITS:
+        browser_paths(vb, root / unit)
+        with patch.object(vb, "CLINIC", madurai), patch.object(
+            vb, "configure", coimbatore if unit == "Coimbatore" else configure
+        ):
+            vb.run(args, [(first, last)])
+        source = vb.OUT / f"Vetbuddy_Madurai_{first}_to_{last}.xls"
+        if not source.is_file():
+            raise ValueError("VetBuddy export is missing.")
+        locations[f"VetBuddy_{unit}.xls"] = source
+    return locations
+
+
+def selected_rows(rows, column, start=0):
+    from daily_sales_rules import canonical
+
+    allowed = {canonical(name) for name in UNITS.values()}
+    return [row for row in rows[start:] if len(row) > column and canonical(row[column]) in allowed]
+
+
+def retail_exports(root, first, last):
+    import closing_stock_download as stock
+    import closing_stock_validation as validation
+    import gofrugal_download as gf
+    from cloud_credentials import browser_options
+    from playwright.sync_api import sync_playwright
+
+    browser_paths(gf, root / "GoFrugal")
+    args = SimpleNamespace(headless=True, login=False, refresh=True, test_relogin=False, diagnose=False)
+    gf.run(args, first, last)
+    manifest = json.loads((gf.OUT / f"GoFrugal_3123_{first}_to_{last}.json").read_text())
+    filename = manifest["file_name"]
+    if Path(filename).name != filename:
+        raise ValueError("Unexpected GoFrugal sales filename.")
+    sales = gf.OUT / filename
+    if hashlib.sha256(sales.read_bytes()).hexdigest() != manifest["sha256"]:
+        raise ValueError("GoFrugal sales checksum differs.")
+    for encoding in ("utf-8-sig", "cp1252"):
+        try:
+            with sales.open(encoding=encoding, newline="") as handle:
+                rows = list(csv.reader(handle))
+            break
+        except UnicodeDecodeError:
+            continue
+    header = next(i for i, row in enumerate(rows[:12]) if "Outlet Name" in row)
+    sales_subset = root / "GoFrugal_3123_Sales.csv"
+    with sales_subset.open("w", encoding="utf-8-sig", newline="") as handle:
+        csv.writer(handle).writerows(rows[:header + 1] + selected_rows(rows, rows[header].index("Outlet Name"), header + 1))
+
+    # Reuse the existing Home search, calendar helpers and native XLS exporter.
+    returned = root / "3126_Sales_Return.xls"
+    with sync_playwright() as browser:
+        context = browser.chromium.launch_persistent_context(
+            str(gf.PRIVATE / "chrome-profile"), channel="chrome", headless=False,
+            accept_downloads=True, **browser_options()
+        )
+        try:
+            gf.AUTH_SUBMITTED = False
+            tab = context.new_page()
+            frame = stock.open_report(gf, context, tab, "3126")
+            stock.date_field(frame).click(timeout=10000)
+            frame.locator("select.dropDown:visible").nth(1).wait_for(timeout=10000)
+            enable = frame.get_by_text("Enable From Date", exact=True)
+            if enable.is_visible():
+                enable.click(timeout=7000)
+            frame.locator("select.dropDown:visible").nth(3).wait_for(timeout=10000)
+            gf.select_calendar_range(frame, first, last)
+            apply = stock.calendar_apply(frame)
+            if apply.is_visible():
+                apply.click(timeout=7000)
+            stock.confirm_dates(frame, first, last)
+            stock.select_all_shops(gf, frame, "3126")
+            budget = gf.ExportBudget(300)
+            gf.apply_and_wait(frame, budget)
+            stock.export(gf, frame, returned, budget)
+        finally:
+            context.close()
+    report = validation.read_report(returned.name, returned.read_bytes())
+    period = rf"\bfrom\s+{first:%d-%m-%Y}\s+(?:to\s+)?{last:%d-%m-%Y}\b"
+    if "All Shop Name" not in report[1] or not re.search(period, report[1], re.I):
+        raise ValueError("GoFrugal returns export dates or shop scope differ.")
+    columns = validation.columns(report, (validation.SHOP, "Return Value(WOT)"))
+    subset = root / "GoFrugal_3126_Sales_Return.csv"
+    with subset.open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow([report[1], "Outlets retained: Madurai and Coimbatore"])
+        writer.writerow(list(report[2]))
+        for row in selected_rows(report[3], columns[validation.SHOP]):
+            writer.writerow([row[i] for i in report[2].values()])
+    return {sales_subset.name: sales_subset, subset.name: subset}
+
+
+def doctor_index(files, first, last, roles):
+    import daily_sales_rules as rules
+
+    out = []
+    for unit in UNITS:
+        rows = rules.excel_rows(files[f"VetBuddy_{unit}.xls"])
+        header = next(i for i, row in enumerate(rows[:12]) if "Invoice #" in row)
+        required = {"Date", "Invoice #", "Client ID", "Patient", "Doctor", "Services and Goods",
+                    "Qty", "Net Sales", "Net Return", "Plan Category", "Plan SubCategory"}
+        if not required.issubset(rows[header]):
+            raise ValueError("VetBuddy doctor index fields are missing.")
+        records = []
+        for i, values in enumerate(rows[header + 1:], header + 2):
+            source = dict(zip(rows[header], values))
+            serial = source.get("Sr No.", source.get("Sr No"))
+            if not re.fullmatch(r"[1-9][0-9]*", rules.text(serial)):
+                continue
+            if not rules.text(source["Invoice #"]) or not source["Date"]:
+                raise ValueError("VetBuddy transaction is missing an invoice or date.")
+            day = rules.report_date(source["Date"])
+            if not first <= day <= last:
+                raise ValueError("VetBuddy date is outside the index interval.")
+            name = rules.text(source["Doctor"])
+            display, role = roles.get(name, (name, "Doctor" if re.match(r"^Dr\.?\s", name, re.I) else "Staff"))
+            records.append({
+                "source": "Vetbuddy", "row": i, "date": day, "bill": rules.text(source["Invoice #"]),
+                "raw_client": rules.text(source["Client ID"]), "patient": rules.text(source["Patient"]),
+                "name": rules.text(source["Services and Goods"]), "visit": rules.amount(source["Qty"]) > 0,
+                "doctor": display, "role": role, "sales": rules.amount(source["Net Sales"]),
+                "returns": rules.amount(source["Net Return"]),
+                "category": rules.service_group(source["Plan Category"], source["Plan SubCategory"]),
+            })
+        if unit == "Madurai":
+            included = rules.exclude_vow_invoices(records, [])
+        else:
+            vow = {(row["date"], row["bill"]) for row in records if rules.is_vow_service(row["name"])}
+            included = [row for row in records if (row["date"], row["bill"]) not in vow]
+        groups = defaultdict(list)
+        for row in included:
+            if row["role"] == "Doctor":
+                row["revenue"] = row["sales"] - row["returns"]
+                row["appointment_eligible"] = rules.appointment_rule(row)[0]
+                groups[row["date"], row["doctor"]].append(row)
+        for (day, doctor), lines in sorted(groups.items()):
+            out.append([day.isoformat(), unit, doctor, rules.total(lines), rules.visits(lines)])
+    return out
+
+
+def publish(archive, first, last):
+    import daily_sales_rules as rules
+    from cloud_master_config import decrypt_bundle
+
+    name = f"{first}_{last}"
+    folder = archive / f"{first.year:04}" / f"{first.month:02}"
+    recipient = os.environ["MADURAI_REPORTS_AGE_RECIPIENT"]
+    if not re.fullmatch(r"age1[acdefghjklmnpqrstuvwxyz023456789]{58}", recipient):
+        raise ValueError("The established reports encryption recipient is missing.")
+    cipher = index_cipher()
+    with TemporaryDirectory(prefix="sales-mis-") as temp, open(os.devnull, "w") as quiet:
+        root = Path(temp)
+        decrypt_bundle(Path(__file__).parent / "encrypted/cloud-masters.fernet",
+                       os.environ["SANCHU_CLOUD_MASTER_KEY"], root)
+        # Source rows, customer data and credentials never enter the job log.
+        with redirect_stdout(quiet):
+            try:
+                vet = vet_exports(root, first, last)
+            except Exception as exc:
+                raise ValueError(f"VetBuddy export failed ({type(exc).__name__}).") from None
+            try:
+                retail = retail_exports(root, first, last)
+            except Exception as exc:
+                raise ValueError(f"GoFrugal sales or returns export failed ({type(exc).__name__}).") from None
+            index = doctor_index(vet, first, last, rules.roles_file(root / "Masters/doctor_master.csv"))
+        payload = root / "raw.zip"
+        with ZipFile(payload, "w", ZIP_DEFLATED) as bundle:
+            for label, path in (vet | retail).items():
+                bundle.write(path, label)
+        encrypted = root / (name + ".age")
+        subprocess.run(["age", "-r", recipient, "-o", str(encrypted), str(payload)], check=True)
+        token = cipher.encrypt(json.dumps(index, ensure_ascii=False).encode())
+        if encrypted.stat().st_size >= 90_000_000 or len(token) >= 90_000_000:
+            raise ValueError("Encrypted interval exceeds the archive file size limit.")
+        folder.mkdir(parents=True, exist_ok=True)
+        paths = [folder / encrypted.name, folder / (name + ".fernet")]
+        shutil.copyfile(encrypted, paths[0])
+        paths[1].write_bytes(token)
+    subprocess.run(["git", "add", "--", *(str(path.relative_to(archive)) for path in paths)], cwd=archive, check=True)
+    subprocess.run(["git", "commit", "-m", f"Archive verified sales and returns {name}"], cwd=archive, check=True)
+    subprocess.run(["git", "push", "origin", "HEAD:refs/heads/sales-mis-data"], cwd=archive, check=True)
+
+
+def query(archive, unit, doctor, first, last):
+    if unit not in UNITS or not doctor:
+        raise ValueError("Provide a unit and a doctor name.")
+    if first > last or not set(days(first, last)).issubset(coverage(archive)):
+        raise ValueError("The requested interval is not fully archived.")
+    cipher = index_cipher()
+    candidates = defaultdict(list)
+    for index in archive.glob("*/*/*.fernet"):
+        lo, hi = map(date.fromisoformat, index.stem.split("_"))
+        if hi < first or lo > last:
+            continue
+        for day, site, name, revenue, pets in json.loads(cipher.decrypt(index.read_bytes())):
+            if site == unit and first.isoformat() <= day <= last.isoformat() and doctor.casefold() in name.casefold():
+                candidates[name].append((revenue, pets))
+    if len(candidates) != 1:
+        raise ValueError("Doctor search needs one unique match. Refine the name or check the period.")
+    name, values = next(iter(candidates.items()))
+    revenue = round(sum(r for r, _ in values), 2)
+    pets = sum(p for _, p in values)
+    return {"doctor": name, "unit": unit, "from": str(first), "to": str(last),
+            "net_before_gst": revenue, "eligible_pet_days": pets,
+            "abv": round(revenue / pets, 2) if pets else None}
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("archive", type=Path)
+    parser.add_argument("--batch", type=int, default=3)
+    parser.add_argument("--compare", action="store_true")
+    args = parser.parse_args()
+    archive = args.archive.resolve()
+    if args.compare:
+        result = []
+        for suffix in ("A", "B"):
+            result.append(query(archive, os.environ["UNIT_" + suffix],
+                os.environ["DOCTOR_" + suffix].strip(), date.fromisoformat(os.environ["START_" + suffix]),
+                date.fromisoformat(os.environ["END_" + suffix])))
+        a, b = (item["abv"] for item in result)
+        print("SALES_MIS_RESULT " + json.dumps({
+            "compared": result, "abv_change_b_minus_a": round(b-a, 2) if a is not None and b is not None else None
+        }, ensure_ascii=False))
+        return
+    if not 1 <= args.batch <= 16:
+        raise ValueError("Batch must be between 1 and 16.")
+    os.umask(0o077)
+    last = datetime.now(IST).date() - DAY
+    failed = False
+    for first, end in list(plan(last, coverage(archive)))[:args.batch]:
+        print(f"Archiving {first} through {end}.", flush=True)
+        try:
+            publish(archive, first, end)
+        except ValueError as exc:
+            # Only the fixed, data-free export errors above may be logged.
+            message = str(exc)
+            print(message if message.startswith(("VetBuddy export failed (", "GoFrugal sales or returns export failed ("))
+                  else "An archive interval did not pass validation.", flush=True)
+            failed = True
+    if failed:
+        raise SystemExit("Some intervals remain pending and will be retried on the next run.")
+
+
+if __name__ == "__main__":
+    main()
