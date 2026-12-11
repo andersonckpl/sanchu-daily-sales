@@ -276,13 +276,15 @@ def vet_index(files, first, last, roles):
                 raise ValueError("VetBuddy date is outside the index interval.")
             name = rules.text(source["Doctor"])
             display, role = roles.get(name, (name, "Doctor" if re.match(r"^Dr\.?\s", name, re.I) else "Staff"))
+            sales = rules.amount(source["Net Sales"])
+            returns = rules.amount(source["Net Return"])
             records.append({
                 "source": "Vetbuddy", "row": i, "date": day, "bill": rules.text(source["Invoice #"]),
                 "raw_client": rules.text(source["Client ID"]), "patient": rules.text(source["Patient"]),
                 "name": rules.text(source["Services and Goods"]), "visit": rules.amount(source["Qty"]) > 0,
                 "qty": rules.amount(source["Qty"]), "subcategory": rules.text(source["Plan SubCategory"]),
-                "doctor": display, "role": role, "sales": rules.amount(source["Net Sales"]),
-                "returns": rules.amount(source["Net Return"]),
+                "doctor": display, "role": role, "sales": sales,
+                "returns": returns, "revenue": sales - returns,
                 "category": rules.service_group(source["Plan Category"], source["Plan SubCategory"]),
             })
         if unit == "Madurai":
@@ -292,7 +294,6 @@ def vet_index(files, first, last, roles):
             vow = {(row["date"], row["bill"]) for row in records if rules.is_vow_service(row["name"])}
         groups = defaultdict(list)
         for row in records:
-            row["revenue"] = row["sales"] - row["returns"]
             row["appointment_eligible"] = rules.appointment_rule(row)[0]
             is_vow = (row["date"], row["bill"]) in vow
             if row["role"] == "Doctor" and not is_vow:
@@ -354,7 +355,10 @@ def publish(archive, first, last):
                     vet_files = vet_exports(root, first, last)
                 except Exception as exc:
                     raise ValueError(f"VetBuddy export failed ({type(exc).__name__}).") from None
-                index = vet_index(vet_files, first, last, rules.roles_file(root / "Masters/doctor_master.csv"))
+                try:
+                    index = vet_index(vet_files, first, last, rules.roles_file(root / "Masters/doctor_master.csv"))
+                except (KeyError, ValueError, StopIteration) as exc:
+                    raise ValueError(f"VetBuddy index validation failed ({type(exc).__name__}).") from None
             token = index_cipher().encrypt(json.dumps(index, ensure_ascii=False).encode())
             if len(token) >= 90_000_000:
                 raise ValueError("Encrypted index exceeds the archive file size limit.")
@@ -485,7 +489,8 @@ def main():
         except ValueError as exc:
             # Only the fixed, data-free export errors above may be logged.
             message = str(exc)
-            print(message if message.startswith(("VetBuddy export failed (", "GoFrugal 3123 export failed",
+            print(message if message.startswith(("VetBuddy export failed (", "VetBuddy index validation failed (",
+                                                 "GoFrugal 3123 export failed",
                                                  "GoFrugal 3126 export failed", "GoFrugal 3218 export failed",
                                                  "GoFrugal 13033 export failed", "GoFrugal export validation failed"))
                   else "An archive interval did not pass validation.", flush=True)
