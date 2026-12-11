@@ -6,6 +6,8 @@ on:
     paths:
       - '.github/workflows/cloud-preflight.yml'
       - 'cloud_preflight.py'
+      - 'prepared_whatsapp.py'
+      - 'tests/test_prepared_whatsapp.py'
 
 permissions:
   contents: read
@@ -26,7 +28,7 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install project dependencies
-        run: python -m pip install --disable-pip-version-check -r requirements.txt
+        run: python -m pip install --disable-pip-version-check -r requirements-cloud.txt
       - name: Run existing code checks
         run: python -m unittest discover -s tests -v
       - name: Install Chrome and Linux browser dependencies
