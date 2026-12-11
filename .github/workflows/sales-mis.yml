@@ -120,6 +120,8 @@ jobs:
           SANCHU_CLOUD_DOWNLOAD_TEST: '1'
           GOFRUGAL_USERNAME: ${{ secrets.GOFRUGAL_USERNAME }}
           GOFRUGAL_PASSWORD: ${{ secrets.GOFRUGAL_PASSWORD }}
+          VETBUDDY_USERNAME: ${{ secrets.VETBUDDY_USERNAME }}
+          VETBUDDY_PASSWORD: ${{ secrets.VETBUDDY_PASSWORD }}
           START_A: ${{ inputs.start_a }}
           END_A: ${{ inputs.end_a }}
         run: |
