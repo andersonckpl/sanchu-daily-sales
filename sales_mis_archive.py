@@ -143,54 +143,64 @@ def retail_exports(root, first, last):
     with sales_subset.open("w", encoding="utf-8-sig", newline="") as handle:
         csv.writer(handle).writerows(rows[:header + 1] + selected_rows(rows, rows[header].index("Outlet Name"), header + 1))
 
-    # Reuse the existing Home search, calendar helpers and native XLS exporter.
-    returned = root / "3126_Sales_Return.xls"
-    stage = "browser launch"
+    from sales_mis_finance import reconcile, write_summary
+
+    reports = {}
+    files = {sales_subset.name: sales_subset}
     with sync_playwright() as browser:
         context = browser.chromium.launch_persistent_context(
             str(gf.PRIVATE / "chrome-profile"), channel="chrome", headless=False,
             accept_downloads=True, **browser_options()
         )
         try:
-            gf.AUTH_SUBMITTED = False
             tab = context.new_page()
-            stage = "opening report"
-            frame = stock.open_report(gf, context, tab, "3126")
-            stage = "applying date range"
-            stock.date_field(frame).click(timeout=10000)
-            frame.locator("select.dropDown:visible").nth(1).wait_for(timeout=10000)
-            enable = frame.get_by_text("Enable From Date", exact=True)
-            if enable.is_visible():
-                enable.click(timeout=7000)
-            frame.locator("select.dropDown:visible").nth(3).wait_for(timeout=10000)
-            gf.select_calendar_range(frame, first, last)
-            apply = stock.calendar_apply(frame)
-            if apply.is_visible():
-                apply.click(timeout=7000)
-            stock.confirm_dates(frame, first, last)
-            stage = "applying shop filters"
-            stock.select_all_shops(gf, frame, "3126")
-            budget = gf.ExportBudget(300)
-            gf.apply_and_wait(frame, budget)
-            stage = "downloading XLS"
-            stock.export(gf, frame, returned, budget)
-        except Exception as exc:
-            raise ValueError(f"GoFrugal 3126 export failed during {stage} ({type(exc).__name__}).") from None
+            for report_id in ("3126", "3218", "13033"):
+                stage = "opening report"
+                target = root / f"{report_id}_source.xls"
+                try:
+                    gf.AUTH_SUBMITTED = False
+                    frame = stock.open_report(gf, context, tab, report_id)
+                    if report_id != "13033":
+                        stage = "selecting date filters"
+                        stock.select_all_shops(gf, frame, report_id)
+                        stage = "selecting calendar dates"
+                        gf.date_range(frame, first, last)
+                        stage = "loading results"
+                        gf.apply_and_wait(frame, gf.ExportBudget(300))
+                    stage = "downloading XLS"
+                    stock.export(gf, frame, target, gf.ExportBudget(300))
+                    stage = "validating export"
+                    report = validation.read_report(target.name, target.read_bytes())
+                except Exception as exc:
+                    raise ValueError(f"GoFrugal {report_id} export failed during {stage} ({type(exc).__name__}).") from None
+                if report_id != "13033":
+                    period = rf"\bfrom\s+{first:%d-%m-%Y}\s+(?:to\s+)?{last:%d-%m-%Y}\b"
+                    if "All Shop Name" not in report[1] or not re.search(period, report[1], re.I):
+                        raise ValueError(f"GoFrugal {report_id} export failed during period validation (ValueError).")
+                reports[report_id] = report
+                if report_id == "13033":
+                    files[target.name] = target
+                    continue
+                subset = root / f"GoFrugal_{report_id}_source.csv"
+                outlet_column = validation.columns(report, (validation.SHOP,))[validation.SHOP]
+                with subset.open("w", encoding="utf-8-sig", newline="") as handle:
+                    writer = csv.writer(handle)
+                    writer.writerow([report[1], "Outlets retained: Madurai and Coimbatore"])
+                    writer.writerow(list(report[2]))
+                    rows = selected_rows(report[3], outlet_column)
+                    if report_id == "3218":
+                        from daily_sales_rules import canonical
+                        rows += [row for row in report[3]
+                                 if "vetonwheel" in canonical(row[outlet_column])
+                                 and any(canonical(unit) in canonical(row[outlet_column]) for unit in UNITS)]
+                    writer.writerows([row[i] for i in report[2].values()] for row in rows)
+                files[subset.name] = subset
         finally:
             context.close()
-    report = validation.read_report(returned.name, returned.read_bytes())
-    period = rf"\bfrom\s+{first:%d-%m-%Y}\s+(?:to\s+)?{last:%d-%m-%Y}\b"
-    if "All Shop Name" not in report[1] or not re.search(period, report[1], re.I):
-        raise ValueError("GoFrugal returns export dates or shop scope differ.")
-    columns = validation.columns(report, (validation.SHOP, "Return Value(WOT)"))
-    subset = root / "GoFrugal_3126_Sales_Return.csv"
-    with subset.open("w", encoding="utf-8-sig", newline="") as handle:
-        writer = csv.writer(handle)
-        writer.writerow([report[1], "Outlets retained: Madurai and Coimbatore"])
-        writer.writerow(list(report[2]))
-        for row in selected_rows(report[3], columns[validation.SHOP]):
-            writer.writerow([row[i] for i in report[2].values()])
-    return {sales_subset.name: sales_subset, subset.name: subset}
+    summary = reconcile(sales_subset, reports["3126"], reports["3218"], reports["13033"], first, last)
+    summary_path = write_summary(root, summary)
+    files[summary_path.name] = summary_path
+    return files, summary
 
 
 def vet_index(files, first, last, roles):
@@ -312,9 +322,9 @@ def publish(archive, first, last):
         # Source rows, customer data and credentials never enter the job log.
         with redirect_stdout(quiet):
             try:
-                files = retail_exports(root, first, last)
+                files, _ = retail_exports(root, first, last)
             except ValueError as exc:
-                if re.fullmatch(r"GoFrugal 312[36] export failed(?: during [a-z ]+)? \([A-Za-z]+\)\.", str(exc)):
+                if re.fullmatch(r"GoFrugal (?:3123|3126|3218|13033) export failed(?: during [a-z ]+)? \([A-Za-z]+\)\.", str(exc)):
                     raise
                 raise ValueError("GoFrugal export validation failed.") from None
             except Exception as exc:
@@ -372,8 +382,26 @@ def main():
     parser.add_argument("--batch", type=int, default=3)
     parser.add_argument("--compare", action="store_true")
     parser.add_argument("--top-services", action="store_true")
+    parser.add_argument("--verify-retail", action="store_true")
     args = parser.parse_args()
     archive = args.archive.resolve()
+    if args.verify_retail:
+        first, last = (date.fromisoformat(os.environ[name]) for name in ("START_A", "END_A"))
+        if not 0 <= (last - first).days < 28 or last >= datetime.now(IST).date():
+            raise ValueError("Test the latest completed days using a range of at most 28 days.")
+        os.umask(0o077)
+        with TemporaryDirectory(prefix="sales-mis-verify-") as temp, open(os.devnull, "w") as quiet:
+            try:
+                with redirect_stdout(quiet):
+                    _, summary = retail_exports(Path(temp), first, last)
+            except ValueError as exc:
+                if re.fullmatch(r"GoFrugal (?:3123|3126|3218|13033) export failed(?: during [a-z ]+)? \([A-Za-z]+\)\.", str(exc)):
+                    raise SystemExit(str(exc)) from None
+                raise SystemExit("A GoFrugal export failed finance validation.") from None
+            except Exception:
+                raise SystemExit("A GoFrugal export failed finance validation.") from None
+        print("SALES_MIS_FINANCE " + json.dumps(summary, ensure_ascii=False))
+        return
     if args.top_services:
         unit = os.environ["UNIT_A"]
         first, last = (date.fromisoformat(os.environ[name]) for name in ("START_A", "END_A"))
@@ -413,7 +441,8 @@ def main():
             # Only the fixed, data-free export errors above may be logged.
             message = str(exc)
             print(message if message.startswith(("VetBuddy export failed (", "GoFrugal 3123 export failed",
-                                                 "GoFrugal 3126 export failed", "GoFrugal export validation failed"))
+                                                 "GoFrugal 3126 export failed", "GoFrugal 3218 export failed",
+                                                 "GoFrugal 13033 export failed", "GoFrugal export validation failed"))
                   else "An archive interval did not pass validation.", flush=True)
             failed = True
     if failed:
