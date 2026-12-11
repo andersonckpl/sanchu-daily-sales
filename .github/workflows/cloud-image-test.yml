@@ -3,8 +3,7 @@ name: Daily cloud scorecard (no WhatsApp)
 on:
   workflow_dispatch:
   schedule:
-    # 07:07 IST, allowing the scorecard to finish before the 08:00 Mac sync.
-    - cron: '41 1 * * *' # 07:11 IST, after the early data jobs.
+    - cron: '41 0 * * *' # 06:11 IST: leave time to build and validate the prior-day report.
 
 permissions:
   contents: read
