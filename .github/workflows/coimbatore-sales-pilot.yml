@@ -54,7 +54,7 @@ jobs:
         run: |
           umask 077
           export COIMBATORE_DELIVERY_DAY="$(TZ=Asia/Kolkata date +%F)"
-          python cloud_delivery_policy.py python coimbatore_sales_pilot.py prepare
+          python coimbatore_sales_pilot.py prepare
           python prepared_whatsapp.py pack coimbatore-sales --source "$RUNNER_TEMP" --output "$RUNNER_TEMP/prepared.fernet"
           echo "day=$(TZ=Asia/Kolkata date -d yesterday +%F)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -95,4 +95,4 @@ jobs:
           GREEN_API_INSTANCE_ID: ${{ secrets.GREEN_API_INSTANCE_ID }}
           GREEN_API_TOKEN: ${{ secrets.GREEN_API_TOKEN }}
           GREEN_API_TEST_NUMBER: ${{ secrets.GREEN_API_TEST_NUMBER }}
-        run: python cloud_delivery_policy.py python prepared_whatsapp.py "$OPERATION" coimbatore-sales
+        run: python prepared_whatsapp.py "$OPERATION" coimbatore-sales

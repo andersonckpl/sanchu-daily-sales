@@ -63,3 +63,56 @@ class PreparedWhatsAppTests(TestCase):
             self.assertEqual(reports.fetch("coimbatore-runo", day, "fake"), (responses[-1], 1))
         self.assertEqual([x.args[0] for x in request.call_args_list[1:]],
                          ["/actions/runs/2/artifacts", "/actions/runs/1/artifacts", "/actions/artifacts/10/zip"])
+
+    def test_scheduled_coimbatore_sales_uses_valid_bundle_after_10_without_bypassing_claim(self):
+        delivery_day = date(2026, 12, 17)
+        day = date(2026, 12, 16)
+        now = datetime.combine(delivery_day, time(10, 23), reports.IST)
+        report = "coimbatore-sales"
+        env = {"GITHUB_EVENT_NAME": "schedule", "GH_TOKEN": "fake",
+               "SANCHU_CLOUD_MASTER_KEY": Fernet.generate_key().decode()}
+        with TemporaryDirectory() as folder, patch.dict(os.environ, env, clear=True):
+            root = Path(folder)
+            (root / reports.file_names(report, day)[0]).write_bytes(b"fixture image")
+            reports.pack(report, day, root, root / "prepared.fernet")
+            download = io.BytesIO()
+            with ZipFile(download, "w") as package:
+                package.write(root / "prepared.fernet", "prepared.fernet")
+            with patch.object(reports, "india_now", return_value=now), \
+                 patch("coimbatore_sales_pilot.datetime") as pilot_clock, \
+                 patch.object(reports, "fetch", return_value=(download.getvalue(), 12)) as find, \
+                 patch("green_api_daily_sales.setting", side_effect=[
+                     "911234567890", "1", "fake", "fake", "a" * 40,
+                 ]), patch("green_api_daily_sales.endpoint", return_value="https://example.invalid"), \
+                 patch("green_api_daily_sales.green_request", return_value={"stateInstance": "authorized"}) as green, \
+                 patch("green_api_daily_sales.create_tag", return_value=False) as claim, \
+                 patch("sys.argv", ["prepared_whatsapp.py", "deliver", report]):
+                pilot_clock.now.return_value = now
+                reports.main()
+            find.assert_called_once_with(report, day, "fake")
+            claim.assert_called_once()
+            self.assertEqual(green.call_count, 1)
+            self.assertIn("getStateInstance", green.call_args.args[0])
+
+    def test_coimbatore_wait_refuses_rollover_other_reports_keep_morning_end(self):
+        day = date(2026, 12, 17)
+        late = datetime.combine(day, time(10, 23), reports.IST)
+        rollover = datetime.combine(date(2026, 12, 18), time(9, 5), reports.IST)
+        with patch.object(reports, "india_now", return_value=late):
+            reports.wait_for_send(day, time(9, 5), report="coimbatore-sales")
+            with self.assertRaisesRegex(ValueError, "outside the 03:00"):
+                reports.wait_for_send(day, time(5, 13), report="coimbatore-runo")
+        with patch.object(reports, "india_now", return_value=rollover):
+            with self.assertRaisesRegex(ValueError, "delivery date changed"):
+                reports.wait_for_send(day, time(9, 5), report="coimbatore-sales")
+            with patch("sys.argv", ["prepared_whatsapp.py", "deliver", "coimbatore-sales"]), \
+                 patch.object(reports, "fetch") as find:
+                reports.main()
+                find.assert_not_called()
+
+    def test_coimbatore_workflow_does_not_apply_the_shared_morning_command_wrapper(self):
+        workflow = (Path(__file__).resolve().parents[1] /
+                    ".github/workflows/coimbatore-sales-pilot.yml").read_text()
+        self.assertIn("python coimbatore_sales_pilot.py prepare", workflow)
+        self.assertIn('python prepared_whatsapp.py "$OPERATION" coimbatore-sales', workflow)
+        self.assertNotIn("cloud_delivery_policy.py", workflow)

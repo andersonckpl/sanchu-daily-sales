@@ -26,7 +26,7 @@ MAX_PLAIN = 8 * 1024 * 1024
 MAX_SEALED = 11 * 1024 * 1024
 
 
-def wait_for_send(delivery_day, due):
+def wait_for_send(delivery_day, due, *, report=None):
     """Allow the runner to preload, then hold all send attempts until the due time."""
     target = datetime.combine(delivery_day, due, tzinfo=IST)
     while True:
@@ -35,7 +35,13 @@ def wait_for_send(delivery_day, due):
             raise ValueError("The report delivery date changed.")
         remaining = (target - now).total_seconds()
         if remaining <= 0:
-            require_morning_delivery(now)
+            if report == "coimbatore-sales":
+                from coimbatore_sales_pilot import authorized
+
+                if not authorized(now):
+                    raise ValueError("Outside the Coimbatore delivery window.")
+            else:
+                require_morning_delivery(now)
             return
         sleep(min(remaining, 60))
 
@@ -146,7 +152,8 @@ def main():
             if not START <= now.date() <= END:
                 print("Outside the Coimbatore pilot dates.")
                 return
-        require_morning_delivery(now)
+        else:
+            require_morning_delivery(now)
     token = os.environ["GH_TOKEN"].strip()
     if not re.fullmatch(r"[A-Za-z0-9._~+/-]+=*", token):
         raise ValueError("GitHub artifact access is unavailable.")
@@ -165,7 +172,7 @@ def main():
         restore(args.report, day, downloaded, path)
         print(f"Loaded {args.report} for {day} from preparation run {run_id}.", flush=True)
         if args.operation == "deliver":
-            wait_for_send(now.date(), due)
+            wait_for_send(now.date(), due, report=args.report)
             deliver(args.report, day, path)
 
 
