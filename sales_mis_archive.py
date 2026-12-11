@@ -45,14 +45,19 @@ def plan(last, covered):
 def coverage(archive):
     seen = set()
     for index in archive.glob("*/*/*.fernet"):
-        if not index.with_suffix(".age").is_file():
-            raise ValueError("Archive interval lacks its encrypted exports.")
+        if not index.with_suffix(".vet.age").is_file():
+            raise ValueError("Archive interval lacks its encrypted VetBuddy exports.")
         first, last = map(date.fromisoformat, index.stem.split("_"))
         span = set(days(first, last))
         if seen.intersection(span):
             raise ValueError("Archive intervals overlap.")
         seen.update(span)
     return seen
+
+
+def incomplete_retail(archive):
+    return sorted(tuple(map(date.fromisoformat, path.stem.split("_")))
+                  for path in archive.glob("*/*/*.fernet") if not path.with_suffix(".retail.age").exists())
 
 
 def index_cipher():
@@ -115,7 +120,10 @@ def retail_exports(root, first, last):
 
     browser_paths(gf, root / "GoFrugal")
     args = SimpleNamespace(headless=True, login=False, refresh=True, test_relogin=False, diagnose=False)
-    gf.run(args, first, last)
+    try:
+        gf.run(args, first, last)
+    except Exception as exc:
+        raise ValueError(f"GoFrugal 3123 export failed ({type(exc).__name__}).") from None
     manifest = json.loads((gf.OUT / f"GoFrugal_3123_{first}_to_{last}.json").read_text())
     filename = manifest["file_name"]
     if Path(filename).name != filename:
@@ -137,6 +145,7 @@ def retail_exports(root, first, last):
 
     # Reuse the existing Home search, calendar helpers and native XLS exporter.
     returned = root / "3126_Sales_Return.xls"
+    stage = "browser launch"
     with sync_playwright() as browser:
         context = browser.chromium.launch_persistent_context(
             str(gf.PRIVATE / "chrome-profile"), channel="chrome", headless=False,
@@ -145,7 +154,9 @@ def retail_exports(root, first, last):
         try:
             gf.AUTH_SUBMITTED = False
             tab = context.new_page()
+            stage = "opening report"
             frame = stock.open_report(gf, context, tab, "3126")
+            stage = "applying date range"
             stock.date_field(frame).click(timeout=10000)
             frame.locator("select.dropDown:visible").nth(1).wait_for(timeout=10000)
             enable = frame.get_by_text("Enable From Date", exact=True)
@@ -157,10 +168,14 @@ def retail_exports(root, first, last):
             if apply.is_visible():
                 apply.click(timeout=7000)
             stock.confirm_dates(frame, first, last)
+            stage = "applying shop filters"
             stock.select_all_shops(gf, frame, "3126")
             budget = gf.ExportBudget(300)
             gf.apply_and_wait(frame, budget)
+            stage = "downloading XLS"
             stock.export(gf, frame, returned, budget)
+        except Exception as exc:
+            raise ValueError(f"GoFrugal 3126 export failed during {stage} ({type(exc).__name__}).") from None
         finally:
             context.close()
     report = validation.read_report(returned.name, returned.read_bytes())
@@ -244,6 +259,24 @@ def vet_index(files, first, last, roles):
     return indexed
 
 
+def commit(archive, paths, message):
+    subprocess.run(["git", "add", "--", *(str(path.relative_to(archive)) for path in paths)], cwd=archive, check=True)
+    subprocess.run(["git", "commit", "-m", message], cwd=archive, check=True)
+    subprocess.run(["git", "push", "origin", "HEAD:refs/heads/sales-mis-data"], cwd=archive, check=True)
+
+
+def encrypt_exports(root, output, files, recipient):
+    payload = root / "raw.zip"
+    with ZipFile(payload, "w", ZIP_DEFLATED) as bundle:
+        for label, path in files.items():
+            bundle.write(path, label)
+    encrypted = root / output.name
+    subprocess.run(["age", "-r", recipient, "-o", str(encrypted), str(payload)], check=True)
+    if encrypted.stat().st_size >= 90_000_000:
+        raise ValueError("Encrypted interval exceeds the archive file size limit.")
+    shutil.copyfile(encrypted, output)
+
+
 def publish(archive, first, last):
     import daily_sales_rules as rules
     from cloud_master_config import decrypt_bundle
@@ -253,38 +286,41 @@ def publish(archive, first, last):
     recipient = os.environ["MADURAI_REPORTS_AGE_RECIPIENT"]
     if not re.fullmatch(r"age1[acdefghjklmnpqrstuvwxyz023456789]{58}", recipient):
         raise ValueError("The established reports encryption recipient is missing.")
-    cipher = index_cipher()
+    folder.mkdir(parents=True, exist_ok=True)
+    hospital = folder / (name + ".vet.age")
+    doctor = folder / (name + ".fernet")
+    retail = folder / (name + ".retail.age")
     with TemporaryDirectory(prefix="sales-mis-") as temp, open(os.devnull, "w") as quiet:
         root = Path(temp)
-        decrypt_bundle(Path(__file__).parent / "encrypted/cloud-masters.fernet",
-                       os.environ["SANCHU_CLOUD_MASTER_KEY"], root)
+        if not doctor.is_file():
+            decrypt_bundle(Path(__file__).parent / "encrypted/cloud-masters.fernet",
+                           os.environ["SANCHU_CLOUD_MASTER_KEY"], root)
+            with redirect_stdout(quiet):
+                try:
+                    files = vet_exports(root, first, last)
+                except Exception as exc:
+                    raise ValueError(f"VetBuddy export failed ({type(exc).__name__}).") from None
+                index = vet_index(files, first, last, rules.roles_file(root / "Masters/doctor_master.csv"))
+            token = index_cipher().encrypt(json.dumps(index, ensure_ascii=False).encode())
+            if len(token) >= 90_000_000:
+                raise ValueError("Encrypted index exceeds the archive file size limit.")
+            encrypt_exports(root, hospital, files, recipient)
+            doctor.write_bytes(token)
+            commit(archive, [hospital, doctor], f"Archive verified VetBuddy exports {name}")
+        if retail.is_file():
+            return
         # Source rows, customer data and credentials never enter the job log.
         with redirect_stdout(quiet):
             try:
-                vet = vet_exports(root, first, last)
+                files = retail_exports(root, first, last)
+            except ValueError as exc:
+                if re.fullmatch(r"GoFrugal 312[36] export failed(?: during [a-z ]+)? \([A-Za-z]+\)\.", str(exc)):
+                    raise
+                raise ValueError("GoFrugal export validation failed.") from None
             except Exception as exc:
-                raise ValueError(f"VetBuddy export failed ({type(exc).__name__}).") from None
-            try:
-                retail = retail_exports(root, first, last)
-            except Exception as exc:
-                raise ValueError(f"GoFrugal sales or returns export failed ({type(exc).__name__}).") from None
-            index = vet_index(vet, first, last, rules.roles_file(root / "Masters/doctor_master.csv"))
-        payload = root / "raw.zip"
-        with ZipFile(payload, "w", ZIP_DEFLATED) as bundle:
-            for label, path in (vet | retail).items():
-                bundle.write(path, label)
-        encrypted = root / (name + ".age")
-        subprocess.run(["age", "-r", recipient, "-o", str(encrypted), str(payload)], check=True)
-        token = cipher.encrypt(json.dumps(index, ensure_ascii=False).encode())
-        if encrypted.stat().st_size >= 90_000_000 or len(token) >= 90_000_000:
-            raise ValueError("Encrypted interval exceeds the archive file size limit.")
-        folder.mkdir(parents=True, exist_ok=True)
-        paths = [folder / encrypted.name, folder / (name + ".fernet")]
-        shutil.copyfile(encrypted, paths[0])
-        paths[1].write_bytes(token)
-    subprocess.run(["git", "add", "--", *(str(path.relative_to(archive)) for path in paths)], cwd=archive, check=True)
-    subprocess.run(["git", "commit", "-m", f"Archive verified sales and returns {name}"], cwd=archive, check=True)
-    subprocess.run(["git", "push", "origin", "HEAD:refs/heads/sales-mis-data"], cwd=archive, check=True)
+                raise ValueError(f"GoFrugal export validation failed ({type(exc).__name__}).") from None
+        encrypt_exports(root, retail, files, recipient)
+        commit(archive, [retail], f"Archive verified GoFrugal sales and returns {name}")
 
 
 def read_index(archive, first, last):
@@ -362,14 +398,22 @@ def main():
     os.umask(0o077)
     last = datetime.now(IST).date() - DAY
     failed = False
-    for first, end in list(plan(last, coverage(archive)))[:args.batch]:
+    planned = list(plan(last, coverage(archive)))
+    pending = list(reversed(incomplete_retail(archive)))
+    priority = [(a, b) for a, b in planned + pending if b == last]
+    older_new = [(a, b) for a, b in planned if b != last]
+    older_pending = [(a, b) for a, b in pending if b != last]
+    # A recurring retail failure must not prevent new VetBuddy coverage.
+    rest = older_new[:1] + older_pending[:1] + older_new[1:] + older_pending[1:]
+    for first, end in (priority + rest)[:args.batch]:
         print(f"Archiving {first} through {end}.", flush=True)
         try:
             publish(archive, first, end)
         except ValueError as exc:
             # Only the fixed, data-free export errors above may be logged.
             message = str(exc)
-            print(message if message.startswith(("VetBuddy export failed (", "GoFrugal sales or returns export failed ("))
+            print(message if message.startswith(("VetBuddy export failed (", "GoFrugal 3123 export failed",
+                                                 "GoFrugal 3126 export failed", "GoFrugal export validation failed"))
                   else "An archive interval did not pass validation.", flush=True)
             failed = True
     if failed:

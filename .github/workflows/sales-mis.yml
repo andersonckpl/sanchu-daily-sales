@@ -35,6 +35,10 @@ on:
       end_b:
         description: Doctor B period end YYYY-MM-DD
         type: string
+      archive_batch:
+        description: Maximum intervals in a manual backfill
+        type: number
+        default: 16
 
 permissions:
   contents: read
@@ -90,9 +94,10 @@ jobs:
           GOFRUGAL_PASSWORD: ${{ secrets.GOFRUGAL_PASSWORD }}
           SANCHU_CLOUD_MASTER_KEY: ${{ secrets.SANCHU_CLOUD_MASTER_KEY }}
           MADURAI_REPORTS_AGE_RECIPIENT: ${{ vars.MADURAI_REPORTS_AGE_RECIPIENT }}
+          ARCHIVE_BATCH: ${{ inputs.archive_batch }}
         run: |
           batch=3
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then batch=16; fi
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then batch="$ARCHIVE_BATCH"; fi
           xvfb-run -a python -u sales_mis_archive.py "$RUNNER_TEMP/sales-mis" --batch "$batch"
 
   compare:
