@@ -1,7 +1,6 @@
 """Reconcile GoFrugal sales, returns, and wastage for the two MIS units."""
 import csv
 import json
-import re
 from collections import Counter, defaultdict
 from decimal import Decimal
 from pathlib import Path
@@ -16,6 +15,12 @@ KOM_CATEGORIES = {
 AMOUNTS = ("sales_before_gst", "returns_wot", "vow_sales_before_gst", "vow_returns_wot",
            "product_cost_wot_as_exported", "consultation_cogs", "grooming_cogs",
            "cleaning_supplies", "office_supplies", "unmapped_wastage_wot", "vow_wastage_wot")
+
+
+def is_vow_wastage(value):
+    from daily_sales_rules import canonical
+
+    return "vet on wheel" in canonical(value)
 
 
 def read_sales(path):
@@ -120,14 +125,14 @@ def reconcile(sales_path, returns, wastage, master, first, last):
     for row in wastage[3]:
         outlet = canonical(row[c["OUTLET NAME"]])
         unit = by_outlet.get(outlet)
-        if not unit and "vetonwheel" in outlet:
+        if not unit and is_vow_wastage(outlet):
             unit = next((candidate for candidate in UNITS if canonical(candidate) in outlet), None)
         if not unit:
             continue
         transaction_date(row[c["Tran Date"]], wastage[4])
         cost = number(row[c["Wastage Value(WOT)"]], "3218 Wastage Value(WOT)")
         reason = canonical(row[c["Reason"]])
-        if "vetonwheel" in outlet or "vetonwheel" in reason:
+        if is_vow_wastage(outlet) or is_vow_wastage(reason):
             totals[unit]["vow_wastage_wot"] += cost
             continue
         category = KOM_CATEGORIES.get(by_code.get(code_text(row[c["ItemCode"]])))
