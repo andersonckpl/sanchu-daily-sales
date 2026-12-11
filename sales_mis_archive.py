@@ -111,7 +111,7 @@ def selected_rows(rows, column, start=0):
     return [row for row in rows[start:] if len(row) > column and canonical(row[column]) in allowed]
 
 
-def retail_exports(root, first, last):
+def retail_exports(root, first, last, *, vet_files=None):
     import closing_stock_download as stock
     import closing_stock_validation as validation
     import gofrugal_download as gf
@@ -143,7 +143,7 @@ def retail_exports(root, first, last):
     with sales_subset.open("w", encoding="utf-8-sig", newline="") as handle:
         csv.writer(handle).writerows(rows[:header + 1] + selected_rows(rows, rows[header].index("Outlet Name"), header + 1))
 
-    from sales_mis_finance import is_vow_wastage, reconcile, write_summary
+    from sales_mis_finance import is_vow_wastage, reconcile, vet_vow_phones, write_summary
 
     reports = {}
     files = {sales_subset.name: sales_subset}
@@ -197,7 +197,14 @@ def retail_exports(root, first, last):
                 files[subset.name] = subset
         finally:
             context.close()
-    summary = reconcile(sales_subset, reports["3126"], reports["3218"], reports["13033"], first, last)
+    if vet_files is None:
+        try:
+            vet_files = vet_exports(root, first, last)
+        except Exception as exc:
+            raise ValueError(f"VetBuddy export failed ({type(exc).__name__}).") from None
+    phones = vet_vow_phones({unit: vet_files[f"VetBuddy_{unit}.xls"] for unit in UNITS}, first, last)
+    summary = reconcile(sales_subset, reports["3126"], reports["3218"], reports["13033"], first, last,
+                        vow_phones=phones)
     summary_path = write_summary(root, summary)
     files[summary_path.name] = summary_path
     return files, summary
@@ -302,19 +309,20 @@ def publish(archive, first, last):
     retail = folder / (name + ".retail.age")
     with TemporaryDirectory(prefix="sales-mis-") as temp, open(os.devnull, "w") as quiet:
         root = Path(temp)
+        vet_files = None
         if not doctor.is_file():
             decrypt_bundle(Path(__file__).parent / "encrypted/cloud-masters.fernet",
                            os.environ["SANCHU_CLOUD_MASTER_KEY"], root)
             with redirect_stdout(quiet):
                 try:
-                    files = vet_exports(root, first, last)
+                    vet_files = vet_exports(root, first, last)
                 except Exception as exc:
                     raise ValueError(f"VetBuddy export failed ({type(exc).__name__}).") from None
-                index = vet_index(files, first, last, rules.roles_file(root / "Masters/doctor_master.csv"))
+                index = vet_index(vet_files, first, last, rules.roles_file(root / "Masters/doctor_master.csv"))
             token = index_cipher().encrypt(json.dumps(index, ensure_ascii=False).encode())
             if len(token) >= 90_000_000:
                 raise ValueError("Encrypted index exceeds the archive file size limit.")
-            encrypt_exports(root, hospital, files, recipient)
+            encrypt_exports(root, hospital, vet_files, recipient)
             doctor.write_bytes(token)
             commit(archive, [hospital, doctor], f"Archive verified VetBuddy exports {name}")
         if retail.is_file():
@@ -322,9 +330,9 @@ def publish(archive, first, last):
         # Source rows, customer data and credentials never enter the job log.
         with redirect_stdout(quiet):
             try:
-                files, _ = retail_exports(root, first, last)
+                files, _ = retail_exports(root, first, last, vet_files=vet_files)
             except ValueError as exc:
-                if re.fullmatch(r"GoFrugal (?:3123|3126|3218|13033) export failed(?: during [a-z ]+)? \([A-Za-z]+\)\.", str(exc)):
+                if re.fullmatch(r"(?:VetBuddy|GoFrugal (?:3123|3126|3218|13033)) export failed(?: during [a-z ]+)? \([A-Za-z]+\)\.", str(exc)):
                     raise
                 raise ValueError("GoFrugal export validation failed.") from None
             except Exception as exc:
@@ -395,7 +403,7 @@ def main():
                 with redirect_stdout(quiet):
                     _, summary = retail_exports(Path(temp), first, last)
             except ValueError as exc:
-                if re.fullmatch(r"GoFrugal (?:3123|3126|3218|13033) export failed(?: during [a-z ]+)? \([A-Za-z]+\)\.", str(exc)):
+                if re.fullmatch(r"(?:VetBuddy|GoFrugal (?:3123|3126|3218|13033)) export failed(?: during [a-z ]+)? \([A-Za-z]+\)\.", str(exc)):
                     raise SystemExit(str(exc)) from None
                 raise SystemExit("A GoFrugal export failed finance validation.") from None
             except Exception:
@@ -429,7 +437,8 @@ def main():
     planned = list(plan(last, coverage(archive)))
     pending = list(reversed(incomplete_retail(archive)))
     priority = [(a, b) for a, b in planned + pending if b == last]
-    older_new = [(a, b) for a, b in planned if b != last]
+    older_new = sorted(((a, b) for a, b in planned if b != last),
+                       key=lambda interval: (interval[1].strftime("%Y-%m") != last.strftime("%Y-%m"), interval))
     older_pending = [(a, b) for a, b in pending if b != last]
     # A recurring retail failure must not prevent new VetBuddy coverage.
     rest = older_new[:1] + older_pending[:1] + older_new[1:] + older_pending[1:]
