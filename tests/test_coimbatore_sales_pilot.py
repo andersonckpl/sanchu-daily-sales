@@ -12,13 +12,15 @@ import daily_sales_rules as rules
 
 
 class CoimbatoreSalesPilotTests(unittest.TestCase):
-    def test_delivery_window_has_ten_mornings(self):
+    def test_delivery_window_allows_late_same_day_within_ten_day_pilot(self):
         self.assertEqual((pilot.END - pilot.START).days + 1, 10)
         self.assertFalse(pilot.authorized(datetime.combine(pilot.START - timedelta(days=1), time(9, 5), pilot.IST)))
         self.assertFalse(pilot.authorized(datetime.combine(pilot.START, time(9, 4), pilot.IST)))
         self.assertTrue(pilot.authorized(datetime.combine(pilot.START, time(9, 5), pilot.IST)))
         self.assertTrue(pilot.authorized(datetime.combine(pilot.END, time(9, 59), pilot.IST)))
-        self.assertFalse(pilot.authorized(datetime.combine(pilot.END, time(10), pilot.IST)))
+        self.assertTrue(pilot.authorized(datetime.combine(pilot.END, time(10), pilot.IST)))
+        self.assertTrue(pilot.authorized(datetime.combine(pilot.END, time(23, 59, 59), pilot.IST)))
+        self.assertFalse(pilot.authorized(datetime.combine(pilot.END + timedelta(days=1), time.min, pilot.IST)))
         self.assertFalse(pilot.authorized(datetime.combine(pilot.END + timedelta(days=1), time(9, 5), pilot.IST)))
 
     def test_zero_value_tracking_lines_allow_scorecard_to_render(self):
