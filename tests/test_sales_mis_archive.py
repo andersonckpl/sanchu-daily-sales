@@ -53,3 +53,21 @@ class SalesMisArchiveTests(TestCase):
             ])
             with self.assertRaisesRegex(ValueError, "not fully archived"):
                 mis.query(root, "Madurai", "example", date(2026, 12, 8), b)
+
+    def test_vet_index_excludes_vow_invoice_from_unit_doctor_abv(self):
+        day = date(2026, 12, 1)
+        columns = ["Sr No.", "Date", "Invoice #", "Client ID", "Patient", "Doctor",
+                   "Services and Goods", "Qty", "Net Sales", "Net Return", "Plan Category", "Plan SubCategory"]
+        source = [columns,
+                  [1, "01-12-2026", "A1", "1", "Pet1", "Dr Example", "Home Visiting Charge", 1, 200, 15, "Treatment", ""],
+                  [2, "01-12-2026", "A1", "1", "Pet1", "Dr Example", "Injection", 1, 100, 0, "Treatment", ""],
+                  [3, "01-12-2026", "A2", "2", "Pet2", "Dr Example", "Consultation", 1, 200, 10, "Treatment", ""]]
+        files = {f"VetBuddy_{unit}.xls": unit for unit in mis.UNITS}
+        with patch.dict(os.environ, {"SANCHU_CLOUD_MASTER_KEY": Fernet.generate_key().decode()}), patch(
+                "daily_sales_rules.excel_rows", return_value=source):
+            index = mis.vet_index(files, day, day, {})
+        self.assertEqual(index["doctor_days"], [
+            ["2026-12-01", "Madurai", "Dr Example", 190, 1],
+            ["2026-12-01", "Coimbatore", "Dr Example", 190, 1],
+        ])
+        self.assertEqual([row[10] for row in index["service_lines"]], [True, True, False] * 2)
