@@ -19,21 +19,18 @@ class GoFrugalRetryTests(unittest.TestCase):
         context = object()
         report = object()
 
-        def find_report(_context):
-            return report if tab.goto.call_count == 3 else None
-
         def find_login(_context):
             return "login-form" if tab.goto.call_count == 1 and not login.called else None
 
         with patch.object(gofrugal, "automatic_login") as login, \
              patch.object(gofrugal, "login_frame", side_effect=find_login), \
-             patch.object(gofrugal, "report_frame", side_effect=find_report), \
+             patch.object(gofrugal, "report_frame", return_value=None), \
              patch.object(gofrugal.time, "monotonic", side_effect=range(0, 4000, 5)), \
-             patch.object(gofrugal.time, "sleep") as wait:
+             patch.object(gofrugal, "open_report_from_home", return_value=report) as fallback:
             self.assertIs(gofrugal.open_report(context, tab, False), report)
             login.assert_called_once_with("login-form")
-            wait.assert_called_once_with(20)
-        self.assertEqual(tab.goto.call_count, 3)
+            fallback.assert_called_once_with(context, tab)
+        self.assertEqual(tab.goto.call_count, 2)
 
     def test_bad_login_stops_without_retrying_credentials(self):
         tab = Mock()
@@ -42,22 +39,34 @@ class GoFrugalRetryTests(unittest.TestCase):
              patch.object(gofrugal, "report_frame", return_value=None), \
              patch.object(gofrugal, "pump"), \
              patch.object(gofrugal.time, "monotonic", side_effect=range(0, 4000, 5)), \
-             patch.object(gofrugal.time, "sleep") as wait:
+             patch.object(gofrugal, "open_report_from_home") as fallback:
             with self.assertRaisesRegex(gofrugal.StopRun, "did not leave the login screen"):
                 gofrugal.open_report(object(), tab, False)
             login.assert_called_once()
-            wait.assert_not_called()
+            fallback.assert_not_called()
 
-    def test_report_retry_is_bounded(self):
+    def test_home_search_opens_report_by_number_and_validates_filters(self):
         tab = Mock()
-        with patch.object(gofrugal, "login_frame", return_value=None), \
+        context = object()
+        search = tab.get_by_role.return_value.get_by_role.return_value
+        search.first.is_visible.return_value = True
+        field, option, report = Mock(), Mock(), object()
+        with patch.object(gofrugal, "one", side_effect=(field, option)), \
+             patch.object(gofrugal, "report_frame", side_effect=(None, report)):
+            self.assertIs(gofrugal.open_report_from_home(context, tab), report)
+        tab.goto.assert_called_once_with(gofrugal.PORTAL_URL, wait_until="domcontentloaded", timeout=45000)
+        field.fill.assert_called_once_with("3123", timeout=10000)
+        option.click.assert_called_once_with(timeout=15000)
+
+    def test_home_search_wait_is_bounded_if_filters_do_not_load(self):
+        tab = Mock()
+        tab.get_by_role.return_value.get_by_role.return_value.first.is_visible.return_value = True
+        with patch.object(gofrugal, "one", return_value=Mock()), \
              patch.object(gofrugal, "report_frame", return_value=None), \
-             patch.object(gofrugal.time, "monotonic", side_effect=range(0, 4000, 5)), \
-             patch.object(gofrugal.time, "sleep") as wait:
-            with self.assertRaisesRegex(gofrugal.StopRun, "Report 3123 not ready"):
-                gofrugal.open_report(object(), tab, False)
-            wait.assert_called_once_with(20)
-        self.assertEqual(tab.goto.call_count, 2)
+             patch.object(gofrugal.time, "monotonic", side_effect=range(0, 4000, 5)):
+            with self.assertRaisesRegex(gofrugal.StopRun, "filters did not load"):
+                gofrugal.open_report_from_home(object(), tab)
+        self.assertEqual(tab.goto.call_count, 1)
 
 
 class ScorecardRetryTests(unittest.TestCase):
