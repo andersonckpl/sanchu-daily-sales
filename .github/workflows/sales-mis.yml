@@ -1,0 +1,131 @@
+name: Madurai and Coimbatore Sales MIS
+run-name: Sales MIS - ${{ inputs.operation || 'daily archive' }}
+on:
+  schedule:
+    - cron: '47 7 * * *' # 13:17 IST, after the morning exports and month-end window
+  workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        options: [archive, compare, top_services]
+        default: archive
+      doctor_a:
+        description: Doctor A name or unique fragment
+        type: string
+      unit_a:
+        type: choice
+        options: [Madurai, Coimbatore]
+        default: Madurai
+      start_a:
+        description: Doctor A period start YYYY-MM-DD
+        type: string
+      end_a:
+        description: Doctor A period end YYYY-MM-DD
+        type: string
+      doctor_b:
+        description: Doctor B name or unique fragment
+        type: string
+      unit_b:
+        type: choice
+        options: [Madurai, Coimbatore]
+        default: Coimbatore
+      start_b:
+        description: Doctor B period start YYYY-MM-DD
+        type: string
+      end_b:
+        description: Doctor B period end YYYY-MM-DD
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  archive:
+    if: github.ref == 'refs/heads/main' && github.event.repository.private && (github.event_name == 'schedule' || inputs.operation == 'archive')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 160
+    permissions:
+      contents: write
+    concurrency:
+      group: sales-mis-archive
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Install existing export and encryption dependencies
+        run: |
+          python -m pip install --disable-pip-version-check -r requirements-cloud.txt
+          command -v google-chrome >/dev/null || python -m playwright install --with-deps chrome
+          if ! command -v age >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends age
+          fi
+      - name: Open the encrypted data branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          repo_url="https://github.com/$GITHUB_REPOSITORY.git"
+          existing="$(git ls-remote "$repo_url" refs/heads/sales-mis-data)"
+          if [[ -n "$existing" ]]; then
+            git clone --single-branch --branch sales-mis-data "$repo_url" "$RUNNER_TEMP/sales-mis"
+          else
+            git init -b sales-mis-data "$RUNNER_TEMP/sales-mis"
+            git -C "$RUNNER_TEMP/sales-mis" remote add origin "$repo_url"
+          fi
+          git -C "$RUNNER_TEMP/sales-mis" config user.name "github-actions[bot]"
+          git -C "$RUNNER_TEMP/sales-mis" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+      - name: Archive sales and returns and checkpoint each verified interval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SANCHU_CLOUD_DOWNLOAD_TEST: '1'
+          VETBUDDY_USERNAME: ${{ secrets.VETBUDDY_USERNAME }}
+          VETBUDDY_PASSWORD: ${{ secrets.VETBUDDY_PASSWORD }}
+          GOFRUGAL_USERNAME: ${{ secrets.GOFRUGAL_USERNAME }}
+          GOFRUGAL_PASSWORD: ${{ secrets.GOFRUGAL_PASSWORD }}
+          SANCHU_CLOUD_MASTER_KEY: ${{ secrets.SANCHU_CLOUD_MASTER_KEY }}
+          MADURAI_REPORTS_AGE_RECIPIENT: ${{ vars.MADURAI_REPORTS_AGE_RECIPIENT }}
+        run: |
+          batch=3
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then batch=16; fi
+          xvfb-run -a python -u sales_mis_archive.py "$RUNNER_TEMP/sales-mis" --batch "$batch"
+
+  compare:
+    if: github.ref == 'refs/heads/main' && github.event.repository.private && (inputs.operation == 'compare' || inputs.operation == 'top_services')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: sales-mis-data
+          path: mis-data
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - run: python -m pip install --disable-pip-version-check cryptography==50.0.2
+      - name: Query the encrypted index
+        env:
+          SANCHU_CLOUD_MASTER_KEY: ${{ secrets.SANCHU_CLOUD_MASTER_KEY }}
+          UNIT_A: ${{ inputs.unit_a }}
+          UNIT_B: ${{ inputs.unit_b }}
+          DOCTOR_A: ${{ inputs.doctor_a }}
+          DOCTOR_B: ${{ inputs.doctor_b }}
+          START_A: ${{ inputs.start_a }}
+          START_B: ${{ inputs.start_b }}
+          END_A: ${{ inputs.end_a }}
+          END_B: ${{ inputs.end_b }}
+          OPERATION: ${{ inputs.operation }}
+        run: |
+          set -euo pipefail
+          option=--compare
+          if [[ "$OPERATION" == top_services ]]; then option=--top-services; fi
+          python -u sales_mis_archive.py mis-data "$option" | tee -a "$GITHUB_STEP_SUMMARY"
