@@ -111,6 +111,37 @@ def selected_rows(rows, column, start=0):
     return [row for row in rows[start:] if len(row) > column and canonical(row[column]) in allowed]
 
 
+def report_has_rows(gf, frame, budget):
+    gf.button(frame, "Apply").click(timeout=budget.milliseconds())
+    results = frame.get_by_text(re.compile(r"Total:\s*[\d,]+\s*Record\(s\)", re.I))
+    empty = frame.locator(".no-record-label").filter(has_text="No Records Found!")
+    while True:
+        budget.remaining()
+        gf.pump(frame.page.context)
+        if empty.is_visible():
+            return False
+        if any(footer.is_visible() for footer in results.all()):
+            return True
+
+
+def confirm_empty_report(stock, frame, report_id, first, last):
+    fields = {
+        "3126": ("Outlet Name", "Return Date", "Sold Billdate", "Sold Billno", "Return Value(WOT)"),
+        "3218": ("Outlet Name", "Tran Date", "ItemCode", "Reason", "Wastage Value(WOT)"),
+    }
+    from closing_stock_validation import header
+
+    frame.get_by_role("listitem", name="Filters", exact=True).click(timeout=8000)
+    stock.confirm_dates(frame, first, last)
+    scope = frame.locator(".sr-filter-column-value:visible").filter(
+        has_text=re.compile(r"^\s*:\s*All Shop Name\s*$", re.I))
+    scope.wait_for(state="visible", timeout=8000)
+    description = f"DATE: from {first:%d-%m-%Y} {last:%d-%m-%Y}; Shop Name: All Shop Name; No Records Found!"
+    return f"{report_id}_verified_empty", description, {
+        header(label): index for index, label in enumerate(fields[report_id])
+    }, [], 0
+
+
 def retail_exports(root, first, last, *, vet_files=None):
     import closing_stock_download as stock
     import closing_stock_validation as validation
@@ -160,17 +191,22 @@ def retail_exports(root, first, last, *, vet_files=None):
                 try:
                     gf.AUTH_SUBMITTED = False
                     frame = stock.open_report(gf, context, tab, report_id)
+                    has_rows = True
                     if report_id != "13033":
                         stage = "selecting date filters"
                         stock.select_all_shops(gf, frame, report_id)
                         stage = "selecting calendar dates"
                         gf.date_range(frame, first, last)
                         stage = "loading results"
-                        gf.apply_and_wait(frame, gf.ExportBudget(300))
-                    stage = "downloading XLS"
-                    stock.export(gf, frame, target, gf.ExportBudget(300))
-                    stage = "validating export"
-                    report = validation.read_report(target.name, target.read_bytes())
+                        has_rows = report_has_rows(gf, frame, gf.ExportBudget(300))
+                    if has_rows:
+                        stage = "downloading XLS"
+                        stock.export(gf, frame, target, gf.ExportBudget(300))
+                        stage = "validating export"
+                        report = validation.read_report(target.name, target.read_bytes())
+                    else:
+                        stage = "confirming empty report"
+                        report = confirm_empty_report(stock, frame, report_id, first, last)
                 except Exception as exc:
                     raise ValueError(f"GoFrugal {report_id} export failed during {stage} ({type(exc).__name__}).") from None
                 if report_id != "13033":
