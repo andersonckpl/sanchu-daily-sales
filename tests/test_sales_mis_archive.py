@@ -35,13 +35,20 @@ class SalesMisArchiveTests(TestCase):
             folder.mkdir(parents=True)
             path = folder / "2026-12-09_2026-12-10.fernet"
             path.with_suffix(".age").write_bytes(b"source placeholder")
-            path.write_bytes(mis.index_cipher().encrypt(json.dumps([
+            path.write_bytes(mis.index_cipher().encrypt(json.dumps({"doctor_days": [
                 ["2026-12-09", "Madurai", "Dr Example", 300, 2],
                 ["2026-12-10", "Madurai", "Dr Example", 600, 1],
                 ["2026-12-10", "Coimbatore", "Dr Example", 500, 1],
-            ]).encode()))
+            ], "service_lines": [
+                ["2026-12-09", "Madurai", "", "", "Consultation", "Clinical", "", 2, 300, 20, False],
+                ["2026-12-10", "Madurai", "", "", "Consultation", "Clinical", "", 1, 500, 30, False],
+                ["2026-12-10", "Madurai", "", "", "Consultation", "Clinical", "", 1, 900, 0, True],
+            ]}).encode()))
             a, b = date(2026, 12, 9), date(2026, 12, 10)
             row = mis.query(root, "Madurai", "example", a, b)
             self.assertEqual((row["net_before_gst"], row["eligible_pet_days"], row["abv"]), (900, 3, 300))
+            self.assertEqual(mis.top_services(root, "Madurai", a, b), [
+                {"service": "Consultation", "net_before_gst": 750, "source_quantity": 3},
+            ])
             with self.assertRaisesRegex(ValueError, "not fully archived"):
                 mis.query(root, "Madurai", "example", date(2026, 12, 8), b)

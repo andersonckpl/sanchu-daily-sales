@@ -7,7 +7,7 @@ on:
     inputs:
       operation:
         type: choice
-        options: [archive, compare]
+        options: [archive, compare, top_services]
         default: archive
       doctor_a:
         description: Doctor A name or unique fragment
@@ -41,7 +41,7 @@ permissions:
 
 jobs:
   archive:
-    if: github.ref == 'refs/heads/main' && github.event.repository.private && inputs.operation != 'compare'
+    if: github.ref == 'refs/heads/main' && github.event.repository.private && (github.event_name == 'schedule' || inputs.operation == 'archive')
     runs-on: ubuntu-24.04
     timeout-minutes: 160
     permissions:
@@ -96,7 +96,7 @@ jobs:
           xvfb-run -a python -u sales_mis_archive.py "$RUNNER_TEMP/sales-mis" --batch "$batch"
 
   compare:
-    if: github.ref == 'refs/heads/main' && github.event.repository.private && inputs.operation == 'compare'
+    if: github.ref == 'refs/heads/main' && github.event.repository.private && (inputs.operation == 'compare' || inputs.operation == 'top_services')
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
@@ -112,7 +112,7 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m pip install --disable-pip-version-check cryptography==50.0.2
-      - name: Compare doctor ABV from the encrypted index
+      - name: Query the encrypted index
         env:
           SANCHU_CLOUD_MASTER_KEY: ${{ secrets.SANCHU_CLOUD_MASTER_KEY }}
           UNIT_A: ${{ inputs.unit_a }}
@@ -123,6 +123,9 @@ jobs:
           START_B: ${{ inputs.start_b }}
           END_A: ${{ inputs.end_a }}
           END_B: ${{ inputs.end_b }}
+          OPERATION: ${{ inputs.operation }}
         run: |
           set -euo pipefail
-          python -u sales_mis_archive.py mis-data --compare | tee -a "$GITHUB_STEP_SUMMARY"
+          option=--compare
+          if [[ "$OPERATION" == top_services ]]; then option=--top-services; fi
+          python -u sales_mis_archive.py mis-data "$option" | tee -a "$GITHUB_STEP_SUMMARY"

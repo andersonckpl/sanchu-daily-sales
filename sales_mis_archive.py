@@ -2,6 +2,7 @@
 import argparse
 import csv
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -55,11 +56,9 @@ def coverage(archive):
 
 
 def index_cipher():
-    from hmac import digest
-
     master = os.environ["SANCHU_CLOUD_MASTER_KEY"].strip().encode("ascii")
     Fernet(master)  # Validate the existing secret before deriving an independent key.
-    return Fernet(urlsafe_b64encode(digest(master, b"sales-mis-doctor-index-v1", "sha256")))
+    return Fernet(urlsafe_b64encode(hmac.digest(master, b"sales-mis-index-v1", "sha256")))
 
 
 def browser_paths(module, folder):
@@ -179,10 +178,16 @@ def retail_exports(root, first, last):
     return {sales_subset.name: sales_subset, subset.name: subset}
 
 
-def doctor_index(files, first, last, roles):
+def vet_index(files, first, last, roles):
     import daily_sales_rules as rules
 
-    out = []
+    indexed = {"doctor_days": [], "service_lines": []}
+    key = hmac.digest(os.environ["SANCHU_CLOUD_MASTER_KEY"].strip().encode(),
+                      b"sales-mis-pseudonyms-v1", "sha256")
+
+    def pseudonym(parts):
+        return hmac.digest(key, json.dumps(parts).encode(), "sha256").hex()[:32]
+
     for unit in UNITS:
         rows = rules.excel_rows(files[f"VetBuddy_{unit}.xls"])
         header = next(i for i, row in enumerate(rows[:12]) if "Invoice #" in row)
@@ -207,24 +212,36 @@ def doctor_index(files, first, last, roles):
                 "source": "Vetbuddy", "row": i, "date": day, "bill": rules.text(source["Invoice #"]),
                 "raw_client": rules.text(source["Client ID"]), "patient": rules.text(source["Patient"]),
                 "name": rules.text(source["Services and Goods"]), "visit": rules.amount(source["Qty"]) > 0,
+                "qty": rules.amount(source["Qty"]), "subcategory": rules.text(source["Plan SubCategory"]),
                 "doctor": display, "role": role, "sales": rules.amount(source["Net Sales"]),
                 "returns": rules.amount(source["Net Return"]),
                 "category": rules.service_group(source["Plan Category"], source["Plan SubCategory"]),
             })
         if unit == "Madurai":
-            included = rules.exclude_vow_invoices(records, [])
+            vow = set()
+            rules.exclude_vow_invoices(records, [], excluded_bills=vow)
         else:
             vow = {(row["date"], row["bill"]) for row in records if rules.is_vow_service(row["name"])}
-            included = [row for row in records if (row["date"], row["bill"]) not in vow]
         groups = defaultdict(list)
-        for row in included:
-            if row["role"] == "Doctor":
-                row["revenue"] = row["sales"] - row["returns"]
-                row["appointment_eligible"] = rules.appointment_rule(row)[0]
+        for row in records:
+            row["revenue"] = row["sales"] - row["returns"]
+            row["appointment_eligible"] = rules.appointment_rule(row)[0]
+            is_vow = (row["date"], row["bill"]) in vow
+            if row["role"] == "Doctor" and not is_vow:
                 groups[row["date"], row["doctor"]].append(row)
+            stamp = row["date"].isoformat()
+            pet_day = None
+            if row["raw_client"] and row["patient"]:
+                pet_day = pseudonym(["pet-day", unit, stamp, rules.canonical(row["raw_client"]),
+                                     rules.canonical(row["patient"])])
+            indexed["service_lines"].append([
+                stamp, unit, row["doctor"], row["role"], row["name"], row["category"], row["subcategory"],
+                row["qty"], row["sales"], row["returns"], is_vow,
+                pseudonym(["invoice", unit, stamp, row["bill"]]), pet_day, row["appointment_eligible"],
+            ])
         for (day, doctor), lines in sorted(groups.items()):
-            out.append([day.isoformat(), unit, doctor, rules.total(lines), rules.visits(lines)])
-    return out
+            indexed["doctor_days"].append([day.isoformat(), unit, doctor, rules.total(lines), rules.visits(lines)])
+    return indexed
 
 
 def publish(archive, first, last):
@@ -251,7 +268,7 @@ def publish(archive, first, last):
                 retail = retail_exports(root, first, last)
             except Exception as exc:
                 raise ValueError(f"GoFrugal sales or returns export failed ({type(exc).__name__}).") from None
-            index = doctor_index(vet, first, last, rules.roles_file(root / "Masters/doctor_master.csv"))
+            index = vet_index(vet, first, last, rules.roles_file(root / "Masters/doctor_master.csv"))
         payload = root / "raw.zip"
         with ZipFile(payload, "w", ZIP_DEFLATED) as bundle:
             for label, path in (vet | retail).items():
@@ -270,18 +287,23 @@ def publish(archive, first, last):
     subprocess.run(["git", "push", "origin", "HEAD:refs/heads/sales-mis-data"], cwd=archive, check=True)
 
 
-def query(archive, unit, doctor, first, last):
-    if unit not in UNITS or not doctor:
-        raise ValueError("Provide a unit and a doctor name.")
+def read_index(archive, first, last):
     if first > last or not set(days(first, last)).issubset(coverage(archive)):
         raise ValueError("The requested interval is not fully archived.")
     cipher = index_cipher()
-    candidates = defaultdict(list)
     for index in archive.glob("*/*/*.fernet"):
         lo, hi = map(date.fromisoformat, index.stem.split("_"))
         if hi < first or lo > last:
             continue
-        for day, site, name, revenue, pets in json.loads(cipher.decrypt(index.read_bytes())):
+        yield json.loads(cipher.decrypt(index.read_bytes()))
+
+
+def query(archive, unit, doctor, first, last):
+    if unit not in UNITS or not doctor:
+        raise ValueError("Provide a unit and a doctor name.")
+    candidates = defaultdict(list)
+    for index in read_index(archive, first, last):
+        for day, site, name, revenue, pets in index["doctor_days"]:
             if site == unit and first.isoformat() <= day <= last.isoformat() and doctor.casefold() in name.casefold():
                 candidates[name].append((revenue, pets))
     if len(candidates) != 1:
@@ -294,13 +316,36 @@ def query(archive, unit, doctor, first, last):
             "abv": round(revenue / pets, 2) if pets else None}
 
 
+def top_services(archive, unit, first, last):
+    if unit not in UNITS:
+        raise ValueError("Select an archived unit.")
+    totals = defaultdict(lambda: [0, 0])
+    for index in read_index(archive, first, last):
+        for day, site, _, _, service, _, _, qty, sale, returned, vow, *_ in index["service_lines"]:
+            if site == unit and first.isoformat() <= day <= last.isoformat() and not vow and service:
+                totals[service][0] += sale - returned
+                totals[service][1] += qty
+    ranked = sorted(totals.items(), key=lambda item: (-item[1][0], item[0]))[:10]
+    return [{"service": name, "net_before_gst": round(revenue, 2), "source_quantity": qty}
+            for name, (revenue, qty) in ranked]
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("archive", type=Path)
     parser.add_argument("--batch", type=int, default=3)
     parser.add_argument("--compare", action="store_true")
+    parser.add_argument("--top-services", action="store_true")
     args = parser.parse_args()
     archive = args.archive.resolve()
+    if args.top_services:
+        unit = os.environ["UNIT_A"]
+        first, last = (date.fromisoformat(os.environ[name]) for name in ("START_A", "END_A"))
+        print("SALES_MIS_RESULT " + json.dumps({
+            "unit": unit, "from": str(first), "to": str(last), "ranked_by": "net revenue before GST",
+            "vet_on_wheels": "excluded", "top_services": top_services(archive, unit, first, last)
+        }, ensure_ascii=False))
+        return
     if args.compare:
         result = []
         for suffix in ("A", "B"):
