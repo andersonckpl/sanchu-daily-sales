@@ -22,7 +22,9 @@ ROOT=Path(__file__).resolve().parent
 PRIVATE=ROOT/'.gofrugal-private'
 OUT=ROOT/'Downloads'/'GoFrugal'
 HOST='sanchuhq.gofrugal.com'
-REPORT_URL='https://'+HOST+'/RayMedi_HQ/mainIndex.do?page=%2Fsmartreport%2Findex.html%23%2Freports%3FreportId%3D3123%26productId%3D4'
+PORTAL_URL='https://'+HOST+'/RayMedi_HQ/index.do'
+REPORT_ID='3123'
+REPORT_URL='https://'+HOST+'/RayMedi_HQ/mainIndex.do?page=%2Fsmartreport%2Findex.html%23%2Freports%3FreportId%3D'+REPORT_ID+'%26productId%3D4'
 IST=ZoneInfo('Asia/Kolkata')
 STEP='starting'
 AUTH_SUBMITTED=False
@@ -73,6 +75,36 @@ def report_frame(context):
     return None
 
 
+def open_report_from_home(context, tab):
+    from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+
+    progress('direct report link did not load; opening GoFrugal Home report search')
+    tab.goto(PORTAL_URL, wait_until='domcontentloaded', timeout=45000)
+    search = tab.get_by_role('navigation').get_by_role('textbox')
+    deadline = time.monotonic() + 45
+    while not search.first.is_visible() and time.monotonic() < deadline:
+        if login_frame(context) is not None:
+            raise StopRun('GoFrugal returned to the login form during report recovery.')
+        pump(context)
+    if not search.first.is_visible():
+        raise StopRun('GoFrugal Home did not show its report search during recovery.')
+
+    one(search, 'GoFrugal report search').fill(REPORT_ID, timeout=10000)
+    result = tab.get_by_role('listbox').get_by_role('option')
+    try:
+        result.first.wait_for(state='visible', timeout=15000)
+    except PlaywrightTimeoutError:
+        raise StopRun('GoFrugal Home search did not return report 3123.') from None
+    one(result, 'GoFrugal report search result').click(timeout=15000)
+    progress('search result opened; waiting for report 3123 filters')
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        frame = report_frame(context)
+        if frame is not None:
+            return frame
+    raise StopRun('GoFrugal Home search opened a result, but report 3123 filters did not load.')
+
+
 def open_report(context,tab,manual):
     progress('opening GoFrugal report 3123')
     tab.goto(REPORT_URL,wait_until='domcontentloaded',timeout=90000)
@@ -85,29 +117,24 @@ def open_report(context,tab,manual):
             if frame is not None:return frame
             print('Report 3123 Main Filters were not found in this Chrome window yet.',flush=True)
     attempted=False
-    for attempt in range(2):
-        deadline=time.monotonic()+90
-        while time.monotonic()<deadline:
-            frame=report_frame(context)
-            if frame is not None:return frame
-            login=login_frame(context)
-            if login is not None and not attempted:
-                attempted=True
-                automatic_login(login)
-                # Authentication should leave the login form. Do not submit twice.
-                end=time.monotonic()+30
-                while time.monotonic()<end:
-                    if login_frame(context) is None:break
-                    pump(context)
-                else:raise StopRun('GoFrugal did not leave the login screen after one login attempt. Check the password using credential setup, or sign in manually if the site requests another step.')
-                progress('login submitted; reopening report 3123')
-                tab.goto(REPORT_URL,wait_until='domcontentloaded',timeout=60000)
-        if attempt == 0 and login_frame(context) is None:
-            progress('GoFrugal report 3123 did not load; retrying once in the same session')
-            time.sleep(20)
+    deadline=time.monotonic()+90
+    while time.monotonic()<deadline:
+        frame=report_frame(context)
+        if frame is not None:return frame
+        login=login_frame(context)
+        if login is not None and not attempted:
+            attempted=True
+            automatic_login(login)
+            # Authentication should leave the login form. Do not submit twice.
+            end=time.monotonic()+30
+            while time.monotonic()<end:
+                if login_frame(context) is None:break
+                pump(context)
+            else:raise StopRun('GoFrugal did not leave the login screen after one login attempt. Check the password using credential setup, or sign in manually if the site requests another step.')
+            progress('login submitted; reopening report 3123')
             tab.goto(REPORT_URL,wait_until='domcontentloaded',timeout=60000)
-        else:
-            break
+    if login_frame(context) is None:
+        return open_report_from_home(context, tab)
     raise StopRun('Report 3123 not ready after login/session recovery. Retry with --login to inspect the site.')
 
 
