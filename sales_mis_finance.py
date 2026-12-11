@@ -23,6 +23,43 @@ def is_vow_wastage(value):
     return "vet on wheel" in canonical(value)
 
 
+def vet_vow_phones(files, first, last):
+    from daily_sales_rules import excel_rows, exclude_vow_invoices, is_vow_service, normalized_phone, report_date, text
+
+    result = {}
+    for unit, path in files.items():
+        rows = excel_rows(path)
+        header = next(i for i, row in enumerate(rows[:12]) if "Invoice #" in row)
+        if not {"Date", "Invoice #", "Services and Goods", "Primary Phone"}.issubset(rows[header]):
+            raise ValueError("VetBuddy export is missing the VOW phone audit fields.")
+        records = []
+        phones = defaultdict(set)
+        for index, values in enumerate(rows[header + 1:], header + 2):
+            source = dict(zip(rows[header], values))
+            serial = source.get("Sr No.", source.get("Sr No"))
+            if not text(serial).isdigit():
+                continue
+            day = report_date(source["Date"])
+            bill = text(source["Invoice #"])
+            if not bill or not first <= day <= last:
+                raise ValueError("VetBuddy audit found an invalid invoice or date.")
+            phone = normalized_phone(source["Primary Phone"])
+            if phone:
+                phones[day, bill].add(phone)
+            records.append({
+                "source": "Vetbuddy", "row": index, "date": day, "bill": bill,
+                "name": source["Services and Goods"],
+                "revenue": 0,
+            })
+        if unit == "Madurai":
+            vow = set()
+            exclude_vow_invoices(records, [], excluded_bills=vow)
+        else:
+            vow = {(row["date"], row["bill"]) for row in records if is_vow_service(row["name"])}
+        result[unit] = {(day, phone) for day, bill in vow for phone in phones[day, bill]}
+    return result
+
+
 def read_sales(path):
     from daily_sales_rules import po_number_header
     from closing_stock_validation import header
@@ -43,12 +80,12 @@ def read_sales(path):
            ("Outlet Name", "Bill Dt.", "Bill No", "Item Amt BeforeGST", "Sold Qty")}
     pos["po"] = titles.index(po_number_header(titles))
     pos["cost"] = cost[0]
-    return pos, [row for row in rows[header_index + 1:] if row and row[0].strip()]
+    return titles, pos, [row for row in rows[header_index + 1:] if row and row[0].strip()]
 
 
-def reconcile(sales_path, returns, wastage, master, first, last):
+def reconcile(sales_path, returns, wastage, master, first, last, *, vow_phones=None):
     from closing_stock_validation import code_text, columns, field_date, number
-    from daily_sales_rules import canonical, has_vow_po
+    from daily_sales_rules import RETAIL_PHONE_COLUMNS, canonical, has_vow_po, retail_phones
     from sales_mis_archive import UNITS
 
     by_outlet = {canonical(outlet): unit for unit, outlet in UNITS.items()}
@@ -56,7 +93,10 @@ def reconcile(sales_path, returns, wastage, master, first, last):
     flags = {unit: Counter() for unit in UNITS}
     bills = {}
     sales = []
-    pos, rows = read_sales(sales_path)
+    titles, pos, rows = read_sales(sales_path)
+    violations = defaultdict(set)
+    if vow_phones is not None and not set(RETAIL_PHONE_COLUMNS).intersection(titles):
+        raise ValueError("3123 is missing phone columns required to audit VOW billing.")
 
     def transaction_date(value, datemode):
         day = field_date(value, datemode)
@@ -77,7 +117,11 @@ def reconcile(sales_path, returns, wastage, master, first, last):
         sales.append((sales_key, row))
 
     for key, row in sales:
-        unit = key[0]
+        unit, day, bill = key
+        if vow_phones is not None and not bills[key]:
+            phones = retail_phones(dict(zip(titles, row)))
+            if any((day, phone) in vow_phones[unit] for phone in phones):
+                violations[unit].add((day, bill))
         value = number(row[pos["Item Amt BeforeGST"]], "3123 Item Amt BeforeGST")
         quantity = number(row[pos["Sold Qty"]], "3123 Sold Qty")
         if value < 0 or quantity < 0:
@@ -145,6 +189,8 @@ def reconcile(sales_path, returns, wastage, master, first, last):
     for unit, values in totals.items():
         values["net_retail_before_gst"] = values["sales_before_gst"] - values["returns_wot"]
         summary[unit] = {key: format(values[key], "f") for key in (*AMOUNTS, "net_retail_before_gst")}
+        if vow_phones is not None:
+            summary[unit]["vow_violation_bills"] = len(violations[unit])
         summary[unit]["review"] = dict(flags[unit])
     return {"from": first.isoformat(), "to": last.isoformat(), "units": summary}
 
