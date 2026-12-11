@@ -17,12 +17,12 @@ class FinanceReconciliationTests(TestCase):
         with TemporaryDirectory() as tmp:
             sales = Path(tmp) / "sales.csv"
             sales.write_text(
-                "S.No,Outlet Name,Bill Dt.,Bill No,Item Amt BeforeGST,Sold Qty,PO No,Cost WOT\n"
-                "1,Sanchu Madurai,01-12-2026,M1,100.10,1,,40\n"
-                "2,Sanchu Madurai,02-12-2026,M2,10,1,Ref-vOw-12,4\n"
-                "3,Sanchu Madurai,02-12-2026,M2,5,1,,2\n"
-                "4,Sanchu Coimbatore,02-12-2026,C1,65,1,,25\n"
-                "5,Sanchu Velachery,02-12-2026,V1,999,1,,200\n"
+                "S.No,Outlet Name,Bill Dt.,Bill No,Item Amt BeforeGST,Sold Qty,PO No,Cost WOT,Phone1\n"
+                "1,Sanchu Madurai,01-12-2026,M1,100.10,1,,40,9876543210\n"
+                "2,Sanchu Madurai,02-12-2026,M2,10,1,Ref-vOw-12,4,9876543210\n"
+                "3,Sanchu Madurai,02-12-2026,M2,5,1,,2,\n"
+                "4,Sanchu Coimbatore,02-12-2026,C1,65,1,,25,\n"
+                "5,Sanchu Velachery,02-12-2026,V1,999,1,,200,\n"
                 ",,,,1179.10,,,\n",
                 encoding="utf-8",
             )
@@ -39,13 +39,17 @@ class FinanceReconciliationTests(TestCase):
                 ("Sanchu Coimbatore", "01-12-2026", 99, "", 1),
             ])
             master = report(("Item Code", "KOM"), [(10, "FEED"), (20, "GROOMING"), (30, "HYGIENE")])
-            summary = reconcile(sales, returns, wastage, master, start, end)["units"]
+            summary = reconcile(sales, returns, wastage, master, start, end, vow_phones={
+                "Madurai": {(start, "9876543210"), (date(2026, 12, 2), "9876543210")},
+                "Coimbatore": set(),
+            })["units"]
 
         madurai, coimbatore = summary["Madurai"], summary["Coimbatore"]
         self.assertEqual(madurai["net_retail_before_gst"], "90.90")
         self.assertEqual(madurai["product_cost_wot_as_exported"], "40")
         self.assertEqual(madurai["consultation_cogs"], "20")
         self.assertEqual(madurai["cleaning_supplies"], "6")
+        self.assertEqual(madurai["vow_violation_bills"], 1)
         self.assertEqual(madurai["vow_sales_before_gst"], "15")
         self.assertEqual(madurai["vow_returns_wot"], "5")
         self.assertEqual(madurai["vow_wastage_wot"], "12")
