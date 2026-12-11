@@ -2,82 +2,100 @@ name: Coimbatore Runo WhatsApp
 
 on:
   schedule:
-    - cron: '43 23 * * *' # 05:13 IST.
+    - cron: '7 23 * * *' # 04:37 IST preparation
+    - cron: '33 23 * * *' # 05:03 IST preload for 05:13
+    - cron: '47 23 * * *' # 05:17 IST fallback
   workflow_dispatch:
     inputs:
       check_only:
-        description: Validate the live workbook and Green API connection without sending
+        description: Validate without sending when set
         type: boolean
         default: true
+      operation:
+        description: Build the workbook, verify a staged workbook, or deliver
+        type: choice
+        options: [build, verify, deliver]
+        default: build
 
 permissions:
-  contents: write
-
-concurrency:
-  group: runo-coimbatore-whatsapp
-  cancel-in-progress: false
+  contents: read
 
 jobs:
-  deliver:
-    if: github.ref == 'refs/heads/main'
+  prepare:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event.schedule == '7 23 * * *' ||
+      (github.event_name == 'workflow_dispatch' && inputs.operation == 'build' && inputs.check_only))
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 17
+    concurrency:
+      group: coimbatore-runo-prepare
+      cancel-in-progress: false
     steps:
-      - name: Check recipient configuration
-        id: recipient
-        env:
-          GREEN_API_RUNO_COIMBATORE_NUMBER: ${{ secrets.GREEN_API_RUNO_COIMBATORE_NUMBER }}
-        run: |
-          if [ -n "$GREEN_API_RUNO_COIMBATORE_NUMBER" ]; then
-            echo 'configured=true' >> "$GITHUB_OUTPUT"
-          else
-            echo 'Coimbatore delivery is paused until the recipient secret is configured.'
-          fi
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        if: steps.recipient.outputs.configured == 'true'
         with:
           persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
-        if: steps.recipient.outputs.configured == 'true'
         with:
           python-version: '3.11'
-      - if: steps.recipient.outputs.configured == 'true'
-        run: python -m pip install --disable-pip-version-check 'openpyxl==3.1.5' 'Pillow==11.3.0'
-      - name: Build and validate yesterday's Coimbatore workbook
-        if: steps.recipient.outputs.configured == 'true'
+      - run: python -m pip install --disable-pip-version-check 'openpyxl==3.1.5' 'Pillow==11.3.0' 'cryptography==50.0.2'
+      - name: Build and stage the verified prior-day workbook
         id: report
         env:
           RUNO_API_KEY: ${{ secrets.RUNO_API_KEY }}
+          SANCHU_CLOUD_MASTER_KEY: ${{ secrets.SANCHU_CLOUD_MASTER_KEY }}
         run: |
+          umask 077
           day="$(TZ=Asia/Kolkata date -d yesterday +%F)"
           report="$RUNNER_TEMP/Coimbatore Daily Runo Analysis $day.xlsx"
           python cloud_delivery_policy.py python -m runo_daily.coimbatore_report build "$report" "$day"
+          python cloud_delivery_policy.py python prepared_whatsapp.py pack coimbatore-runo --source "$RUNNER_TEMP" --output "$RUNNER_TEMP/prepared.fernet"
           echo "day=$day" >> "$GITHUB_OUTPUT"
           echo "path=$report" >> "$GITHUB_OUTPUT"
-      - name: Check the morning window before publishing
-        if: steps.recipient.outputs.configured == 'true'
-        run: python cloud_delivery_policy.py
-      - name: Keep the private Coimbatore workbook for one day
-        if: steps.recipient.outputs.configured == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.check_only)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: whatsapp-prepared-coimbatore-runo-${{ steps.report.outputs.day }}
+          path: ${{ runner.temp }}/prepared.fernet
+          retention-days: 1
+          if-no-files-found: error
+      - name: Keep the private Coimbatore workbook for Mac sync
+        if: github.event_name == 'schedule'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: coimbatore-runo-workbook
           path: ${{ steps.report.outputs.path }}
           retention-days: 1
           if-no-files-found: error
-      - name: Check or send the validated workbook
-        if: steps.recipient.outputs.configured == 'true'
+
+  deliver:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event.schedule == '33 23 * * *' || github.event.schedule == '47 23 * * *' ||
+      (github.event_name == 'workflow_dispatch' && (inputs.operation != 'build' || !inputs.check_only)))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    concurrency:
+      group: runo-coimbatore-whatsapp
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - run: python -m pip install --disable-pip-version-check 'openpyxl==3.1.5' 'Pillow==11.3.0' 'cryptography==50.0.2'
+      - name: Load the prepared workbook and hold for 05:13 IST
         env:
+          OPERATION: ${{ github.event_name == 'workflow_dispatch' && (inputs.operation == 'verify' || inputs.check_only) && 'verify' || 'deliver' }}
           GH_TOKEN: ${{ github.token }}
-          CHECK_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.check_only }}
-          REPORT_PATH: ${{ steps.report.outputs.path }}
-          REPORT_DATE: ${{ steps.report.outputs.day }}
+          SANCHU_CLOUD_MASTER_KEY: ${{ secrets.SANCHU_CLOUD_MASTER_KEY }}
           GREEN_API_URL: ${{ secrets.GREEN_API_URL }}
           GREEN_API_MEDIA_URL: ${{ secrets.GREEN_API_MEDIA_URL }}
           GREEN_API_INSTANCE_ID: ${{ secrets.GREEN_API_INSTANCE_ID }}
           GREEN_API_TOKEN: ${{ secrets.GREEN_API_TOKEN }}
           GREEN_API_RUNO_COIMBATORE_NUMBER: ${{ secrets.GREEN_API_RUNO_COIMBATORE_NUMBER }}
-        run: |
-          mode=send
-          if [ "$CHECK_ONLY" = true ]; then mode=check; fi
-          python cloud_delivery_policy.py python -m runo_daily.coimbatore_report "$mode" "$REPORT_PATH" "$REPORT_DATE"
+        run: python cloud_delivery_policy.py python prepared_whatsapp.py "$OPERATION" coimbatore-runo

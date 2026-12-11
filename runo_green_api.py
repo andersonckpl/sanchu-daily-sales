@@ -13,8 +13,10 @@ from green_api_daily_sales import (
     green_request, recipients, setting,
 )
 from runo_daily.mac_download import fetch
+from prepared_whatsapp import wait_for_send
 
-RUNO_SEND_TIME = time(6, 30)
+RUNO_PRELOAD_TIME = time(6, 20)
+RUNO_SEND_TIME = time(6, 37)
 XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 
 
@@ -24,7 +26,7 @@ def main():
     token = setting('GH_TOKEN', GITHUB_TOKEN_PATTERN)
     if not check_only and (
         now.date() <= PILOT_DATE or not morning_window_open(now)
-        or now.time() < RUNO_SEND_TIME or not pilot_verified(token)
+        or now.time() < RUNO_PRELOAD_TIME or not pilot_verified(token)
     ):
         print('Runo cloud delivery is outside its authorized window.')
         return
@@ -38,7 +40,8 @@ def main():
     credential = setting('GREEN_API_TOKEN', r'[A-Za-z0-9_-]+')
     report_day = now.date() - timedelta(days=1)
     filename = f'Daily Runo Analysis {report_day}.xlsx'
-    deadline = monotonic() + 8 * 60
+    due = now.replace(hour=RUNO_SEND_TIME.hour, minute=RUNO_SEND_TIME.minute, second=0, microsecond=0)
+    deadline = monotonic() + 8 * 60 + max(0, (due - now).total_seconds())
     while True:
         artifact = fetch(report_day, token)
         if artifact is not None:
@@ -57,6 +60,7 @@ def main():
         print('Arun’s number matches the approved roster. Workbook and Green API checks passed. No message sent.')
         return
 
+    wait_for_send(now.date(), RUNO_SEND_TIME)
     commit = setting('GITHUB_SHA', r'[a-f0-9]{40}')
     with TemporaryDirectory() as folder:
         path = Path(folder) / filename

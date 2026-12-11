@@ -2,7 +2,8 @@ name: Runo WhatsApp to Arun
 
 on:
   schedule:
-    - cron: '7 1 * * *' # 06:37 IST.
+    - cron: '52 0 * * *' # 06:22 IST preload.
+    - cron: '7 1 * * *' # 06:37 IST fallback.
   workflow_dispatch:
     inputs:
       check_only:
@@ -22,7 +23,7 @@ jobs:
   deliver:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 22
+    timeout-minutes: 30
     steps:
       - name: Check the Runo cutover setting
         id: gate
