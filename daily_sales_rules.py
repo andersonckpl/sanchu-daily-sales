@@ -134,7 +134,17 @@ def roles_file(path):
         return {text(r['Source name']):(text(r['Display name']),text(r['Role'])) for r in csv.DictReader(f)}
 
 
-def service_group(cat,sub):
+EMERGENCY_CONSULTATION = 'Emergency Consultation'
+NIGHT_CONSULTATION_SUBCATEGORIES = frozenset({'night consultation', 'emergency consultation'})
+
+
+def is_emergency_consultation(*values):
+    return any(canonical(value) == 'emergency consultation' for value in values)
+
+
+def service_group(cat, sub, name=None):
+    if is_emergency_consultation(cat, sub, name):
+        return 'Clinical'
     key=re.sub(r'\s+\d+(?:\.\d+)?%','',text(cat)).strip().casefold()
     return {'treatment':'Clinical','spa and saloon':'Saloon','boarding':'Boarding',
             'vaccination':'Vaccination','diagnostics':'Diagnostic','laboratory':'Diagnostic'}.get(key,'Other / '+(text(cat) or 'Unmapped'))
@@ -186,7 +196,7 @@ def parse(vb,gf,master,roles,*,phone_audit=None):
         if clinic and clinic!=CLINIC:flags.append(['INFO','Performed clinic differs',str(n),'Retained under Madurai billed unit: '+clinic])
         records.append(dict(source='Vetbuddy',date=dt.date(),time=dt.strftime('%H:%M:%S'),hour=dt.hour,
             client=client,bill=bill,patient=text(r['Patient']),patient_id=patient_id,raw_client=raw_client,item=text(r.get('SKU')),name=text(r['Services and Goods']),
-            category=service_group(r['Plan Category'],r['Plan SubCategory']),subcategory=text(r['Plan SubCategory']) or 'Unspecified',
+            category=service_group(r['Plan Category'], r['Plan SubCategory'], r['Services and Goods']),subcategory=text(r['Plan SubCategory']) or 'Unspecified',
             broad=text(r['Plan Category']),doctor=display,role=role,qty=amount(r['Qty']),revenue=amount(r['Net Sales'])-amount(r['Net Return']),
             sales=amount(r['Net Sales']),returns=amount(r['Net Return']),discount=amount(r.get('Discount')),row=n,
             visit=amount(r['Qty'])>0,raw_category=text(r['Plan Category']),raw_doctor=source_name))
@@ -352,6 +362,13 @@ def enrich(records,path,flags):
         r['pbi_plan']='';r['pbi_sub']='';r['count_rule']='Retail: customer-days'
         if r['source']!='Vetbuddy':continue
         entry=master.get(canonical(r['name']))
+        if is_emergency_consultation(r['name'], r['subcategory'], r.get('raw_category')):
+            r['pbi_plan'] = 'Services'
+            r['pbi_sub'] = EMERGENCY_CONSULTATION
+            r['service_walkins'] = max(0, r['qty'])
+            r['clinical_anchor'] = r['service_walkins']
+            r['count_rule'] = 'Approved Emergency Consultation mapping'
+            continue
         if entry:
             r['pbi_plan']=entry['PowerBI plan'] or '(Blank)';r['pbi_sub']=entry['PowerBI subcategory']
             r['service_walkins']=max(0,r['qty'])*int(entry['Count as service walk-in'])
@@ -364,7 +381,9 @@ def enrich(records,path,flags):
             r['count_rule']='Unmapped service: '+('source subcategory anchor fallback' if is_anchor else 'treated as add-on; review mapping')
             unknown[r['name']]+=1
         # Clinical's main visit trigger excludes surgery/procedures/medication add-ons.
-        clinical=r['pbi_sub'] in ('Consultation','Night Consultation','Review','Vaccination') or r['pbi_plan']=='Free Review Visit'
+        clinical = (canonical(r['pbi_sub']) in NIGHT_CONSULTATION_SUBCATEGORIES
+                    or r['pbi_sub'] in ('Consultation', 'Review', 'Vaccination')
+                    or r['pbi_plan'] == 'Free Review Visit')
         if not entry:clinical=r['category'] in ('Clinical','Vaccination') and r['service_walkins']>0
         if clinical:r['clinical_anchor']=max(0,r['qty'])
     for r in records:
