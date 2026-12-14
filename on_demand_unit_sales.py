@@ -63,7 +63,7 @@ def madurai(root, day):
                    os.environ["SANCHU_CLOUD_MASTER_KEY"], root)
     dashboard.MASTERS = root / "Masters"
     args = SimpleNamespace(headless=True, login=False, refresh=True,
-                           test_relogin=False, diagnose=False)
+                           test_relogin=False, diagnose=False, include_returns=True)
     for module, label in ((vb, "vetbuddy"), (gf, "gofrugal")):
         module.ROOT = root
         module.PRIVATE = root / (label + "-private")
@@ -79,16 +79,20 @@ def madurai(root, day):
     retail = gf.OUT / name
     if hashlib.sha256(retail.read_bytes()).hexdigest() != span["sha256"]:
         raise ValueError("GoFrugal export failed checksum validation.")
-    rows, coverage, _, sources, _ = dashboard.load_sources([vet], [retail])
+    rows, coverage, _, sources, tagged = dashboard.load_sources([vet], [retail])
     if not dashboard.covered(coverage, day, day):
         raise ValueError("Both exports must cover the requested day.")
-    return rows, sources
+    from gofrugal_daily_returns import manifest_path, read_range
+
+    returns = read_range(manifest_path(gf.OUT, day, day), day, day, 'Sanchu Madurai')
+    return rows, sources, tagged, returns
 
 
 def coimbatore(root, day):
     from coimbatore_sales_pilot import download
-    rows, _, sources = download(root, day, day)
-    return rows, sources
+    returns = []
+    rows, excluded, sources = download(root, day, day, retail_returns=returns)
+    return rows, sources, [row for row in excluded if row["source"] == "GoFrugal"], returns
 
 
 def main():
@@ -107,9 +111,22 @@ def main():
             os.environ.pop(key, None)
         with TemporaryDirectory(prefix="sanchu-unit-sales-") as tmp, open(os.devnull, "w") as quiet:
             with redirect_stdout(quiet), redirect_stderr(quiet):
-                rows, provenance = (madurai if unit == "Madurai" else coimbatore)(Path(tmp), day)
+                rows, provenance, tagged, returns = (madurai if unit == "Madurai" else coimbatore)(Path(tmp), day)
             stage = "validating unit totals and source times"
             report = result(unit, day, partial, rows, provenance, started)
+            from gofrugal_daily_returns import adjustments
+
+            matched = [row for row in rows if row.get("vow_violation")]
+            regular = [row for row in rows if not row.get("vow_violation")]
+            negatives, unmatched = adjustments(regular, tagged + matched, returns)
+            deduction = -sum(Decimal(str(row["revenue"])) for row in negatives)
+            excluded = sum(Decimal(str(row["revenue"])) for row in matched)
+            report["phone_matched_sale_deduction"] = str(excluded.quantize(Decimal("0.01")))
+            report["gofrugal_3126_deduction"] = str(deduction.quantize(Decimal("0.01")))
+            report["gofrugal_3126_lines"] = len(returns)
+            report["unmatched_originals"] = len(unmatched)
+            report["net_gofrugal"] = str((Decimal(report["source_totals"]["GoFrugal"]) - excluded - deduction).quantize(Decimal("0.01")))
+            report["net_sales"] = str((Decimal(report["total"]) - excluded - deduction).quantize(Decimal("0.01")))
         print("UNIT_SALES_RESULT " + json.dumps(report, separators=(",", ":")), flush=True)
     except Exception as error:
         print(f"Sales lookup stopped while {stage} ({type(error).__name__}); no total published.", file=sys.stderr)

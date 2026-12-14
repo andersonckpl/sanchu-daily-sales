@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   lookup:
-    if: github.ref == 'refs/heads/main' && github.event.repository.private == true
+    if: github.ref == 'refs/heads/audit-daily-gofrugal-3126' && github.event.repository.private == true && inputs.sales_date == '2026-12-13'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
