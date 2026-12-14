@@ -98,6 +98,11 @@ def render(data,target):
     y=note('Pet walk-ins count unique pets per day. Categories can overlap. Consultation / Review counts billed units.',y)
     y=note('Boarding/day-care: unique pets billed for those services, not occupancy. Pet Store Bills: GoFrugal sale bills, counted separately.',y)
     y=note('GoFrugal Unit sales exclude bills tagged VOW in PO No and bills matching VetBuddy VOW phone numbers.',y)
+    if data.get('gofrugal_returns_verified'):
+        y=note('GoFrugal net sales deduct report 3126 returns before GST on the return date.',y)
+        unmatched=data.get('gofrugal_unmatched_return_lines_mtd',0)
+        if unmatched:
+            y=note(f'MTD includes {unmatched} GoFrugal return lines whose original bills were outside the available sales data or unmatched.',y,'#8c6527')
     if data.get('november_vow_adjustment'):
         y=note('November MTD deducts the remaining balance of the approved 2 Nov GoFrugal VOW adjustment.',y)
     if targets.get('current_monthly') is None:y=note('Monthly revenue target not supplied; target shown as a dash.',y,'#8c6527')

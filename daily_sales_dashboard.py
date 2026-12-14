@@ -169,7 +169,7 @@ def required_ads(asof,monthly_target,mtd_revenue):
         'status':'target_achieved' if gap==0 else 'month_closed' if remaining==0 else 'target_missing' if monthly_target is None else 'data_missing' if mtd_revenue is None else 'open'}
 
 
-def build(records,coverage,asof,flags,provenance,*,retail_vow=()):
+def build(records,coverage,asof,flags,provenance,*,retail_vow=(), retail_returns=None):
     if not covered(coverage,asof,asof):raise ValueError('Both sources must cover the report date.')
     pa,pb,ca,cb=rules.previous_range(asof)
     full_start=asof.replace(day=1)
@@ -186,6 +186,15 @@ def build(records,coverage,asof,flags,provenance,*,retail_vow=()):
         for (day, bill), rows in violation_bills.items()
     ]
     excluded_vow = [*retail_vow, *violation_vow]
+    return_rows, unmatched_returns = [], []
+    if retail_returns is not None:
+        from gofrugal_daily_returns import adjustments
+
+        if any(row['source'] == 'GoFrugal' and not row.get('manual_adjustment')
+               and (row['qty'] < 0 or row['revenue'] < 0) for row in records):
+            raise ValueError('GoFrugal 3123 contains signed lines. Verify returns before deducting 3126.')
+        return_rows, unmatched_returns = adjustments(records, excluded_vow, retail_returns)
+        records = records + return_rows
     today=select(records,asof,asof);vb=select(records,asof,asof,'Vetbuddy');gf=select(records,asof,asof,'GoFrugal')
     current=summary(today)
     mtd=summary(select(records,full_start,asof)) if covered(coverage,full_start,asof) else None
@@ -243,7 +252,7 @@ def build(records,coverage,asof,flags,provenance,*,retail_vow=()):
     if unmapped_items:issues.append(str(len(unmapped_items))+' retail item codes need mapping.')
     if fallback:issues.append(str(len(fallback))+' billed services have an unrecognized Plan Category; review mapping.')
     if not aligned:issues.append('Aligned MTD comparison unavailable: both sources must cover '+period(pa,pb)+' and '+period(ca,cb)+'.')
-    if not vb or not (daily_vow or any(not r.get('manual_adjustment') for r in gf)):
+    if not vb or not (daily_vow or any(r.get('bill') and not r.get('manual_adjustment') for r in gf)):
         issues.append('One source has no transaction lines on this date; review before reporting zero.')
     # Reconcile every revenue section; category/doctor pet counts are not additive.
     assert abs(sum(x['revenue'] for x in categories)-current['hospital_revenue'])<0.011
@@ -260,6 +269,9 @@ def build(records,coverage,asof,flags,provenance,*,retail_vow=()):
         'masters':{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in MASTERS.glob('*.csv')},
         'service_mapping_check':service_self_check.report(records,asof,asof),
         'source_flags':[list(x) for x in flags],
+        'gofrugal_returns_verified': retail_returns is not None,
+        'gofrugal_returns_deducted': -rules.total(select(return_rows, asof, asof)),
+        'gofrugal_unmatched_return_lines_mtd': sum(full_start <= day <= asof for day in unmatched_returns),
         'gofrugal_vow_violation_bills':len(select(violation_vow, asof, asof)),
         'gofrugal_vow_excluded': {'daily': {'bills': len(daily_vow), 'revenue': rules.total(daily_vow)},
                                   'mtd': {'bills': len(mtd_vow), 'revenue': rules.total(mtd_vow)} if mtd is not None else None},
@@ -279,12 +291,17 @@ def main():
     parser.add_argument('--date',type=date.fromisoformat,required=True)
     parser.add_argument('--vb',type=Path,action='append',required=True)
     parser.add_argument('--gf',type=Path,action='append',required=True)
+    parser.add_argument('--gofrugal-returns', type=Path, required=True)
     parser.add_argument('--output',type=Path,default=ROOT/'Output')
     parser.add_argument('--metrics-only',action='store_true')
     parser.add_argument('--monthly-target',type=Decimal,help='Monthly total revenue target before GST; saves for the report month')
     args=parser.parse_args()
     records,coverage,flags,sources,vow=load_sources(args.vb,args.gf)
-    data=build(records,coverage,args.date,flags,sources,retail_vow=vow)
+    from gofrugal_daily_returns import read_range
+
+    first = (args.date.replace(day=1) - timedelta(days=1)).replace(day=1)
+    returns = read_range(args.gofrugal_returns, first, args.date, 'Sanchu Madurai')
+    data=build(records,coverage,args.date,flags,sources,retail_vow=vow,retail_returns=returns)
     data['targets']=target_data(args.date,args.monthly_target)
     data['targets'].update(required_ads(args.date,data['targets']['current_monthly'],data['mtd']['revenue'] if data['mtd'] else None))
     args.output.mkdir(parents=True,exist_ok=True)

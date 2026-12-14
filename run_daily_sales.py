@@ -41,7 +41,7 @@ def main():
             # Vetbuddy v6 splits its range into <=30-day exports; GoFrugal v3
             # downloads the exact full range. No --login in unattended runs.
             run(['bash','download_vetbuddy.sh','--from',str(start),'--to',str(day),'--refresh'])
-            run(['bash','download_gofrugal.sh','--from',str(start),'--to',str(day),'--refresh'])
+            run(['bash','download_gofrugal.sh','--from',str(start),'--to',str(day),'--refresh','--include-returns'])
         vb=[]
         for a,b in chunks(start,day):
             path=ROOT/'Downloads'/'Vetbuddy'/('Vetbuddy_Madurai_'+str(a)+'_to_'+str(b)+'.xls')
@@ -54,7 +54,9 @@ def main():
         gf=folder/name
         if not gf.exists():raise FileNotFoundError('Referenced GoFrugal CSV is missing.')
         target_args=['--monthly-target',args.monthly_target] if args.monthly_target is not None else []
-        run([sys.executable,str(ROOT/'daily_sales_dashboard.py'),'--date',str(day),*vb,'--gf',str(gf),*target_args])
+        returns = folder / f'GoFrugal_3126_{start}_to_{day}.json'
+        run([sys.executable,str(ROOT/'daily_sales_dashboard.py'),'--date',str(day),*vb,'--gf',str(gf),
+             '--gofrugal-returns',str(returns),*target_args])
         info=json.loads((ROOT/'Output'/('Daily Sales Madurai '+str(day)+'.json')).read_text(encoding='utf-8'))
         print('DASHBOARD IMAGE:',ROOT/'Output'/('Daily Sales Madurai '+str(day)+'.png'))
         if not info['ready_for_delivery']:
