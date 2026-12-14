@@ -2,19 +2,17 @@ name: Daily cloud scorecard (no WhatsApp)
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: '41 0 * * *' # 06:11 IST: leave time to build and validate the prior-day report.
 
 permissions:
   contents: read
 
 concurrency:
-  group: cloud-sales-image-test
+  group: vetbuddy-vow-private-preview
   cancel-in-progress: false
 
 jobs:
   window:
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.event.repository.private && github.ref == 'refs/heads/preview-vetbuddy-vow-review-2026-12-13'
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     outputs:
@@ -103,26 +101,16 @@ jobs:
           GOFRUGAL_USERNAME: ${{ secrets.GOFRUGAL_USERNAME }}
           GOFRUGAL_PASSWORD: ${{ secrets.GOFRUGAL_PASSWORD }}
           SANCHU_CLOUD_MASTER_KEY: ${{ secrets.SANCHU_CLOUD_MASTER_KEY }}
-        run: python cloud_delivery_policy.py python cloud_prepare.py
-      - name: Check the morning window before publishing
-        id: publish_window
-        if: always()
-        run: python cloud_delivery_policy.py
+        run: |
+          test "$(TZ=Asia/Kolkata date -d yesterday +%F)" = 2026-12-13
+          python cloud_prepare.py
       - name: Retain image and small validation summary for one day
-        if: always() && steps.publish_window.outcome == 'success'
+        if: success()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: cloud-sales-scorecard
+          name: madurai-daily-sales-vow-preview
           path: |
             cloud-output/*.png
             cloud-output/cloud-prepare-result.json
           retention-days: 1
           if-no-files-found: ignore
-      - name: Retain the Daily Review scorecard for WhatsApp delivery
-        continue-on-error: true
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: cloud-daily-review-scorecard
-          path: cloud-review-output/
-          retention-days: 1
-          if-no-files-found: warn

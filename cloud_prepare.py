@@ -131,6 +131,11 @@ def main():
                 from PIL import Image
                 image = root / ('Daily Sales Madurai ' + str(day) + '.png')
                 render(data, image)
+                result['vetbuddy_vow_review'] = data['vetbuddy_vow_review']
+                if not data['vetbuddy_vow_review']['bills']:
+                    example = dict(data, unit_label='MADURAI / ILLUSTRATIVE VOW NOTE',
+                                   vetbuddy_vow_review={'bills': 1, 'services': ['Example VOW service']})
+                    render(example, output / 'Madurai_Daily_Sales_2026-12-13_Layout_Example.png')
                 if image.stat().st_size > 10_000_000:
                     raise ValueError('Scorecard image exceeds the output limit.')
                 with Image.open(image) as png:
