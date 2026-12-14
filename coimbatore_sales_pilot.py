@@ -81,7 +81,7 @@ def split(hospital, retail, start, end):
                 "client": client, "raw_client": client, "row": 0,
                 "raw_doctor": rules.text(row.get("Doctor")),
                 "raw_category": raw_category, "subcategory": subcategory,
-                "category": rules.service_group(raw_category, subcategory),
+                "category": rules.service_group(raw_category, subcategory, name),
                 "sales": sales, "returns": returns, "revenue": sales - returns,
             })
     for (day, bill), lines in retail.items():

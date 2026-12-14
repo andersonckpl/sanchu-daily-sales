@@ -116,7 +116,7 @@ def is_daycare(row):
 def day_score(rows):
     value=summary(rows);vb=[r for r in rows if r['source']=='Vetbuddy'];gf=[r for r in rows if r['source']=='GoFrugal']
     def pet_count(predicate):return rules.visits([r for r in vb if predicate(r)])
-    consultation_subcategories = {'consultation', 'review', 'night consultation', 'review night', 'night review'}
+    consultation_subcategories = {'consultation', 'review', 'review night', 'night review'} | rules.NIGHT_CONSULTATION_SUBCATEGORIES
     consultations = sum(
         r['qty'] for r in vb
         if r['walkin_category'] == 'Clinical'
@@ -130,7 +130,8 @@ def day_score(rows):
         grooming=pet_count(lambda r:r['walkin_category']=='Saloon'),
         boarding=pet_count(lambda r:r['walkin_category']=='Boarding' and not is_daycare(r)),
         daycare=pet_count(lambda r:r['walkin_category']=='Boarding' and is_daycare(r)),
-        night=pet_count(lambda r:r['walkin_category']=='Clinical' and rules.canonical(r['pbi_sub'] or r['subcategory'])=='night consultation'),
+        night=pet_count(lambda r: r['walkin_category'] == 'Clinical'
+                        and rules.canonical(r['pbi_sub'] or r['subcategory']) in rules.NIGHT_CONSULTATION_SUBCATEGORIES),
         pet_store_bills=len({(r['bill'],r['date']) for r in gf if r['visit']}))
     return value
 

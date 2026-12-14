@@ -285,7 +285,8 @@ def vet_index(files, first, last, roles):
                 "qty": rules.amount(source["Qty"]), "subcategory": rules.text(source["Plan SubCategory"]),
                 "doctor": display, "role": role, "sales": sales,
                 "returns": returns, "revenue": sales - returns,
-                "category": rules.service_group(source["Plan Category"], source["Plan SubCategory"]),
+                "category": rules.service_group(source["Plan Category"], source["Plan SubCategory"],
+                                                source["Services and Goods"]),
             })
         if unit == "Madurai":
             vow = set()
