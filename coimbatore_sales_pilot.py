@@ -110,7 +110,7 @@ def load(hospital_path, retail_rows, start, end):
     return split(hospital, retail, start, end)
 
 
-def download(root, start, end):
+def download(root, start, end, *, retail_returns=None):
     import gofrugal_download as gf
     import vetbuddy_download as vb
 
@@ -134,7 +134,8 @@ def download(root, start, end):
         vb.CLINIC = matches[0]
         original_configure(page, first, last)
 
-    args = SimpleNamespace(headless=True, login=False, refresh=True, test_relogin=False, diagnose=False)
+    args = SimpleNamespace(headless=True, login=False, refresh=True, test_relogin=False,
+                           diagnose=False, include_returns=retail_returns is not None)
     for module in (vb, gf):
         print(f"Downloading Coimbatore inputs from {module.__name__}.", flush=True)
         try:
@@ -168,11 +169,15 @@ def download(root, start, end):
              "downloaded_at_IST": dashboard.download_time(path, source, start, end)}
             for source, path in (("Vetbuddy", vb_path), ("GoFrugal", gf_path))
         ]
+        if retail_returns is not None:
+            from gofrugal_daily_returns import manifest_path, read_range
+
+            retail_returns.extend(read_range(manifest_path(gf.OUT, start, end), start, end, OUTLET))
         return regular, excluded, provenance
     raise ValueError("Could not read the GoFrugal export.")
 
 
-def build_scorecard(day, regular, excluded, covered, provenance, masters):
+def build_scorecard(day, regular, excluded, covered, provenance, masters, *, retail_returns=None):
     import service_self_check
 
     if {row["source"] for row in regular + excluded if row["date"] == day} != {"Vetbuddy", "GoFrugal"}:
@@ -197,7 +202,7 @@ def build_scorecard(day, regular, excluded, covered, provenance, masters):
     vow = [{"date": day, "bill": bill, "revenue": rules.total(rows)}
            for (day, bill), rows in retail_vow.items()]
     data = dashboard.build(regular, {"Vetbuddy": covered, "GoFrugal": covered},
-                           day, flags, provenance, retail_vow=vow)
+                           day, flags, provenance, retail_vow=vow, retail_returns=retail_returns)
     data["targets"] = dashboard.target_data(day, unit="Coimbatore")
     data["targets"].update(dashboard.required_ads(day, data["targets"]["current_monthly"],
                                                  data["mtd"]["revenue"]))
@@ -219,16 +224,17 @@ def prepare(folder, delivery_day):
         decrypt_bundle(Path(__file__).parent / "encrypted/cloud-masters.fernet",
                        os.environ["SANCHU_CLOUD_MASTER_KEY"], root)
         dashboard.MASTERS = masters
-        regular, excluded, provenance = [], [], []
+        regular, excluded, provenance, returns = [], [], [], []
         covered = set()
         for start, end in ((previous_end.replace(day=1), previous_end), (first, report_day)):
             print(f"Checking Coimbatore trading period {start} to {end}.", flush=True)
-            rows, vow, sources = download(root / start.isoformat(), start, end)
+            rows, vow, sources = download(root / start.isoformat(), start, end, retail_returns=returns)
             regular.extend(rows)
             excluded.extend(vow)
             provenance.extend(sources)
             covered.update(dashboard.coverage_days(start, end))
-        data = build_scorecard(report_day, regular, excluded, covered, provenance, masters)
+        data = build_scorecard(report_day, regular, excluded, covered, provenance, masters,
+                               retail_returns=returns)
         image = folder / f"Coimbatore Daily Sales {report_day}.png"
         render(data, image)
         with Image.open(image) as png:

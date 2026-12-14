@@ -619,7 +619,8 @@ def run(args,start,end):
     with (PRIVATE/'download.lock').open('a') as lock:
         try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:raise StopRun('Another GoFrugal download is running.')
-        if manifest_path.exists() and not args.refresh:
+        include_returns = getattr(args, 'include_returns', False)
+        if manifest_path.exists() and not args.refresh and not include_returns:
             previous=json.loads(manifest_path.read_text(encoding='utf-8'));name=previous['file_name']
             if Path(name).name!=name:raise StopRun('Unexpected existing CSV path.')
             source=OUT/name;validate_csv(source,start,end)
@@ -671,6 +672,9 @@ def run(args,start,end):
                     os.replace(part,target)
                     manifest=dict(details,file_name=target.name,sha256=digest,source='GoFrugal HQ browser report 3123',downloaded_at_IST=datetime.now(IST).isoformat())
                     write_json(manifest_path,manifest);write_json(OUT/'GoFrugal_Latest.json',manifest)
+                if include_returns:
+                    import gofrugal_daily_returns
+                    gofrugal_daily_returns.download(sys.modules[__name__], context, tab, start, end, OUT)
                 save_cookies(context)
                 print('SAVED:',target);print(json.dumps(details,indent=2))
                 print('Completed. No WhatsApp message sent; no schedule installed.')
@@ -694,6 +698,7 @@ def main():
     parser.add_argument('--refresh',action='store_true')
     parser.add_argument('--test-relogin',action='store_true',help='Clear dedicated GoFrugal session and prove Keychain login before download')
     parser.add_argument('--diagnose',action='store_true',help='Keep Chrome open on failure for a screenshot; no retry')
+    parser.add_argument('--include-returns', action='store_true', help='Also download and verify GoFrugal sales returns report 3126.')
     parser.add_argument('--validate-file',type=Path)
     args=parser.parse_args()
     if bool(args.start)!=bool(args.end):parser.error('Supply both --from and --to, or neither for yesterday in India.')

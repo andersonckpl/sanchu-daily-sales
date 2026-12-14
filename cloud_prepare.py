@@ -89,7 +89,7 @@ def main():
             import vetbuddy_download as vb
             import gofrugal_download as gf
             args = SimpleNamespace(headless=True, login=False, refresh=True,
-                                   test_relogin=False, diagnose=False)
+                                   test_relogin=False, diagnose=False, include_returns=True)
             for module, name in ((vb, 'Vetbuddy'), (gf, 'GoFrugal')):
                 module.ROOT = root
                 module.PRIVATE = root / (name.lower() + '-private')
@@ -115,7 +115,11 @@ def main():
                 dashboard.ROOT = root
                 dashboard.MASTERS = root / 'Masters'
                 records, coverage, flags, sources, retail_vow = dashboard.load_sources(vb_files, gf_files)
-                data = dashboard.build(records, coverage, day, flags, sources, retail_vow=retail_vow)
+                from gofrugal_daily_returns import manifest_path, read_range
+
+                returns = read_range(manifest_path(gf.OUT, start, day), start, day, 'Sanchu Madurai')
+                data = dashboard.build(records, coverage, day, flags, sources, retail_vow=retail_vow,
+                                       retail_returns=returns)
                 data['targets'] = dashboard.target_data(day, prefer_local=False)
                 data['targets'].update(dashboard.required_ads(day, data['targets']['current_monthly'],
                                       data['mtd']['revenue'] if data['mtd'] else None))
@@ -142,6 +146,8 @@ def main():
                               image_sha256=hashlib.sha256(image.read_bytes()).hexdigest(),
                               image_bytes=image.stat().st_size, mtd=data['mtd'],
                               gofrugal_vow_excluded=data['gofrugal_vow_excluded'],
+                              gofrugal_returns_deducted=data['gofrugal_returns_deducted'],
+                              gofrugal_unmatched_return_lines_mtd=data['gofrugal_unmatched_return_lines_mtd'],
                               november_vow_adjustment=data['november_vow_adjustment'],
                               service_mapping_check={k: data['service_mapping_check'][k]
                                   for k in ('automatic_services', 'unresolved_qualifying_services')})
