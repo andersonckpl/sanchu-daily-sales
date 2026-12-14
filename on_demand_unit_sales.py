@@ -119,8 +119,8 @@ def main():
             matched = [row for row in rows if row.get("vow_violation")]
             regular = [row for row in rows if not row.get("vow_violation")]
             negatives, unmatched = adjustments(regular, tagged + matched, returns)
-            deduction = -sum(Decimal(str(row["revenue"])) for row in negatives)
-            excluded = sum(Decimal(str(row["revenue"])) for row in matched)
+            deduction = -sum((Decimal(str(row["revenue"])) for row in negatives), Decimal("0"))
+            excluded = sum((Decimal(str(row["revenue"])) for row in matched), Decimal("0"))
             report["phone_matched_sale_deduction"] = str(excluded.quantize(Decimal("0.01")))
             report["gofrugal_3126_deduction"] = str(deduction.quantize(Decimal("0.01")))
             report["gofrugal_3126_lines"] = len(returns)
