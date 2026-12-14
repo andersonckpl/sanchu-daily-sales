@@ -173,6 +173,19 @@ def build(records,coverage,asof,flags,provenance,*,retail_vow=()):
     if not covered(coverage,asof,asof):raise ValueError('Both sources must cover the report date.')
     pa,pb,ca,cb=rules.previous_range(asof)
     full_start=asof.replace(day=1)
+    violation_bills = defaultdict(list)
+    unit_records = []
+    for row in records:
+        if row['source'] == 'GoFrugal' and row.get('vow_violation'):
+            violation_bills[row['date'], row['bill']].append(row)
+        else:
+            unit_records.append(row)
+    records = unit_records
+    violation_vow = [
+        {'date': day, 'bill': bill, 'revenue': rules.total(rows)}
+        for (day, bill), rows in violation_bills.items()
+    ]
+    excluded_vow = [*retail_vow, *violation_vow]
     today=select(records,asof,asof);vb=select(records,asof,asof,'Vetbuddy');gf=select(records,asof,asof,'GoFrugal')
     current=summary(today)
     mtd=summary(select(records,full_start,asof)) if covered(coverage,full_start,asof) else None
@@ -220,8 +233,8 @@ def build(records,coverage,asof,flags,provenance,*,retail_vow=()):
     for when in [asof,asof-timedelta(days=1),weekday]:
         available=covered(coverage,when,when)
         comparison.append({'date':str(when),'available':available,'metrics':day_score(select(records,when,when)) if available else None})
-    daily_vow = select(retail_vow, asof, asof)
-    mtd_vow = select(retail_vow, full_start, asof)
+    daily_vow = select(excluded_vow, asof, asof)
+    mtd_vow = select(excluded_vow, full_start, asof)
     issues=[]
     missing_ids=[r for r in vb if r['appointment_eligible'] and (not r.get('patient') or not (r.get('raw_client') or r.get('client')))]
     unmapped_items={r['item'] for r in gf if r['category']=='Unmapped'}
@@ -247,7 +260,7 @@ def build(records,coverage,asof,flags,provenance,*,retail_vow=()):
         'masters':{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in MASTERS.glob('*.csv')},
         'service_mapping_check':service_self_check.report(records,asof,asof),
         'source_flags':[list(x) for x in flags],
-        'gofrugal_vow_violation_bills':rules.vow_violation_bill_count(gf),
+        'gofrugal_vow_violation_bills':len(select(violation_vow, asof, asof)),
         'gofrugal_vow_excluded': {'daily': {'bills': len(daily_vow), 'revenue': rules.total(daily_vow)},
                                   'mtd': {'bills': len(mtd_vow), 'revenue': rules.total(mtd_vow)} if mtd is not None else None},
         'november_vow_adjustment':any(r.get('manual_adjustment') for r in select(records,full_start,asof))}

@@ -70,7 +70,7 @@ def render(data,target):
     if violations:
         label='Bill' if violations==1 else 'Bills'
         y+=4
-        y=note(f'VOW Violations - {violations} {label}',y,'#8c6527')
+        y=note(f'VOW Violations - {violations} {label} excluded. Enter VOW in the GoFrugal PO No column.', y, '#8c6527')
     y+=10;y=row('Pet Walk-ins',daily_values('walkins'),y,emphasis=True)
     y+=12;box(left,y,1132,37,'#dae6eb');text(54,y+8,'Category-wise Activity',19,heavy=True);y+=37
     for label,key in [('Consultation / Review (incl. Night)','consultations'),('Vaccination Walk-ins','vaccination'),('Grooming Walk-ins','grooming'),('Boarding Count','boarding'),('Day-Care Count','daycare'),('Pet Store Bills (Nos)','pet_store_bills'),('Night Walk-ins','night')]:
@@ -97,7 +97,7 @@ def render(data,target):
     y+=21
     y=note('Pet walk-ins count unique pets per day. Categories can overlap. Consultation / Review counts billed units.',y)
     y=note('Boarding/day-care: unique pets billed for those services, not occupancy. Pet Store Bills: GoFrugal sale bills, counted separately.',y)
-    y=note('GoFrugal Unit sales exclude bills with VOW in the PO No.',y)
+    y=note('GoFrugal Unit sales exclude bills tagged VOW in PO No and bills matching VetBuddy VOW phone numbers.',y)
     if data.get('november_vow_adjustment'):
         y=note('November MTD deducts the remaining balance of the approved 2 Nov GoFrugal VOW adjustment.',y)
     if targets.get('current_monthly') is None:y=note('Monthly revenue target not supplied; target shown as a dash.',y,'#8c6527')

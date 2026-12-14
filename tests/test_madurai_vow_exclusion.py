@@ -192,7 +192,7 @@ class GoFrugalVowTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'one PO No column'):
             self.engine.parse(hospital, retail, self.masters, {})
 
-    def test_daily_scorecard_flags_untagged_bills_using_the_matching_hospital_export(self):
+    def test_daily_scorecard_excludes_and_flags_bills_using_the_matching_hospital_export(self):
         from daily_sales_dashboard import build, load_sources
         from daily_sales_image import render
         from PIL import Image
@@ -220,11 +220,14 @@ class GoFrugalVowTests(unittest.TestCase):
         with patch('daily_sales_dashboard.MASTERS', masters):
             unit, coverage, flags, sources, vow = load_sources([earlier, later], [retail])
             scorecard = build(unit, coverage, day, flags, sources, retail_vow=vow)
-        self.assertEqual(scorecard['daily']['retail_revenue'], 40)
+        self.assertEqual(scorecard['daily']['retail_revenue'], 0)
+        self.assertEqual(scorecard['daily']['revenue'], 50)
+        self.assertEqual(scorecard['mtd']['retail_revenue'], 20)
+        self.assertEqual(scorecard['daily_comparison'][0]['metrics']['pet_store_bills'], 0)
         self.assertEqual(scorecard['gofrugal_vow_violation_bills'], 1)
         self.assertEqual([(r['date'], r['bill']) for r in unit if r.get('vow_violation')],
                          [(day, 'REUSED'), (day, 'REUSED')])
-        self.assertEqual(scorecard['gofrugal_vow_excluded']['daily'], {'bills': 1, 'revenue': 70})
+        self.assertEqual(scorecard['gofrugal_vow_excluded']['daily'], {'bills': 2, 'revenue': 110})
         output = self.root / 'Daily Sales.png'
         render(scorecard, output)
         with Image.open(output) as image:
