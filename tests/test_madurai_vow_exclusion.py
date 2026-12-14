@@ -206,8 +206,8 @@ class GoFrugalVowTests(unittest.TestCase):
         first, day = date(2026, 12, 1), date(2026, 12, 2)
         earlier = self.hospital(first, first, [(first, 'H0', 40)])
         later = self.hospital(day, day, [
-            (day, 'H1', 50, 'Nursing voW'),
-            (day, 'H1', 0, 'Portable X-Ray VOW'),
+            (day, 'H1', 50, 'Nursing voW', ''),
+            (day, 'H1', 0, 'Portable X-Ray VOW', ''),
             (day, 'V1', 40, 'Consultation VOW', ''),
             (day, 'V1', 10, 'Medicine VOW', '+91 98765-43210'),
         ])
