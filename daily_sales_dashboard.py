@@ -196,6 +196,9 @@ def build(records,coverage,asof,flags,provenance,*,retail_vow=(), retail_returns
         return_rows, unmatched_returns = adjustments(records, excluded_vow, retail_returns)
         records = records + return_rows
     today=select(records,asof,asof);vb=select(records,asof,asof,'Vetbuddy');gf=select(records,asof,asof,'GoFrugal')
+    # Both source loaders have already removed invoices with recognized VOW services.
+    unexpected_vow = [row for row in vb if 'vow' in rules.canonical(row['name'])
+                      and not rules.is_vow_service(row['name'])]
     current=summary(today)
     mtd=summary(select(records,full_start,asof)) if covered(coverage,full_start,asof) else None
     aligned=covered(coverage,pa,pb) and covered(coverage,ca,cb)
@@ -272,6 +275,10 @@ def build(records,coverage,asof,flags,provenance,*,retail_vow=(), retail_returns
         'gofrugal_returns_verified': retail_returns is not None,
         'gofrugal_returns_deducted': -rules.total(select(return_rows, asof, asof)),
         'gofrugal_unmatched_return_lines_mtd': sum(full_start <= day <= asof for day in unmatched_returns),
+        'vetbuddy_vow_review': {
+            'bills':len({row['bill'] for row in unexpected_vow}),
+            'services':sorted({row['name'] for row in unexpected_vow}, key=str.casefold),
+        },
         'gofrugal_vow_violation_bills':len(select(violation_vow, asof, asof)),
         'gofrugal_vow_excluded': {'daily': {'bills': len(daily_vow), 'revenue': rules.total(daily_vow)},
                                   'mtd': {'bills': len(mtd_vow), 'revenue': rules.total(mtd_vow)} if mtd is not None else None},

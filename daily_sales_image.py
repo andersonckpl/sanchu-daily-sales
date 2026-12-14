@@ -65,6 +65,15 @@ def render(data,target):
     def daily_values(key):return [column['metrics'][key] if column['metrics'] is not None else None for column in data['daily_comparison']]
     y=row('Total Sales',daily_values('revenue'),y,'money',True)
     y=row('Vetbuddy',daily_values('hospital_revenue'),y,'money')
+    review=data.get('vetbuddy_vow_review',{})
+    if review.get('bills'):
+        count=review['bills']
+        label='bill' if count==1 else 'bills'
+        services=review['services']
+        names=', '.join(name if len(name)<=48 else name[:45]+'...' for name in services[:3])
+        if len(services)>3:
+            names+=f' (+{len(services)-3} more)'
+        y=note(f'VetBuddy VOW review - {count} {label}: {names}. Check Home Visit billing.', y+4, '#8c6527')
     y=row('GoFrugal (Unit)',daily_values('retail_revenue'),y,'money')
     violations=data.get('gofrugal_vow_violation_bills',0)
     if violations:

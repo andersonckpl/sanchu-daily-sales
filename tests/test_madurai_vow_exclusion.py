@@ -206,9 +206,10 @@ class GoFrugalVowTests(unittest.TestCase):
         first, day = date(2026, 12, 1), date(2026, 12, 2)
         earlier = self.hospital(first, first, [(first, 'H0', 40)])
         later = self.hospital(day, day, [
-            (day, 'H1', 50),
+            (day, 'H1', 50, 'Nursing voW'),
+            (day, 'H1', 0, 'Portable X-Ray VOW'),
             (day, 'V1', 40, 'Consultation VOW', ''),
-            (day, 'V1', 10, 'Medicine', '+91 98765-43210'),
+            (day, 'V1', 10, 'Medicine VOW', '+91 98765-43210'),
         ])
         retail = self.retail(first, day, [
             self.line(first, 'REUSED', 20, phone='09876543210'),
@@ -222,6 +223,8 @@ class GoFrugalVowTests(unittest.TestCase):
             scorecard = build(unit, coverage, day, flags, sources, retail_vow=vow)
         self.assertEqual(scorecard['daily']['retail_revenue'], 0)
         self.assertEqual(scorecard['daily']['revenue'], 50)
+        self.assertEqual(scorecard['vetbuddy_vow_review'],
+                         {'bills': 1, 'services': ['Nursing voW', 'Portable X-Ray VOW']})
         self.assertEqual(scorecard['mtd']['retail_revenue'], 20)
         self.assertEqual(scorecard['daily_comparison'][0]['metrics']['pet_store_bills'], 0)
         self.assertEqual(scorecard['gofrugal_vow_violation_bills'], 1)
