@@ -39,10 +39,14 @@ def result(unit, day, partial, rows, provenance, started):
         snapshots[item["source"]] = stamp.astimezone(IST).isoformat(timespec="seconds")
     if totals.keys() != snapshots.keys():
         raise ValueError("Both source snapshots are required.")
+    violation_revenue = Decimal('0')
     for row in rows:
         if row["date"] != day or row["source"] not in totals:
             raise ValueError("Unexpected row date or source.")
-        totals[row["source"]] += Decimal(str(row["revenue"]))
+        revenue = Decimal(str(row["revenue"]))
+        totals[row["source"]] += revenue
+        if row["source"] == "GoFrugal" and row.get("vow_violation"):
+            violation_revenue += revenue
     def money(value):
         return str(value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
     subtotals = {key: money(value) for key, value in totals.items()}
@@ -50,7 +54,10 @@ def result(unit, day, partial, rows, provenance, started):
             "vow_excluded": True, "basis": "before GST",
             "gofrugal_vow_violation_bills": vow_violation_bill_count(rows),
             "total": money(sum(map(Decimal, subtotals.values()))),
-            "source_totals": subtotals, "snapshot_times_IST": snapshots}
+            "source_totals": subtotals, "snapshot_times_IST": snapshots,
+            "matched_untagged_deduction": money(violation_revenue),
+            "corrected_gofrugal": money(totals["GoFrugal"] - violation_revenue),
+            "corrected_total": money(sum(totals.values()) - violation_revenue)}
 
 
 def madurai(root, day):
