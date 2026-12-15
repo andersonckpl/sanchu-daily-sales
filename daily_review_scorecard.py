@@ -171,11 +171,11 @@ def font(size, weight, currency=False):
     return ImageFont.truetype(f'/usr/share/fonts/truetype/dejavu/DejaVuSans{suffix}.ttf', size * SCALE)
 
 
-def render(records, report_day, output, *, retail=None):
+def render(records, report_day, output, *, retail=None, hidden_doctors=()):
     day = summarize(records, report_day, report_day, retail=retail)
     mtd = summarize(records, report_day.replace(day=1), report_day, retail=retail)
     sections = ('Clinical',) if retail is not None else ABV_SECTIONS
-    doctor_names = mtd[-1]
+    doctor_names = {code: name for code, name in mtd[-1].items() if code not in hidden_doctors}
     extra = 44 * (len(doctor_names) - len(DOCTORS) + 1)
     panel_step = 513 + extra
     offset = 0
