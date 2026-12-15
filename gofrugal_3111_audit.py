@@ -36,7 +36,12 @@ def person_key(value):
 def summarize(report, report_id):
     is_doctor_report = report_id == "3111"
     amount = "Item Amt BeforeTax" if is_doctor_report else "Item Amt BeforeGST"
-    fields = (*COMMON, amount, "SalesMan Name") if is_doctor_report else (*COMMON, amount)
+    if is_doctor_report:
+        print("3111 doctor-related export fields: " + json.dumps(
+            [field for field in sorted(report[2]) if "doctor" in field or "salesman" in field]), flush=True)
+        if "doctorname" not in report[2]:
+            raise ValueError("Doctor Name is missing from the exported view.")
+    fields = (*COMMON, amount, "Doctor Name") if is_doctor_report else (*COMMON, amount)
     pos = columns(report, fields)
     period = rf"\bfrom\s+{DAY:%d-%m-%Y}\s+(?:to\s+)?{DAY:%d-%m-%Y}\b"
     if "all shop name" not in normalize(report[1]) or not re.search(period, report[1], re.I):
@@ -62,8 +67,8 @@ def summarize(report, report_id):
         items[unit][bill, item][1] += quantity
         row_counts[unit] += 1
         if is_doctor_report:
-            name = normalize(row[pos["SalesMan Name"]])
-            if name and name not in {"-", "0", "na", "n/a", "none", "null", "nil"}:
+            name = normalize(row[pos["Doctor Name"]])
+            if name and name not in {"-", "0", "na", "n/a", "none", "null", "nil", "not available", "unassigned"}:
                 attributions[unit][bill].add(name)
             else:
                 blank_attributions[unit].add(bill)
@@ -106,14 +111,14 @@ def compare(sales, doctors, role_index):
             "3111_only_amount": amount_str(sum(db[key] for key in db.keys() - sb.keys())),
             "3123_bill_item_keys": len(si), "3111_bill_item_keys": len(di),
             "matching_item_value_and_qty": len(item_agreement),
-            "single_salesman_bills": len(single), "multiple_salesmen_bills": len(multiple),
-            "other_or_missing_salesman_bills": len(agreeing - single - multiple),
-            "single_salesman_bill_amount": amount_str(sum(sb[key] for key in single)),
-            "unique_salesman_labels": len(set(labelled)),
+            "single_doctor_field_bills": len(single), "multiple_doctor_field_values_bills": len(multiple),
+            "other_or_missing_doctor_field_bills": len(agreeing - single - multiple),
+            "single_doctor_field_bill_amount": amount_str(sum(sb[key] for key in single)),
+            "unique_doctor_field_labels": len(set(labelled)),
             "doctor_master_coverage": {status: {"bills": len(groups[status]),
                                                  "before_gst": amount_str(sum(sb[bill] for bill in groups[status]))}
                                        for status in ("verified_doctor", "known_non_doctor", "ambiguous_or_unmatched")},
-            "single_salesman_bills_with_dr_prefix": sum(bool(re.match(r"^dr(?:[. ]|$)", name)) for name in labelled),
+            "single_doctor_field_bills_with_dr_prefix": sum(bool(re.match(r"^dr(?:[. ]|$)", name)) for name in labelled),
         }
     return result
 
