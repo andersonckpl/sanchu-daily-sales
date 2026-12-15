@@ -267,7 +267,9 @@ def render(records, report_day, output, *, retail=None, hidden_doctors=(), revie
         centres = (449, 612, 778, 940, 1101)
         labels = review_metrics['band_doctors']
         for x, label in zip(centres, labels.values()):
-            text(x, 997, label, 19, 'green', 'Bold', align='m', max_width=156)
+            title, _, name = label.partition(' ')
+            text(x, 984, title, 15, 'muted', 'SemiBold', align='m')
+            text(x, 1006, name, 17, 'green', 'Bold', align='m', max_width=156)
         bands = review_metrics['bands']
         for index, label in enumerate(review_metrics['band_labels']):
             top = 1026 + index * 40
