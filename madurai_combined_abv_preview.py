@@ -42,18 +42,22 @@ def doctor_alias(name):
 
 
 def download_doctor_report(folder):
+    gf.AUTH_SUBMITTED = False
     with sync_playwright() as browser:
         context = browser.chromium.launch_persistent_context(
-            str(gf.PRIVATE / 'chrome-profile'), channel='chrome', headless=True,
+            str(folder / 'gofrugal-3111-profile'), channel='chrome', headless=True,
             accept_downloads=True, **browser_options())
         try:
             tab = context.new_page()
+            print('Opening 3111 in a separate read-only GoFrugal session.', flush=True)
             frame = stock.open_report(gf, context, tab, '3111')
+            print('3111 opened. Verifying outlet scope and dates.', flush=True)
             stock.select_all_shops(gf, frame, '3111')
             gf.date_range(frame, FIRST, DAY)
             target = folder / '3111_source.xls'
             if not report_has_rows(gf, frame, gf.ExportBudget(240)):
                 raise ValueError('3111 returned no sales.')
+            print('3111 filters verified. Downloading XLS.', flush=True)
             stock.export(gf, frame, target, gf.ExportBudget(300))
             report = read_report(target.name, target.read_bytes())
         finally:
