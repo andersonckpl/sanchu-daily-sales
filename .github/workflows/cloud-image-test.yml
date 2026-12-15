@@ -27,4 +27,5 @@ jobs:
           SANCHU_CLOUD_DOWNLOAD_TEST: '1'
           GOFRUGAL_USERNAME: ${{ secrets.GOFRUGAL_USERNAME }}
           GOFRUGAL_PASSWORD: ${{ secrets.GOFRUGAL_PASSWORD }}
+          SANCHU_CLOUD_MASTER_KEY: ${{ secrets.SANCHU_CLOUD_MASTER_KEY }}
         run: python gofrugal_3111_audit.py

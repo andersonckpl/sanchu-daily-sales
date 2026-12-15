@@ -3,6 +3,7 @@ from collections import defaultdict
 from datetime import date
 from decimal import Decimal
 import json
+import os
 from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
@@ -13,6 +14,8 @@ import closing_stock_download as stock
 from closing_stock_validation import code_text, columns, field_date, number, read_report
 import gofrugal_download as gf
 from cloud_credentials import browser_options
+from cloud_master_config import decrypt_bundle
+from daily_sales_rules import roles_file
 from sales_mis_archive import report_has_rows
 
 
@@ -23,6 +26,11 @@ COMMON = ("Outlet Name", "Bill No", "Bill Dt.", "Item Code", "Sold Qty")
 
 def normalize(value):
     return " ".join(str(value).strip().casefold().split())
+
+
+def person_key(value):
+    text = re.sub(r'^dr(?:[. ]+|$)', '', normalize(value))
+    return re.sub(r'[^a-z0-9]', '', text)
 
 
 def summarize(report, report_id):
@@ -66,7 +74,7 @@ def amount_str(amount):
     return format(amount, ".2f")
 
 
-def compare(sales, doctors):
+def compare(sales, doctors, role_index):
     result = {}
     for unit in sorted(OUTLETS):
         sb, db = sales[0][unit], doctors[0][unit]
@@ -80,6 +88,14 @@ def compare(sales, doctors):
         single = {key for key in agreeing if len(names[key]) == 1 and key not in blank}
         multiple = {key for key in agreeing if len(names[key]) > 1}
         labelled = [name for key in single for name in names[key]]
+        groups = defaultdict(list)
+        for bill in single:
+            name, = names[bill]
+            roles = role_index.get(person_key(name), set())
+            status = ('verified_doctor' if roles == {'doctor'}
+                      else 'known_non_doctor' if roles and 'doctor' not in roles
+                      else 'ambiguous_or_unmatched')
+            groups[status].append(bill)
         result[unit] = {
             "3123_rows": sales[4][unit], "3111_rows": doctors[4][unit],
             "3123_bills": len(sb), "3111_bills": len(db),
@@ -94,6 +110,9 @@ def compare(sales, doctors):
             "other_or_missing_salesman_bills": len(agreeing - single - multiple),
             "single_salesman_bill_amount": amount_str(sum(sb[key] for key in single)),
             "unique_salesman_labels": len(set(labelled)),
+            "doctor_master_coverage": {status: {"bills": len(groups[status]),
+                                                 "before_gst": amount_str(sum(sb[bill] for bill in groups[status]))}
+                                       for status in ("verified_doctor", "known_non_doctor", "ambiguous_or_unmatched")},
             "single_salesman_bills_with_dr_prefix": sum(bool(re.match(r"^dr(?:[. ]|$)", name)) for name in labelled),
         }
     return result
@@ -103,6 +122,16 @@ def main():
     stage = "opening GoFrugal"
     try:
         with TemporaryDirectory(prefix="gofrugal-report-reconciliation-") as folder:
+            stage = "reading the private doctor master"
+            root = Path(folder)
+            decrypt_bundle(Path(__file__).with_name("encrypted") / "cloud-masters.fernet",
+                           os.environ["SANCHU_CLOUD_MASTER_KEY"], root)
+            role_index = defaultdict(set)
+            for source, (display, role) in roles_file(root / "Masters" / "doctor_master.csv").items():
+                for label in (source, display):
+                    if key := person_key(label):
+                        role_index[key].add(normalize(role))
+            stage = "opening GoFrugal"
             with sync_playwright() as browser:
                 context = browser.chromium.launch_persistent_context(
                     str(Path(folder) / "chrome-profile"), channel="chrome", headless=True,
@@ -131,7 +160,7 @@ def main():
                 finally:
                     context.close()
             stage = "reconciling the exports"
-            print("GOFRUGAL_3111_AUDIT " + json.dumps({"date": str(DAY), "units": compare(reports["3123"], reports["3111"])}),
+            print("GOFRUGAL_3111_AUDIT " + json.dumps({"date": str(DAY), "units": compare(reports["3123"], reports["3111"], role_index)}),
                   flush=True)
     except Exception as error:
         print(f"Audit stopped while {stage} ({type(error).__name__}).", flush=True)
