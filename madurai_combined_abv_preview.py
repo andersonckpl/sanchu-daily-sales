@@ -360,16 +360,17 @@ def main():
             OUTPUT.mkdir(exist_ok=True)
             stage = 'rendering and verifying the two-section scorecard'
             image = OUTPUT / 'Madurai_Daily_Review_2026-12-14_Conversion_Preview.png'
-            render(records, DAY, image, retail=linked, hidden_doctors=hidden_doctors, review_metrics=review_metrics)
             summary = {'date': str(DAY), 'stats': stats, 'message_sent': False,
                        'doctor_names': review_doctor_names(records, roles, {code: name for code, name in roster.items()
                                                                           if code not in hidden_doctors}),
                        'review_metrics': review_metrics,
                        'hidden_doctor_codes': sorted(hidden_doctors),
                        'excluded_wrong_unit_doctor': wrong_unit_doctor}
+            rendered_metrics = {}
             for scope, start in (('daily', DAY), ('mtd', FIRST)):
                 before = summarize(records, start, DAY)
                 after = summarize(records, start, DAY, retail=linked)
+                rendered_metrics[scope] = after
                 base_count, base_abv = before[1]['Clinical']
                 count, abv = after[1]['Clinical']
                 if base_count != count:
@@ -378,8 +379,19 @@ def main():
                                   'combined_abv': format(abv, '.2f'), 'grooming': list(after[3])}
             (OUTPUT / 'preview-summary.json').write_text(json.dumps(summary, indent=2) + '\n')
             print('MADURAI_ABV_PREVIEW ' + json.dumps(summary), flush=True)
+            (OUTPUT / 'render-aggregates.json').write_text(json.dumps({
+                'metrics': rendered_metrics,
+                'linked_retail_daily': stats['daily'].get('included', {}).get('amount', '0'),
+                'linked_retail_mtd': stats['mtd'].get('included', {}).get('amount', '0'),
+                'hidden_doctors': sorted(hidden_doctors),
+                'review_metrics': review_metrics,
+            }, default=str))
+            render(records, DAY, image, retail=linked, hidden_doctors=hidden_doctors, review_metrics=review_metrics)
     except Exception as exc:
-        print(f'ABV preview stopped during {stage} ({type(exc).__name__}).', flush=True)
+        import traceback
+        trace = traceback.extract_tb(exc.__traceback__)
+        location = ' > '.join(f'{Path(frame.filename).name}:{frame.lineno}:{frame.name}' for frame in trace[-5:])
+        print(f'ABV preview stopped during {stage} ({type(exc).__name__}) at {location}.', flush=True)
         return 1
     return 0
 

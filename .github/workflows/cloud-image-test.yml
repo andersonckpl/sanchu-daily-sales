@@ -34,9 +34,10 @@ jobs:
           GOFRUGAL_PASSWORD: ${{ secrets.GOFRUGAL_PASSWORD }}
         run: python madurai_combined_abv_preview.py
       - name: Keep the aggregate preview
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: private-madurai-clinical-abv-preview
           path: abv-review-preview/
           retention-days: 2
-          if-no-files-found: error
+          if-no-files-found: ignore
