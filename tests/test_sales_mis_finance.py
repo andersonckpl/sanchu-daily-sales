@@ -23,7 +23,9 @@ class FinanceReconciliationTests(TestCase):
                 "3,Sanchu Madurai,02-12-2026,M2,5,1,,2,\n"
                 "4,Sanchu Coimbatore,02-12-2026,C1,65,1,,25,\n"
                 "5,Sanchu Velachery,02-12-2026,V1,999,1,,200,\n"
-                ",,,,1179.10,,,\n",
+                "6,Sanchu Madurai,01-12-2026,M3,7,1,,3,\n"
+                "7,Sanchu Madurai,01-12-2026,M1,2,1,,1,\n"
+                ",,,,1188.10,,,\n",
                 encoding="utf-8",
             )
             returns = report(("Outlet Name", "Return Date", "Sold Billdate", "Sold Billno", "Return value(WOT)"), [
@@ -45,13 +47,13 @@ class FinanceReconciliationTests(TestCase):
             })["units"]
 
         madurai, coimbatore = summary["Madurai"], summary["Coimbatore"]
-        self.assertEqual(madurai["net_retail_before_gst"], "90.90")
-        self.assertEqual(madurai["product_cost_wot_as_exported"], "40")
+        self.assertEqual(madurai["net_retail_before_gst"], "7")
+        self.assertEqual(madurai["product_cost_wot_as_exported"], "3")
         self.assertEqual(madurai["consultation_cogs"], "20")
         self.assertEqual(madurai["cleaning_supplies"], "6")
         self.assertEqual(madurai["vow_violation_bills"], 1)
-        self.assertEqual(madurai["vow_sales_before_gst"], "15")
-        self.assertEqual(madurai["vow_returns_wot"], "5")
+        self.assertEqual(madurai["vow_sales_before_gst"], "117.10")
+        self.assertEqual(madurai["vow_returns_wot"], "14.2")
         self.assertEqual(madurai["vow_wastage_wot"], "12")
         self.assertEqual(coimbatore["net_retail_before_gst"], "63")
         self.assertEqual(coimbatore["grooming_cogs"], "15")

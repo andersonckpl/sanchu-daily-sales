@@ -325,8 +325,7 @@ def verified_doctor_bills(first, report_day, timeout):
             for day, bill, lines in payload}
 
 
-def prepare_review_inputs(records, vet_files, audit, returns, roles, report_day, *, timeout=150):
-    first = report_day.replace(day=1)
+def prepare_clinical_inputs(records, vet_files, audit, returns, roles, first, report_day, *, timeout=150):
     # P00190 was confirmed as a wrong-unit entry in the Madurai Daily Review.
     rows = [row for row in records if first <= row['date'] <= report_day and not (
         row['source'] == 'Vetbuddy' and row['role'] == 'Doctor'
@@ -338,6 +337,13 @@ def prepare_review_inputs(records, vet_files, audit, returns, roles, report_day,
     hidden = {'P00182'} if not baseline[0]['Clinical'].get('P00182', (0, None))[0] else set()
     aliases, phones = eligible_phone_links(source_phones, rows, eligible, roles)
     retail, stats = link_retail(rows, audit, doctors, returns, aliases, phones, report_day)
+    return rows, retail, hidden, stats, source_phones
+
+
+def prepare_review_inputs(records, vet_files, audit, returns, roles, report_day, *, timeout=150):
+    rows, retail, hidden, stats, source_phones = prepare_clinical_inputs(
+        records, vet_files, audit, returns, roles, report_day.replace(day=1), report_day, timeout=timeout
+    )
     review = invoice_mix_and_conversions(rows, source_phones, audit, returns, report_day)
     return rows, {'retail': retail, 'hidden_doctors': hidden, 'review_metrics': review}, stats
 

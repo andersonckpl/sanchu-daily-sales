@@ -12,6 +12,7 @@ from base64 import urlsafe_b64encode
 from collections import defaultdict
 from contextlib import redirect_stdout
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -142,7 +143,7 @@ def confirm_empty_report(stock, frame, report_id, first, last):
     }, [], 0
 
 
-def retail_exports(root, first, last, *, vet_files=None):
+def retail_exports(root, first, last, *, vet_files=None, include_costs=True, review_returns=None, vow_phones=None):
     import closing_stock_download as stock
     import closing_stock_validation as validation
     import gofrugal_download as gf
@@ -185,7 +186,8 @@ def retail_exports(root, first, last, *, vet_files=None):
         )
         try:
             tab = context.new_page()
-            for report_id in ("3126", "3218", "13033"):
+            report_ids = ("3126", "3218", "13033") if include_costs else ("3126",)
+            for report_id in report_ids:
                 stage = "opening report"
                 target = root / f"{report_id}_source.xls"
                 try:
@@ -233,14 +235,23 @@ def retail_exports(root, first, last, *, vet_files=None):
                 files[subset.name] = subset
         finally:
             context.close()
-    if vet_files is None:
-        try:
-            vet_files = vet_exports(root, first, last)
-        except Exception as exc:
-            raise ValueError(f"VetBuddy export failed ({type(exc).__name__}).") from None
-    phones = vet_vow_phones({unit: vet_files[f"VetBuddy_{unit}.xls"] for unit in UNITS}, first, last)
-    summary = reconcile(sales_subset, reports["3126"], reports["3218"], reports["13033"], first, last,
-                        vow_phones=phones)
+    if vow_phones is None:
+        if vet_files is None:
+            try:
+                vet_files = vet_exports(root, first, last)
+            except Exception as exc:
+                raise ValueError(f"VetBuddy export failed ({type(exc).__name__}).") from None
+        vow_phones = vet_vow_phones({unit: vet_files[f"VetBuddy_{unit}.xls"] for unit in UNITS}, first, last)
+    summary = reconcile(sales_subset, reports["3126"], reports.get("3218"), reports.get("13033"),
+                        first, last, vow_phones=vow_phones, include_costs=include_costs)
+    if review_returns is not None:
+        from gofrugal_daily_returns import report_rows
+
+        review_returns.extend(
+            (date.fromisoformat(row["date"]), date.fromisoformat(row["sold_day"]) if row["sold_day"] else None,
+             row["sold_bill"], Decimal(row["amount"]))
+            for row in report_rows(reports["3126"], first, last) if row["outlet"] == "sanchu madurai"
+        )
     summary_path = write_summary(root, summary)
     files[summary_path.name] = summary_path
     return files, summary

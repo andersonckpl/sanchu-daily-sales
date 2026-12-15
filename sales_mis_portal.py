@@ -8,8 +8,9 @@ from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
-from sales_mis_archive import DAY, IST, UNITS, coverage, days, index_cipher, retail_exports
+from sales_mis_archive import DAY, IST, UNITS, coverage, days, index_cipher, retail_exports, vet_exports, vet_index
 
 TEMPLATE = Path(__file__).with_name("mis_portal")
 
@@ -26,23 +27,34 @@ def snapshot(archive, first, last, finance=None):
     if first > last or not set(days(first, last)).intersection(covered):
         raise ValueError("No archived dates overlap the selected portal range.")
 
+    cipher = index_cipher()
+    indexes = []
+    for path in sorted(archive.glob("*/*/*.fernet")):
+        low, high = map(date.fromisoformat, path.stem.split("_"))
+        if high >= first and low <= last:
+            indexes.append(json.loads(cipher.decrypt(path.read_bytes())))
+    return aggregate(indexes, first, last, covered, finance)
+
+
+def aggregate(indexes, first, last, covered, finance=None):
+    from daily_sales_rules import canonical, is_vow_service, vow_vaccine_missing_visit
+
     doctors = defaultdict(lambda: [Decimal(0), 0])
     services = defaultdict(lambda: [Decimal(0), Decimal(0)])
     categories = defaultdict(Decimal)
     first_key, last_key = first.isoformat(), last.isoformat()
-    cipher = index_cipher()
-    for path in sorted(archive.glob("*/*/*.fernet")):
-        low, high = map(date.fromisoformat, path.stem.split("_"))
-        if high < first or low > last:
-            continue
-        data = json.loads(cipher.decrypt(path.read_bytes()))
+    invoices = defaultdict(set)
+    for data in indexes:
         for day, unit, doctor, revenue, pets in data["doctor_days"]:
             if first_key <= day <= last_key and unit in UNITS:
                 row = doctors[day, unit, doctor]
                 row[0] += decimal(revenue)
                 row[1] += int(pets)
-        for day, unit, _, _, service, category, _, qty, sold, returned, vow, *_ in data["service_lines"]:
-            if not first_key <= day <= last_key or unit not in UNITS or vow:
+        for day, unit, _, _, service, category, _, qty, sold, returned, vow, invoice, *_ in data["service_lines"]:
+            if not first_key <= day <= last_key or unit not in UNITS:
+                continue
+            invoices[day, unit, invoice, vow].add(service)
+            if vow:
                 continue
             revenue = decimal(sold) - decimal(returned)
             categories[day, unit, category or "Unclassified"] += revenue
@@ -50,8 +62,19 @@ def snapshot(archive, first, last, finance=None):
                 row = services[day, unit, service]
                 row[0] += revenue
                 row[1] += decimal(qty)
+    reviews = defaultdict(lambda: [0, 0, set()])
+    for (day, unit, _, vow), names in invoices.items():
+        if vow:
+            if vow_vaccine_missing_visit(names):
+                reviews[day, unit][0] += 1
+        else:
+            unexpected = {name for name in names if "vow" in canonical(name) and not is_vow_service(name)}
+            if unexpected:
+                review = reviews[day, unit]
+                review[1] += 1
+                review[2].update(unexpected)
     return {
-        "version": 1,
+        "version": 2,
         "window": [first_key, last_key],
         "coverage": [day.isoformat() for day in days(first, last) if day in covered],
         "units": list(UNITS),
@@ -59,7 +82,72 @@ def snapshot(archive, first, last, finance=None):
         "services": [[*key, str(amount), str(qty)] for key, (amount, qty) in sorted(services.items())],
         "categories": [[*key, str(amount)] for key, amount in sorted(categories.items())],
         "finance": finance,
+        "vow_reviews": [[day, unit, vaccine, unexpected, sorted(names)]
+                        for (day, unit), (vaccine, unexpected, names) in sorted(reviews.items())],
     }
+
+
+def verified_snapshot(root, first, last, *, include_costs=False):
+    import daily_sales_dashboard as dashboard
+    from cloud_master_config import decrypt_bundle
+    from daily_review_retail import prepare_clinical_inputs
+    from daily_review_scorecard import NIGHT_TOTAL, PAISE, summarize
+    from daily_sales_rules import roles_file
+
+    masters = root / "Masters"
+    decrypt_bundle(Path(__file__).with_name("encrypted") / "cloud-masters.fernet",
+                   os.environ["SANCHU_CLOUD_MASTER_KEY"], root)
+    roles = roles_file(masters / "doctor_master.csv")
+    indexes, madurai_vet, source_exports = [], [], []
+    start = first
+    while start <= last:
+        end = min(start + 27 * DAY, last)
+        files = vet_exports(root / start.isoformat(), start, end)
+        indexes.append(vet_index(files, start, end, roles))
+        source_exports.append((files, start, end))
+        madurai_vet.append(files["VetBuddy_Madurai.xls"])
+        start = end + DAY
+
+    returns = []
+    from sales_mis_finance import vet_vow_phones
+
+    vow_phones = {unit: set() for unit in UNITS}
+    for files, start, end in source_exports:
+        phones = vet_vow_phones({unit: files[f"VetBuddy_{unit}.xls"] for unit in UNITS}, start, end)
+        for unit in UNITS:
+            vow_phones[unit].update(phones[unit])
+    files, finance = retail_exports(root, first, last, vow_phones=vow_phones,
+                                    include_costs=include_costs, review_returns=returns)
+    audit = {}
+    with patch.object(dashboard, "MASTERS", masters):
+        records, _, _, _, _ = dashboard.load_sources(
+            madurai_vet, [files["GoFrugal_3123_Sales.csv"]], review_phone_audit=audit
+        )
+    data = aggregate(indexes, first, last, set(days(first, last)), finance)
+    madurai = finance["units"]["Madurai"]
+    adjustment = sum((decimal(row["revenue"]) for row in records if row.get("manual_adjustment")), Decimal(0))
+    for field in ("sales_before_gst", "net_retail_before_gst"):
+        madurai[field] = str(decimal(madurai[field]) + adjustment)
+
+    data["doctors"] = [row for row in data["doctors"] if row[1] != "Madurai"]
+    start = first
+    while start <= last:
+        next_month = (start.replace(day=28) + 4 * DAY).replace(day=1)
+        end = min(next_month - DAY, last)
+        review_rows, retail, hidden, _, _ = prepare_clinical_inputs(
+            records, madurai_vet, audit, returns, roles, start, end
+        )
+        for day in days(start, end):
+            daily_doctors, _, _, _, _, labels = summarize(review_rows, day, day, retail=retail)
+            for doctor, (pet_days, abv) in daily_doctors["Clinical"].items():
+                if doctor != NIGHT_TOTAL and doctor not in hidden and pet_days:
+                    net = (abv * pet_days).quantize(PAISE)
+                    data["doctors"].append([str(day), "Madurai", labels[doctor], str(net), pet_days])
+        start = end + DAY
+    data["doctor_sources"] = {"Madurai": "VetBuddy and attributed GoFrugal (3123 and 3111)",
+                              "Coimbatore": "VetBuddy doctor index"}
+    finance["includes_costs"] = include_costs
+    return data
 
 
 def render(data, output):
@@ -74,7 +162,6 @@ def render(data, output):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("archive", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--start", type=date.fromisoformat)
     parser.add_argument("--end", type=date.fromisoformat)
@@ -85,20 +172,18 @@ def main():
     if first > last or last >= datetime.now(IST).date():
         parser.error("Use an ordered range containing completed IST report dates.")
     os.umask(0o077)
-    data = snapshot(args.archive, first, last)
-    if args.finance:
-        if (last - first).days >= 28:
-            parser.error("GoFrugal finance verification supports up to 28 completed days per export.")
-        with TemporaryDirectory(prefix="mis-portal-finance-") as temp, open(os.devnull, "w") as quiet:
-            try:
-                with redirect_stdout(quiet):
-                    _, data["finance"] = retail_exports(Path(temp), first, last)
-            except Exception as exc:
-                raise SystemExit(f"GoFrugal finance verification stopped ({type(exc).__name__}).") from None
+    if args.finance and (last - first).days >= 28:
+        parser.error("GoFrugal COGS verification supports up to 28 completed days per export.")
+    with TemporaryDirectory(prefix="mis-portal-verified-") as temp, open(os.devnull, "w") as quiet:
+        try:
+            with redirect_stdout(quiet):
+                data = verified_snapshot(Path(temp), first, last, include_costs=args.finance)
+        except Exception as exc:
+            raise SystemExit(f"Portal verification stopped ({type(exc).__name__}).") from None
     render(data, args.output)
-    print(f"Private portal created for {first} through {last}. VetBuddy coverage: {len(data['coverage'])} days.")
-    if data["finance"]:
-        print("GoFrugal finance was verified for the selected range.")
+    print(f"Private portal created for {first} through {last} with verified sales and Madurai clinical ABV.")
+    if args.finance:
+        print("GoFrugal COGS was verified for the selected range.")
 
 
 if __name__ == "__main__":
