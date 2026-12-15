@@ -65,6 +65,19 @@ def render(data,target):
     def daily_values(key):return [column['metrics'][key] if column['metrics'] is not None else None for column in data['daily_comparison']]
     y=row('Total Sales',daily_values('revenue'),y,'money',True)
     y=row('Vetbuddy',daily_values('hospital_revenue'),y,'money')
+    vaccine_violations=data.get('vetbuddy_vow_vaccine_violations',0)
+    if vaccine_violations:
+        label='bill' if vaccine_violations==1 else 'bills'
+        y=note(f'VetBuddy VOW Violation - {vaccine_violations} {label} excluded. Nobivac DHPPI+L+ARV billed without Mobile Veterinary or Home Visit.', y+4, '#8c6527')
+    review=data.get('vetbuddy_vow_review',{})
+    if review.get('bills'):
+        count=review['bills']
+        label='bill' if count==1 else 'bills'
+        services=review['services']
+        names=', '.join(name if len(name)<=48 else name[:45]+'...' for name in services[:3])
+        if len(services)>3:
+            names+=f' (+{len(services)-3} more)'
+        y=note(f'VetBuddy VOW review - {count} {label}: {names}. Check Home Visit billing.', y+4, '#8c6527')
     y=row('GoFrugal (Unit)',daily_values('retail_revenue'),y,'money')
     violations=data.get('gofrugal_vow_violation_bills',0)
     if violations:
@@ -94,27 +107,8 @@ def render(data,target):
     y+=8
     y=row('Monthly Revenue Target',[money(targets.get('current_monthly')),money(targets.get('previous_monthly')),'',''],y,'text',target_row=True,compact=True)
     y=row('MTD ADS – Target',[money(targets.get('current_ads')),money(targets.get('previous_ads')),'—',money(targets.get('required_ads'))],y,'text',target_row=True,compact=True)
-    y+=21
-    y=note('Pet walk-ins count unique pets per day. Categories can overlap. Consultation / Review counts billed units.',y)
-    y=note('Boarding/day-care: unique pets billed for those services, not occupancy. Pet Store Bills: GoFrugal sale bills, counted separately.',y)
-    y=note('GoFrugal Unit sales exclude bills tagged VOW in PO No and bills matching VetBuddy VOW phone numbers.',y)
-    if data.get('gofrugal_returns_verified'):
-        y=note('GoFrugal net sales deduct report 3126 returns before GST on the return date.',y)
-        unmatched=data.get('gofrugal_unmatched_return_lines_mtd',0)
-        if unmatched:
-            y=note(f'MTD includes {unmatched} GoFrugal return lines whose original bills were outside the available sales data or unmatched.',y,'#8c6527')
-    if data.get('november_vow_adjustment'):
-        y=note('November MTD deducts the remaining balance of the approved 2 Nov GoFrugal VOW adjustment.',y)
-    if targets.get('current_monthly') is None:y=note('Monthly revenue target not supplied; target shown as a dash.',y,'#8c6527')
-    else:y=note('ADS target = monthly revenue target / calendar days in its month.',y)
-    y=note('Required ADS = remaining target after full MTD sales / remaining calendar days ('+str(remaining)+').',y)
-    if targets.get('status')=='month_closed':y=note('Month closed: no remaining days to calculate Required ADS.',y)
-    generated=datetime.fromisoformat(data['generated_at_IST']).strftime('%d %b %Y %I:%M %p IST')
-    stamps=[]
-    for source in ['Vetbuddy','GoFrugal']:
-        matching=[r for r in data['sources'] if r['source']==source and r['from']<=data['date']<=r['to']]
-        stamp=matching[-1].get('downloaded_at_IST') if matching else None
-        if stamp:stamps.append(source+': '+datetime.fromisoformat(stamp).strftime('%d %b %I:%M %p'))
-    y=note('Generated '+generated+'. '+('Sources refreshed '+'; '.join(stamps)+' IST.' if len(stamps)==2 else 'Source download times not recorded in these sample files.'),y)
+    unmatched=data.get('gofrugal_unmatched_return_lines_mtd',0)
+    if unmatched:
+        y=note(f'MTD includes {unmatched} GoFrugal return lines whose original bills could not be matched.', y+8, '#8c6527')
     for issue in data['issues']:y=note('Review: '+issue,y,'#8c6527')
     canvas.crop((0,0,2400,int((y+19)*scale))).save(target,optimize=True)

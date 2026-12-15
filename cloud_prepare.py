@@ -146,6 +146,7 @@ def main():
                               image_sha256=hashlib.sha256(image.read_bytes()).hexdigest(),
                               image_bytes=image.stat().st_size, mtd=data['mtd'],
                               gofrugal_vow_excluded=data['gofrugal_vow_excluded'],
+                              vetbuddy_vow_vaccine_violations=data['vetbuddy_vow_vaccine_violations'],
                               gofrugal_returns_deducted=data['gofrugal_returns_deducted'],
                               gofrugal_unmatched_return_lines_mtd=data['gofrugal_unmatched_return_lines_mtd'],
                               november_vow_adjustment=data['november_vow_adjustment'],

@@ -60,6 +60,23 @@ class VowExclusionTests(unittest.TestCase):
             self.assertIn('3 source lines',flags[0][3])
             self.assertEqual(len(rows),4)
 
+    def test_vow_vaccine_excludes_entire_invoice_and_flags_only_missing_visit_markers(self):
+        for engine in ENGINES:
+            rows = [
+                row('Nobivac DHPPI + L + ARV', bill='A', revenue=800),
+                row('Consultation', bill='A', revenue=150),
+                row('Nobivac DHPPI+L+ARV', bill='B'),
+                row('Mobile Veterinary - 1', bill='B'),
+                row('Nobivac DHPPI+L+ARV', bill='C'),
+                row('Home Visit Charges - II', bill='C'),
+                row('Nobivac DHPPI+L', bill='D'),
+            ]
+            flags, excluded = [], set()
+            self.assertEqual(engine.exclude_vow_invoices(rows, flags, excluded_bills=excluded), [rows[-1]])
+            self.assertEqual({bill for _, bill in excluded}, {'A', 'B', 'C'})
+            self.assertEqual([flag[3] for flag in flags if flag[1] == engine.VOW_VACCINE_VIOLATION], ['A'])
+            self.assertTrue(any('950.00' in flag[3] for flag in flags if flag[1] == 'VOW invoice excluded'))
+
     def test_launch_date_retail_and_reused_invoice_number(self):
         for engine in ENGINES:
             rows=[row('Home Visiting Charge',day=16),row('Consultation',day=16),
@@ -206,9 +223,10 @@ class GoFrugalVowTests(unittest.TestCase):
         first, day = date(2026, 12, 1), date(2026, 12, 2)
         earlier = self.hospital(first, first, [(first, 'H0', 40)])
         later = self.hospital(day, day, [
-            (day, 'H1', 50),
+            (day, 'H1', 50, 'Nursing voW', ''),
+            (day, 'H1', 0, 'Portable X-Ray VOW', ''),
             (day, 'V1', 40, 'Consultation VOW', ''),
-            (day, 'V1', 10, 'Medicine', '+91 98765-43210'),
+            (day, 'V1', 10, 'Medicine VOW', '+91 98765-43210'),
         ])
         retail = self.retail(first, day, [
             self.line(first, 'REUSED', 20, phone='09876543210'),
@@ -222,6 +240,8 @@ class GoFrugalVowTests(unittest.TestCase):
             scorecard = build(unit, coverage, day, flags, sources, retail_vow=vow)
         self.assertEqual(scorecard['daily']['retail_revenue'], 0)
         self.assertEqual(scorecard['daily']['revenue'], 50)
+        self.assertEqual(scorecard['vetbuddy_vow_review'],
+                         {'bills': 1, 'services': ['Nursing voW', 'Portable X-Ray VOW']})
         self.assertEqual(scorecard['mtd']['retail_revenue'], 20)
         self.assertEqual(scorecard['daily_comparison'][0]['metrics']['pet_store_bills'], 0)
         self.assertEqual(scorecard['gofrugal_vow_violation_bills'], 1)

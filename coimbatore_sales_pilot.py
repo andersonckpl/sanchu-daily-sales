@@ -63,7 +63,9 @@ def split(hospital, retail, start, end):
     for (day, bill), lines in hospital.items():
         if not any(CLINIC.fullmatch(rules.text(row["Performed/Carted Clinic"])) for row in lines):
             raise ValueError("Unexpected clinic in the VetBuddy export.")
-        vow = any(rules.is_vow_service(row["Services and Goods"]) for row in lines)
+        names = [row["Services and Goods"] for row in lines]
+        vow = any(rules.is_vow_service(name) for name in names)
+        vaccine_violation = rules.vow_vaccine_missing_visit(names)
         if vow:
             vow_phones.update((day, p) for row in lines if (p := rules.normalized_phone(row["Primary Phone"])))
         target = excluded if vow else regular
@@ -77,6 +79,7 @@ def split(hospital, retail, start, end):
             returns = rules.amount(row["Net Return"])
             target.append({
                 "source": "Vetbuddy", "date": day, "bill": bill, "name": name,
+                "vow_vaccine_violation": vaccine_violation,
                 "qty": qty, "visit": qty > 0, "patient": rules.text(row["Patient"]),
                 "client": client, "raw_client": client, "row": 0,
                 "raw_doctor": rules.text(row.get("Doctor")),
@@ -192,7 +195,9 @@ def build_scorecard(day, regular, excluded, covered, provenance, masters, *, ret
             role = "Doctor" if re.match(r"^Dr[.]?\s", name, re.I) else "Staff"
             row["doctor"], row["role"] = role_master.get(name, (name or "Unassigned", role if name else "Unassigned"))
 
-    flags = []
+    flags = [["REVIEW", rules.VOW_VACCINE_VIOLATION, str(day), bill]
+             for bill in sorted({row["bill"] for row in excluded
+                                 if row["date"] == day and row.get("vow_vaccine_violation")})]
     rules.enrich(regular, masters / "service_master.csv", flags)
     service_self_check.resolve(regular, flags)
     retail_vow = defaultdict(list)
