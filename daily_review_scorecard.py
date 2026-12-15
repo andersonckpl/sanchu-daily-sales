@@ -179,7 +179,8 @@ def render(records, report_day, output, *, retail=None, hidden_doctors=(), revie
     extra = 44 * (len(doctor_names) - len(DOCTORS) + 1)
     panel_step = 513 + extra
     offset = 0
-    review_height = 516 if review_metrics is not None else 0
+    doctor_conversions = review_metrics is not None and 'doctor_boarding' in review_metrics
+    review_height = (756 if doctor_conversions else 516) if review_metrics is not None else 0
     image = Image.new('RGB', (WIDTH * SCALE, (HEIGHT + extra + (len(sections) - 1) * panel_step + review_height) * SCALE), PALETTE['bg'])
     draw = ImageDraw.Draw(image)
 
@@ -259,7 +260,7 @@ def render(records, report_day, output, *, retail=None, hidden_doctors=(), revie
 
     if review_metrics is not None:
         offset = extra + (len(sections) - 1) * panel_step
-        rect(42, 899, 1218, 1396, 'white', 23)
+        rect(42, 899, 1218, 1396 + (240 if doctor_conversions else 0), 'white', 23)
         text(72, 940, 'Clinical invoice mix', 37, weight='Bold')
         text(1176, 942, 'Invoice count  ·  Daily / MTD', 21, 'muted', 'SemiBold', align='r')
         rect(64, 970, 1196, 1021, 'pale', 8)
@@ -292,6 +293,30 @@ def render(records, report_day, output, *, retail=None, hidden_doctors=(), revie
                 numerator, denominator = review_metrics[key][scope]
                 text(x, y, f'{numerator}/{denominator} · {rate(numerator, denominator)}', 22,
                      'green', 'Bold', align='r')
+
+        if doctor_conversions:
+            line(67, 1386, 1193, 1386)
+            text(78, 1411, 'Clinical conversions by doctor', 24, weight='Bold')
+            rect(64, 1431, 1196, 1473, 'pale', 8)
+            text(78, 1452, 'Converted / eligible', 17, 'muted', 'SemiBold')
+            for x, label in zip(centres, labels.values()):
+                _, _, surname = label.partition(' ')
+                text(x, 1452, surname, 17, 'green', 'Bold', align='m', max_width=155)
+            rows = (
+                ('IP Boarding · daily', 'doctor_boarding', 'daily'),
+                ('IP Boarding · MTD', 'doctor_boarding', 'mtd'),
+                ('GoFrugal · daily', 'doctor_retail_conversion', 'daily'),
+                ('GoFrugal · MTD', 'doctor_retail_conversion', 'mtd'),
+            )
+            for i, (label, key, scope) in enumerate(rows):
+                y = 1490 + i * 37
+                if i % 2 == 0:
+                    rect(65, y - 16, 1195, y + 18, 'pale', 5)
+                text(78, y, label, 20, weight='SemiBold')
+                for x, code in zip(centres, labels):
+                    numerator, denominator = review_metrics[key][scope][code]
+                    value = f'{numerator}/{denominator} · {rate(numerator, denominator)}' if denominator else '—'
+                    text(x, y, value, 17, 'green', 'SemiBold', align='m', max_width=155)
 
     offset = extra + (len(sections) - 1) * panel_step + review_height
     rect(42, 899, 1218, 1326, 'white', 23)

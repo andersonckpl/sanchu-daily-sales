@@ -218,15 +218,23 @@ def invoice_mix_and_conversions(records, vet_file, audit, returns):
     all_bill_lines = defaultdict(list)
     clinical_by_doctor = defaultdict(list)
     clinical_pets, ip_pets, clinical_bills = set(), set(), set()
+    pet_doctors, bill_doctors = defaultdict(set), defaultdict(set)
     for row in vet_rows:
         day, bill = row['date'], row['bill']
         all_bill_lines[day, bill].append(row)
         clinical = clinical_line(row, vaccine_bills)
         if row['qty'] > 0:
             if clinical:
-                clinical_bills.add((day, bill))
+                invoice = (day, bill)
+                clinical_bills.add(invoice)
+                code = doctor_id(row['doctor']) if row['role'] == 'Doctor' else ''
+                if code:
+                    bill_doctors[invoice].add(code)
                 if row['patient_id']:
-                    clinical_pets.add((day, str(row['patient_id'])))
+                    pet = (day, str(row['patient_id']))
+                    clinical_pets.add(pet)
+                    if code:
+                        pet_doctors[pet].add(code)
             if (row['category'] == 'Boarding' and rules.canonical(row['subcategory']) == 'ip boarding'
                     and row['patient_id']):
                 ip_pets.add((day, str(row['patient_id'])))
@@ -297,7 +305,23 @@ def invoice_mix_and_conversions(records, vet_file, audit, returns):
     def pair(numerator, denominator, start):
         return [sum(day >= start for day, _ in numerator), sum(day >= start for day, _ in denominator)]
 
+    def doctor_pairs(numerator, denominator, attributed, start):
+        buckets = defaultdict(set)
+        for event in denominator:
+            candidates = attributed[event]
+            code = next(iter(candidates)) if len(candidates) == 1 else None
+            buckets[code if code in BAND_DOCTORS else 'unassigned'].add(event)
+        result = {code: pair(numerator & buckets[code], buckets[code], start)
+                  for code in (*BAND_DOCTORS, 'unassigned')}
+        assert [sum(values[i] for values in result.values()) for i in (0, 1)] == pair(
+            numerator, denominator, start)
+        return result
+
     return {'bands': bands, 'band_doctors': BAND_DOCTORS, 'band_labels': BANDS,
+            'doctor_boarding': {scope: doctor_pairs(clinical_pets & ip_pets, clinical_pets, pet_doctors, first)
+                                for scope, first in (('daily', DAY), ('mtd', FIRST))},
+            'doctor_retail_conversion': {scope: doctor_pairs(retail_converted, clinical_bills, bill_doctors, first)
+                                         for scope, first in (('daily', DAY), ('mtd', FIRST))},
             'boarding': {scope: pair(clinical_pets & ip_pets, clinical_pets, first)
                          for scope, first in (('daily', DAY), ('mtd', FIRST))},
             'retail_conversion': {scope: pair(retail_converted, clinical_bills, first)
@@ -359,7 +383,7 @@ def main():
             review_metrics = invoice_mix_and_conversions(records, vet_file, audit, returns)
             OUTPUT.mkdir(exist_ok=True)
             stage = 'rendering and verifying the two-section scorecard'
-            image = OUTPUT / 'Madurai_Daily_Review_2026-12-14_Conversion_Preview.png'
+            image = OUTPUT / 'Madurai_Daily_Review_2026-12-14_Doctor_Conversions.png'
             summary = {'date': str(DAY), 'stats': stats, 'message_sent': False,
                        'doctor_names': review_doctor_names(records, roles, {code: name for code, name in roster.items()
                                                                           if code not in hidden_doctors}),
