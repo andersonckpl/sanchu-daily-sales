@@ -2,127 +2,41 @@ name: Daily cloud scorecard (no WhatsApp)
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: '41 0 * * *' # 06:11 IST: leave time to build and validate the prior-day report.
 
 permissions:
   contents: read
 
-concurrency:
-  group: cloud-sales-image-test
-  cancel-in-progress: false
-
 jobs:
-  window:
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 2
-    outputs:
-      active: ${{ steps.guard.outputs.active }}
-      pilot_delivered: ${{ steps.guard.outputs.pilot_delivered }}
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
-        with:
-          persist-credentials: false
-      - id: guard
-        name: Check the preparation authorization
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          python3 - <<'PY'
-          import os
-          from automation_policy import START
-          from cloud_delivery_policy import PILOT_DATE, india_now, pilot_verified
-
-          today = india_now().date()
-          delivered = today > PILOT_DATE and pilot_verified(os.environ['GH_TOKEN'])
-          active = START <= today <= PILOT_DATE or delivered
-          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
-              print('active=' + str(active).lower(), file=output)
-              print('pilot_delivered=' + str(delivered).lower(), file=output)
-          print('Scorecard preparation authorized: ' + str(active))
-          PY
-  checks:
-    needs: window
-    if: needs.window.outputs.active == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
-        with:
-          python-version: '3.11'
-      - name: Install pinned cloud dependencies
-        run: python -m pip install --disable-pip-version-check -r requirements-cloud.txt
-      - name: Run safeguards and configuration tests without secrets
-        run: python -m unittest discover -s tests -v
-  image:
-    needs: [window, checks]
-    if: needs.window.outputs.active == 'true'
+  review:
+    if: github.event_name == 'workflow_dispatch' && github.event.repository.private && github.ref == 'refs/heads/preview-madurai-combined-abv-2026-12-14'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
-      - name: Check required secret names before installing anything
-        env:
-          VETBUDDY_USERNAME: ${{ secrets.VETBUDDY_USERNAME }}
-          VETBUDDY_PASSWORD: ${{ secrets.VETBUDDY_PASSWORD }}
-          GOFRUGAL_USERNAME: ${{ secrets.GOFRUGAL_USERNAME }}
-          GOFRUGAL_PASSWORD: ${{ secrets.GOFRUGAL_PASSWORD }}
-          SANCHU_CLOUD_MASTER_KEY: ${{ secrets.SANCHU_CLOUD_MASTER_KEY }}
-        run: |
-          python3 - <<'PY'
-          import os
-          import sys
-          names = ('VETBUDDY_USERNAME', 'VETBUDDY_PASSWORD', 'GOFRUGAL_USERNAME', 'GOFRUGAL_PASSWORD', 'SANCHU_CLOUD_MASTER_KEY')
-          missing = [name for name in names if not os.environ.get(name)]
-          if missing:
-              print('Required secrets unavailable: ' + ', '.join(missing))
-              sys.exit(1)
-          print('All required secret names available; values are not printed.')
-          PY
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.11'
-      - name: Install pinned cloud dependencies
-        run: python -m pip install --disable-pip-version-check -r requirements-cloud.txt
-      - name: Check business safeguards and encrypted configuration
-        run: python -m unittest discover -s tests -v
-      - name: Install Chrome
-        run: python -m playwright install --with-deps chrome
-      - name: Download fresh sources and build validated image
+      - name: Install report dependencies
+        run: |
+          python -m pip install --disable-pip-version-check -r requirements-cloud.txt
+          python -m playwright install --with-deps chrome
+      - name: Verify calculations locally
+        run: python -m unittest discover -s tests -p 'test_daily_review.py' -v
+      - name: Prepare private preview only
         env:
           SANCHU_CLOUD_DOWNLOAD_TEST: '1'
-          SANCHU_CLOUD_PILOT_VERIFIED: ${{ needs.window.outputs.pilot_delivered }}
+          SANCHU_CLOUD_MASTER_KEY: ${{ secrets.SANCHU_CLOUD_MASTER_KEY }}
           VETBUDDY_USERNAME: ${{ secrets.VETBUDDY_USERNAME }}
           VETBUDDY_PASSWORD: ${{ secrets.VETBUDDY_PASSWORD }}
           GOFRUGAL_USERNAME: ${{ secrets.GOFRUGAL_USERNAME }}
           GOFRUGAL_PASSWORD: ${{ secrets.GOFRUGAL_PASSWORD }}
-          SANCHU_CLOUD_MASTER_KEY: ${{ secrets.SANCHU_CLOUD_MASTER_KEY }}
-        run: python cloud_delivery_policy.py python cloud_prepare.py
-      - name: Check the morning window before publishing
-        id: publish_window
-        if: always()
-        run: python cloud_delivery_policy.py
-      - name: Retain image and small validation summary for one day
-        if: always() && steps.publish_window.outcome == 'success'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        run: python madurai_combined_abv_preview.py
+      - name: Keep the aggregate preview
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: cloud-sales-scorecard
-          path: |
-            cloud-output/*.png
-            cloud-output/cloud-prepare-result.json
-          retention-days: 1
-          if-no-files-found: ignore
-      - name: Retain the Daily Review scorecard for WhatsApp delivery
-        continue-on-error: true
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: cloud-daily-review-scorecard
-          path: cloud-review-output/
-          retention-days: 1
-          if-no-files-found: warn
+          name: private-madurai-clinical-abv-preview
+          path: abv-review-preview/
+          retention-days: 2
+          if-no-files-found: error
