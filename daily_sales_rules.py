@@ -293,6 +293,8 @@ def parse(vb,gf,master,roles,*,phone_audit=None):
 
 
 VOW_EXCLUSION_START = date(2026, 11, 17)
+VOW_VACCINE = 'Nobivac DHPPI+L+ARV'
+VOW_VACCINE_VIOLATION = 'VOW vaccine missing Mobile Veterinary or Home Visit'
 VOW_SERVICE_KEYS = frozenset({
     'homevisitchargesi', 'homevisitchargesii',
     'homevisitchargesiii', 'homevisitchargesiv',
@@ -300,11 +302,21 @@ VOW_SERVICE_KEYS = frozenset({
 })
 
 
+def is_vow_vaccine(name):
+    return re.sub(r'\s+', '', canonical(name)) == VOW_VACCINE.replace(' ', '').casefold()
+
+
+def vow_vaccine_missing_visit(names):
+    return (any(is_vow_vaccine(name) for name in names)
+            and not any(marker in canonical(name) for name in names
+                        for marker in ('mobile veterinary', 'home visit')))
+
+
 def is_vow_service(name):
     # Exact service names after case/spacing/punctuation normalization.
     # Do not exclude unrelated names merely containing "home" or "consultation".
     key = re.sub(r'[^a-z0-9]', '', text(name).casefold())
-    return key in VOW_SERVICE_KEYS
+    return key in VOW_SERVICE_KEYS or is_vow_vaccine(name)
 
 
 def exclude_vow_invoices(records, flags, *, excluded_bills=None):
@@ -314,7 +326,8 @@ def exclude_vow_invoices(records, flags, *, excluded_bills=None):
         if row['source'] != 'Vetbuddy':
             continue
         historical_invoice = (row['date'] == VOW_ADJUSTMENT_DATE and row['bill'] in VETBUDDY_INVOICES)
-        if historical_invoice or (row['date'] >= VOW_EXCLUSION_START and is_vow_service(row['name'])):
+        if (historical_invoice or is_vow_vaccine(row['name'])
+                or (row['date'] >= VOW_EXCLUSION_START and is_vow_service(row['name']))):
             # Include all pets and clients on the invoice; do not key by pet.
             key = (row['date'], row['bill'])
             if not text(row['bill']):
@@ -339,6 +352,8 @@ def exclude_vow_invoices(records, flags, *, excluded_bills=None):
                   '; source rows: ' + ', '.join(str(row['row']) for row in rows) +
                   '. Complete invoice excluded from hospital revenue, walk-ins and ABV; source file retained.')
         flags.append(['INFO', 'VOW invoice excluded', str(key[0]) + ' / ' + str(key[1]), detail])
+        if vow_vaccine_missing_visit([row['name'] for row in rows]):
+            flags.append(['REVIEW', VOW_VACCINE_VIOLATION, str(key[0]), str(key[1])])
     return kept
 
 

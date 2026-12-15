@@ -46,25 +46,27 @@ def load_sources(vb_files,gf_files):
                 path if source=='GoFrugal' else gf_files[0],master,roles,phone_audit=phone_audit)
             a,b=(span['vb_start'],span['vb_end']) if source=='Vetbuddy' else (span['gf_start'],span['gf_end'])
             groups[source].append((a,b,[r for r in records if r['source']==source],path,
-                                   vow if source=='GoFrugal' else [], phone_audit[source]))
-            flags.extend(issues)
+                                   vow if source=='GoFrugal' else [], phone_audit[source],
+                                   [flag for flag in issues if flag[1] == rules.VOW_VACCINE_VIOLATION]))
+            flags.extend(flag for flag in issues if flag[1] != rules.VOW_VACCINE_VIOLATION)
     combined=[];coverage={};provenance=[];retail_vow=[]
     vow_phones, untagged_phones = set(), {}
     for source,exports in groups.items():
         # Later explicit inputs replace whole calendar days covered by older
         # reports. No line-level deduplication: identical billed lines may be real.
         owner={}
-        for i,(a,b,records,path,_,_) in enumerate(exports):
+        for i,(a,b,records,path,_,_,_) in enumerate(exports):
             owner.update({day:i for day in coverage_days(a,b)})
             provenance.append({'source':source,'file':str(path.resolve()),'from':str(a),'to':str(b),
                 'sha256':hashlib.sha256(path.read_bytes()).hexdigest(),
                 'downloaded_at_IST':download_time(path,source,a,b)})
         coverage[source]=set(owner)
-        for i,(_,_,records,_,vow,phones) in enumerate(exports):
+        for i,(_,_,records,_,vow,phones,vaccine_flags) in enumerate(exports):
             combined.extend(r for r in records if owner[r['date']]==i)
             retail_vow.extend(r for r in vow if owner[r['date']]==i)
             if source == 'Vetbuddy':
                 vow_phones.update((day, phone) for day, phone in phones if owner[day] == i)
+                flags.extend(flag for flag in vaccine_flags if owner[date.fromisoformat(flag[2])] == i)
             else:
                 untagged_phones.update((key, values) for key, values in phones.items()
                                        if owner[key[0]] == i)
@@ -275,6 +277,8 @@ def build(records,coverage,asof,flags,provenance,*,retail_vow=(), retail_returns
         'gofrugal_returns_verified': retail_returns is not None,
         'gofrugal_returns_deducted': -rules.total(select(return_rows, asof, asof)),
         'gofrugal_unmatched_return_lines_mtd': sum(full_start <= day <= asof for day in unmatched_returns),
+        'vetbuddy_vow_vaccine_violations':len({flag[3] for flag in flags
+            if flag[1] == rules.VOW_VACCINE_VIOLATION and flag[2] == str(asof)}),
         'vetbuddy_vow_review': {
             'bills':len({row['bill'] for row in unexpected_vow}),
             'services':sorted({row['name'] for row in unexpected_vow}, key=str.casefold),
