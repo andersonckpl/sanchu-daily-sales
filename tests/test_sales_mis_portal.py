@@ -9,7 +9,7 @@ from unittest.mock import patch
 from cryptography.fernet import Fernet
 
 from sales_mis_archive import index_cipher
-from sales_mis_portal import render, snapshot
+from sales_mis_portal import aggregate, render, snapshot
 
 
 class SalesMISPortalTests(TestCase):
@@ -41,3 +41,70 @@ class SalesMISPortalTests(TestCase):
             render(data, html)
             self.assertIn(r"\u003c/script>", html.read_text())
             self.assertNotIn("</script><script>probe", html.read_text())
+
+    def test_vow_reviews_are_counted_by_invoice_and_keep_unexpected_services_in_unit_sales(self):
+        day = date(2026, 12, 14)
+        data = aggregate([{
+            "doctor_days": [],
+            "service_lines": [
+                [str(day), "Madurai", "", "", name, "Clinical", "", 1, 100, 10, vow, bill]
+                for name, vow, bill in [
+                    ("Nobivac DHPPI+L+ARV", True, "excluded-invoice"),
+                    ("Treatment", True, "excluded-invoice"),
+                    ("Nobivac DHPPI+L+ARV", True, "marked-invoice"),
+                    ("Mobile Veterinary - 1", True, "marked-invoice"),
+                    ("VOW dressing", False, "review-invoice"),
+                    ("VOW check", False, "review-invoice"),
+                ]
+            ],
+        }], day, day, {day})
+        self.assertEqual(data["categories"], [[str(day), "Madurai", "Clinical", "180"]])
+        self.assertEqual(data["vow_reviews"],
+                         [[str(day), "Madurai", 1, 1, ["VOW check", "VOW dressing"]]])
+        self.assertNotIn("review-invoice", json.dumps(data))
+
+    def test_verified_build_uses_shared_madurai_clinical_rules_for_daily_and_mtd(self):
+        from decimal import Decimal
+        from unittest.mock import Mock
+
+        from sales_mis_portal import verified_snapshot
+
+        first, last = date(2026, 12, 13), date(2026, 12, 14)
+        records = [
+            {
+                "source": "Vetbuddy", "date": day, "category": category,
+                "bill": "private-bill", "name": "Example service", "role": "Doctor",
+                "doctor": "Vairavasamy P00158", "patient_id": "private-pet", "qty": 1,
+                "sales": sales, "returns": 0,
+            }
+            for day, category, sales in [
+                (first, "Diagnostic", 100), (last, "Clinical", 200), (last, "Vaccination", 500),
+            ]
+        ]
+        index = {"doctor_days": [
+            [str(last), "Madurai", "Old doctor index", 999, 1],
+            [str(last), "Coimbatore", "CBE Doctor", 80, 1],
+        ], "service_lines": []}
+        finance = {"from": str(first), "to": str(last), "units": {
+            "Madurai": {"sales_before_gst": "30", "net_retail_before_gst": "25"},
+        }}
+        combined = {("P00158", last, "private-pet"): Decimal("25")}
+        vet_files = {f"VetBuddy_{unit}.xls": Path(unit) for unit in ("Madurai", "Coimbatore")}
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {"SANCHU_CLOUD_MASTER_KEY": "test"}), \
+             patch("cloud_master_config.decrypt_bundle"), patch("sales_mis_portal.vet_exports", return_value=vet_files), \
+             patch("sales_mis_portal.vet_index", return_value=index), \
+             patch("sales_mis_finance.vet_vow_phones", return_value={"Madurai": set(), "Coimbatore": set()}), \
+             patch("sales_mis_portal.retail_exports", return_value=({"GoFrugal_3123_Sales.csv": Path("sales")}, finance)), \
+             patch("daily_sales_dashboard.load_sources", return_value=(records, None, None, None, None)), \
+             patch("daily_review_retail.prepare_clinical_inputs",
+                   Mock(return_value=(records, combined, set(), {}, {}))):
+            data = verified_snapshot(Path(tmp), first, last)
+
+        madurai = [row for row in data["doctors"] if row[1] == "Madurai"]
+        self.assertEqual(madurai, [
+            [str(first), "Madurai", "Dr Vairavasamy K", "100.00", 1],
+            [str(last), "Madurai", "Dr Vairavasamy K", "225.00", 1],
+        ])
+        self.assertEqual(sum(Decimal(row[3]) for row in madurai) / sum(row[4] for row in madurai), Decimal("162.50"))
+        self.assertFalse(data["finance"]["includes_costs"])
+        self.assertNotIn("private-", json.dumps(data))

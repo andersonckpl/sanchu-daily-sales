@@ -141,7 +141,9 @@ function renderDoctors(filter) {
   });
   heading("Doctor ABV", "Net revenue before GST per eligible pet-day");
   table(["Doctor", "Unit", "Period", "Net revenue", "Pet-days", "ABV"], rows, [3, 4, 5],
-    "Source: VetBuddy doctor index. Vet on Wheels is excluded. A dash indicates no eligible result.");
+    [...new Set(specs.map(([, unit]) => unit))].map(unit =>
+      unit + ": " + (data.doctor_sources?.[unit] || "VetBuddy doctor index")).join(" · ")
+    + ". Vet on Wheels is excluded. A dash indicates no eligible result.");
   if (results.length === 2 && results.every(x => x?.abv !== null && x?.abv !== undefined)) {
     byId("results").append(element("p", "Doctor B minus Doctor A: " + money(results[1].abv - results[0].abv), "source-note"));
   }
@@ -152,8 +154,9 @@ const financeMetrics = [
   ["Net product sales before GST", "net_retail_before_gst"], ["Product COGS · Cost WOT", "product_cost_wot_as_exported"],
   ["Consultation COGS", "consultation_cogs"], ["Grooming COGS", "grooming_cogs"],
   ["Cleaning supplies", "cleaning_supplies"], ["Office supplies", "office_supplies"],
-  ["VOW-tagged product sales", "vow_sales_before_gst"], ["VOW wastage", "vow_wastage_wot"],
-  ["Untagged VOW bills flagged", "vow_violation_bills", true],
+  ["VOW product sales before GST", "vow_sales_before_gst"], ["VOW returns", "vow_returns_wot"],
+  ["VOW wastage", "vow_wastage_wot"],
+  ["Untagged VOW bills excluded", "vow_violation_bills", true],
 ];
 
 function renderFinance(filter) {
@@ -163,15 +166,45 @@ function renderFinance(filter) {
     return notice("Sales and COGS", "The verified GoFrugal totals cover " + periodLabel(finance.from, finance.to) + ". Select that exact period.");
   }
   const units = filter.unit === "both" ? data.units : [filter.unit];
-  heading("Sales and COGS", periodLabel(finance.from, finance.to) + " · GoFrugal");
-  table(["Metric", ...units], financeMetrics.map(([label, key, isCount]) => [label, ...units.map(unit => {
+  const vetRevenue = unit => data.categories.reduce((total, [day, site, , amount]) =>
+    site === unit && day >= finance.from && day <= finance.to ? total + Number(amount) : total, 0);
+  heading(finance.includes_costs === false ? "Net sales" : "Sales and COGS", periodLabel(finance.from, finance.to));
+  const totals = [
+    ["Total unit net sales before GST", ...units.map(unit =>
+      money(vetRevenue(unit) + Number(finance.units[unit].net_retail_before_gst)))],
+    ["VetBuddy net sales before GST", ...units.map(unit => money(vetRevenue(unit)))],
+  ];
+  const metrics = financeMetrics.filter(([, key]) => units.some(unit => finance.units[unit]?.[key] !== undefined));
+  const rows = metrics.map(([label, key, isCount]) => [label, ...units.map(unit => {
     const value = finance.units[unit]?.[key];
     return value === undefined ? "—" : (isCount ? count.format(value) : money(value));
-  })]), units.map((_, i) => i + 1),
-  "Sources: 3123 for product sales and cost, 3126 for returns, 3218 for wastage, and 13033 for Item Master KOM. Product COGS is shown as exported.");
+  })]);
+  const costs = finance.includes_costs === false ? "" :
+    " Cost WOT comes from 3123, wastage from 3218, and Item Master KOM from 13033.";
+  table(["Metric", ...units], [...totals, ...rows], units.map((_, i) => i + 1),
+    "Sources: VetBuddy net sales, GoFrugal 3123 before-GST sales and 3126 returns. Unit totals exclude VOW." + costs);
+  renderVowReviews(filter);
   const exceptions = units.flatMap(unit => Object.entries(finance.units[unit]?.review || {}).filter(([, value]) => value)
     .map(([key, value]) => unit + ": " + count.format(value) + " " + key.replaceAll("_", " ")));
   if (exceptions.length) byId("results").append(element("p", exceptions.join(". "), "notice"));
+}
+
+function renderVowReviews(filter) {
+  const review = new Map();
+  for (const [day, unit, vaccine, unexpected, services] of data.vow_reviews || []) {
+    if (!within(day, unit, filter)) continue;
+    const totals = review.get(unit) || { vaccine: 0, unexpected: 0, services: new Set() };
+    totals.vaccine += vaccine;
+    totals.unexpected += unexpected;
+    services.forEach(name => totals.services.add(name));
+    review.set(unit, totals);
+  }
+  for (const [unit, { vaccine, unexpected, services }] of review) {
+    if (vaccine) byId("results").append(element("p", unit + " · VOW violation · " + count.format(vaccine)
+      + " invoice(s) excluded for Nobivac DHPPI+L+ARV without Mobile Veterinary or Home Visit.", "source-note"));
+    if (unexpected) byId("results").append(element("p", unit + " · VOW review · " + count.format(unexpected)
+      + " invoice(s) with unexpected VOW services · " + [...services].sort().join(", "), "source-note"));
+  }
 }
 
 function apply() {
@@ -186,6 +219,7 @@ function apply() {
   const headers = mode === "services" ? ["Service", "Source quantity", "Net before GST"] : ["VetBuddy category", "Net before GST"];
   table(headers, rank(filter, mode), mode === "services" ? [1, 2] : [1],
     "Source: VetBuddy. Net sales less returns before GST. Vet on Wheels is excluded.");
+  renderVowReviews(filter);
 }
 
 function syncDoctorControls() {
@@ -247,7 +281,7 @@ const last = data.coverage.at(-1);
 let first = last;
 const sorted = data.coverage;
 for (let i = sorted.length - 2; i >= 0 && stepDay(sorted[i]) === first; i--) first = sorted[i];
-byId("coverageHeadline").textContent = count.format(data.coverage.length) + " archived VetBuddy days";
+byId("coverageHeadline").textContent = count.format(data.coverage.length) + " verified VetBuddy days";
 byId("coverageDates").textContent = "Latest " + dayLabel(last);
 option(byId("unit"), "both", "Madurai and Coimbatore");
 for (const unit of data.units) {

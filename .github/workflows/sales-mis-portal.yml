@@ -5,6 +5,10 @@ on:
     paths:
       - '.github/workflows/sales-mis-portal.yml'
       - 'sales_mis_portal.py'
+      - 'sales_mis_archive.py'
+      - 'sales_mis_finance.py'
+      - 'daily_review_retail.py'
+      - 'tests/test_sales_mis_finance.py'
       - 'mis_portal/**'
       - 'tests/*sales_mis_portal*.py'
   workflow_dispatch:
@@ -16,7 +20,7 @@ on:
         description: Last completed report date YYYY-MM-DD, defaults to yesterday in IST
         type: string
       include_finance:
-        description: Verify GoFrugal finance for the selected range (maximum 28 days)
+        description: Include GoFrugal COGS and wastage for the selected range (maximum 28 days)
         type: boolean
         default: false
 
@@ -32,19 +36,10 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: sales-mis-data
-          path: mis-data
-          persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.11'
-      - name: Install archive reader
-        if: '!inputs.include_finance'
-        run: python -m pip install --disable-pip-version-check cryptography==50.0.2
-      - name: Install GoFrugal verification dependencies
-        if: inputs.include_finance
+      - name: Install report verification dependencies
         run: |
           python -m pip install --disable-pip-version-check -r requirements-cloud.txt
           command -v google-chrome >/dev/null || python -m playwright install --with-deps chrome
@@ -64,11 +59,8 @@ jobs:
           args=()
           if [[ -n "$START" ]]; then args+=(--start "$START"); fi
           if [[ -n "$END" ]]; then args+=(--end "$END"); fi
-          if [[ "$INCLUDE_FINANCE" == true ]]; then
-            xvfb-run -a python sales_mis_portal.py mis-data "$RUNNER_TEMP/Sales-MIS-Portal.html" "${args[@]}" --finance
-          else
-            python sales_mis_portal.py mis-data "$RUNNER_TEMP/Sales-MIS-Portal.html" "${args[@]}"
-          fi
+          if [[ "$INCLUDE_FINANCE" == true ]]; then args+=(--finance); fi
+          xvfb-run -a python sales_mis_portal.py "$RUNNER_TEMP/Sales-MIS-Portal.html" "${args[@]}"
       - name: Keep the browser portal in the private Actions run
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -93,4 +85,5 @@ jobs:
       - name: Verify aggregation, privacy and offline browser behavior with fixtures
         run: |
           python -m unittest discover -s tests -p 'test_sales_mis_portal.py' -v
+          python -m unittest discover -s tests -p 'test_sales_mis_finance.py' -v
           PYTHONPATH=. python tests/check_sales_mis_portal_browser.py

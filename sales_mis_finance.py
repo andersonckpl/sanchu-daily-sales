@@ -60,7 +60,7 @@ def vet_vow_phones(files, first, last):
     return result
 
 
-def read_sales(path):
+def read_sales(path, *, include_costs=True):
     from daily_sales_rules import po_number_header
     from closing_stock_validation import header
 
@@ -74,16 +74,17 @@ def read_sales(path):
     header_index, titles = next((i, row) for i, row in enumerate(rows[:15]) if "Outlet Name" in row)
     cost = [i for i, title in enumerate(titles)
             if header(title) in {"costwot", "costvaluewot", "cost(wot)", "costvalue(wot)"}]
-    if len(cost) != 1:
+    if include_costs and len(cost) != 1:
         raise ValueError("3123 must contain one Cost WOT column.")
     pos = {name: titles.index(name) for name in
            ("Outlet Name", "Bill Dt.", "Bill No", "Item Amt BeforeGST", "Sold Qty")}
     pos["po"] = titles.index(po_number_header(titles))
-    pos["cost"] = cost[0]
+    if include_costs:
+        pos["cost"] = cost[0]
     return titles, pos, [row for row in rows[header_index + 1:] if row and row[0].strip()]
 
 
-def reconcile(sales_path, returns, wastage, master, first, last, *, vow_phones=None):
+def reconcile(sales_path, returns, wastage, master, first, last, *, vow_phones=None, include_costs=True):
     from closing_stock_validation import code_text, columns, field_date, number
     from daily_sales_rules import RETAIL_PHONE_COLUMNS, canonical, has_vow_po, retail_phones
     from sales_mis_archive import UNITS
@@ -93,7 +94,7 @@ def reconcile(sales_path, returns, wastage, master, first, last, *, vow_phones=N
     flags = {unit: Counter() for unit in UNITS}
     bills = {}
     sales = []
-    titles, pos, rows = read_sales(sales_path)
+    titles, pos, rows = read_sales(sales_path, include_costs=include_costs)
     violations = defaultdict(set)
     if vow_phones is not None and not set(RETAIL_PHONE_COLUMNS).intersection(titles):
         raise ValueError("3123 is missing phone columns required to audit VOW billing.")
@@ -122,15 +123,19 @@ def reconcile(sales_path, returns, wastage, master, first, last, *, vow_phones=N
             phones = retail_phones(dict(zip(titles, row)))
             if any((day, phone) in vow_phones[unit] for phone in phones):
                 violations[unit].add((day, bill))
+
+    for key, row in sales:
+        unit, day, bill = key
         value = number(row[pos["Item Amt BeforeGST"]], "3123 Item Amt BeforeGST")
         quantity = number(row[pos["Sold Qty"]], "3123 Sold Qty")
         if value < 0 or quantity < 0:
             raise ValueError("3123 contains a negative sales line. Review it for returns before using 3126.")
-        if bills[key]:
+        if bills[key] or (day, bill) in violations[unit]:
             totals[unit]["vow_sales_before_gst"] += value
         else:
             totals[unit]["sales_before_gst"] += value
-            totals[unit]["product_cost_wot_as_exported"] += number(row[pos["cost"]], "3123 Cost WOT")
+            if include_costs:
+                totals[unit]["product_cost_wot_as_exported"] += number(row[pos["cost"]], "3123 Cost WOT")
 
     fields = ("Outlet Name", "Return Date", "Sold Billdate", "Sold Billno", "Return value(WOT)")
     c = columns(returns, fields)
@@ -150,45 +155,49 @@ def reconcile(sales_path, returns, wastage, master, first, last, *, vow_phones=N
         original = bills.get((unit, sold_day, sold_bill))
         if original is None:
             flags[unit]["return_lines_without_original_bill"] += 1
-        totals[unit]["vow_returns_wot" if original else "returns_wot"] += amount
+        is_vow = original or (sold_day, sold_bill) in violations[unit]
+        totals[unit]["vow_returns_wot" if is_vow else "returns_wot"] += amount
 
-    c = columns(master, ("Item Code", "KOM"))
-    by_code = {}
-    for row in master[3]:
-        code = code_text(row[c["Item Code"]])
-        if not code:
-            continue
-        kom = " ".join(str(row[c["KOM"]]).upper().split())
-        if code in by_code and by_code[code] != kom:
-            raise ValueError("13033 contains conflicting KOM values for an item code.")
-        by_code[code] = kom
-    if not by_code:
-        raise ValueError("13033 contains no Item Master entries.")
+    if include_costs:
+        c = columns(master, ("Item Code", "KOM"))
+        by_code = {}
+        for row in master[3]:
+            code = code_text(row[c["Item Code"]])
+            if not code:
+                continue
+            kom = " ".join(str(row[c["KOM"]]).upper().split())
+            if code in by_code and by_code[code] != kom:
+                raise ValueError("13033 contains conflicting KOM values for an item code.")
+            by_code[code] = kom
+        if not by_code:
+            raise ValueError("13033 contains no Item Master entries.")
 
-    c = columns(wastage, ("OUTLET NAME", "Tran Date", "ItemCode", "Reason", "Wastage Value(WOT)"))
-    for row in wastage[3]:
-        outlet = canonical(row[c["OUTLET NAME"]])
-        unit = by_outlet.get(outlet)
-        if not unit and is_vow_wastage(outlet):
-            unit = next((candidate for candidate in UNITS if canonical(candidate) in outlet), None)
-        if not unit:
-            continue
-        transaction_date(row[c["Tran Date"]], wastage[4])
-        cost = number(row[c["Wastage Value(WOT)"]], "3218 Wastage Value(WOT)")
-        reason = canonical(row[c["Reason"]])
-        if is_vow_wastage(outlet) or is_vow_wastage(reason):
-            totals[unit]["vow_wastage_wot"] += cost
-            continue
-        category = KOM_CATEGORIES.get(by_code.get(code_text(row[c["ItemCode"]])))
-        if category is None:
-            flags[unit]["wastage_lines_with_unmapped_kom"] += 1
-            category = "unmapped_wastage_wot"
-        totals[unit][category] += cost
+        c = columns(wastage, ("OUTLET NAME", "Tran Date", "ItemCode", "Reason", "Wastage Value(WOT)"))
+        for row in wastage[3]:
+            outlet = canonical(row[c["OUTLET NAME"]])
+            unit = by_outlet.get(outlet)
+            if not unit and is_vow_wastage(outlet):
+                unit = next((candidate for candidate in UNITS if canonical(candidate) in outlet), None)
+            if not unit:
+                continue
+            transaction_date(row[c["Tran Date"]], wastage[4])
+            cost = number(row[c["Wastage Value(WOT)"]], "3218 Wastage Value(WOT)")
+            reason = canonical(row[c["Reason"]])
+            if is_vow_wastage(outlet) or is_vow_wastage(reason):
+                totals[unit]["vow_wastage_wot"] += cost
+                continue
+            category = KOM_CATEGORIES.get(by_code.get(code_text(row[c["ItemCode"]])))
+            if category is None:
+                flags[unit]["wastage_lines_with_unmapped_kom"] += 1
+                category = "unmapped_wastage_wot"
+            totals[unit][category] += cost
 
+    sales_keys = ("sales_before_gst", "returns_wot", "vow_sales_before_gst", "vow_returns_wot")
+    amount_keys = AMOUNTS if include_costs else sales_keys
     summary = {}
     for unit, values in totals.items():
         values["net_retail_before_gst"] = values["sales_before_gst"] - values["returns_wot"]
-        summary[unit] = {key: format(values[key], "f") for key in (*AMOUNTS, "net_retail_before_gst")}
+        summary[unit] = {key: format(values[key], "f") for key in (*amount_keys, "net_retail_before_gst")}
         if vow_phones is not None:
             summary[unit]["vow_violation_bills"] = len(violations[unit])
         summary[unit]["review"] = dict(flags[unit])
