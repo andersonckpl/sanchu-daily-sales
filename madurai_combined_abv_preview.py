@@ -176,6 +176,24 @@ def link_retail(records, phone_audit, doctor_bills, returns, aliases, clinical_p
                     for scope, labels in outcomes.items()}
 
 
+def is_sathya(name):
+    return bool(re.search(r'\b(?:sathya|satya)\b', rules.canonical(name)))
+
+
+def review_doctor_names(records, roles, names):
+    result = []
+    for code, shown in names.items():
+        raw = sorted({row['raw_doctor'] for row in records if row['source'] == 'Vetbuddy'
+                      and row['role'] == 'Doctor' and doctor_id(row['doctor']) == code})
+        master = sorted({display for source, (display, role) in roles.items() if role == 'Doctor'
+                         and (doctor_id(display) == code or source in raw
+                              or re.search(rf'\b{re.escape(code)}\b', source))})
+        result.append({'code': code, 'shown': shown, 'vetbuddy': raw, 'master': master,
+                       'spelling_matches': any(doctor_alias(shown) == doctor_alias(label)
+                                               for label in raw + master)})
+    return result
+
+
 def main():
     stage = 'reading the private master'
     try:
@@ -216,15 +234,49 @@ def main():
                                                 roles, phone_audit=audit)
             if (span['vb_start'], span['vb_end'], span['gf_start'], span['gf_end']) != (FIRST, DAY, FIRST, DAY):
                 raise ValueError('Source period did not reconcile.')
+            # Exclude only the identifiable wrong-unit doctor's reporting-date rows.
+            wrong_day_bills = {row['bill'] for row in records
+                               if row['source'] == 'Vetbuddy' and row['date'] == DAY
+                               and any(is_sathya(row[field]) for field in ('doctor', 'raw_doctor'))}
+            wrong_day_codes = {doctor_id(row['doctor']) for row in records
+                               if row['source'] == 'Vetbuddy' and row['date'] == DAY
+                               and row['bill'] in wrong_day_bills
+                               and any(is_sathya(row[field]) for field in ('doctor', 'raw_doctor'))}
+            raw_vb = rules.excel_rows(vet_file)
+            header_row = next(i for i, row in enumerate(raw_vb[:15]) if 'Sr No.' in row and 'Invoice #' in row)
+            source_headers = [rules.text(value) for value in raw_vb[header_row]]
+            seen_sathya = defaultdict(lambda: {'bills': set(), 'dates': set(), 'net': Decimal(0)})
+            for values in raw_vb[header_row + 1:]:
+                row = dict(zip(source_headers, values))
+                serial = row.get('Sr No.')
+                name = rules.text(row.get('Doctor'))
+                if not isinstance(serial, (int, float)) or serial <= 0 or not is_sathya(name):
+                    continue
+                found = seen_sathya[name]
+                found['bills'].add((rules.report_date(row['Date']), rules.text(row['Invoice #'])))
+                found['dates'].add(str(rules.report_date(row['Date'])))
+                found['net'] += Decimal(str(rules.amount(row['Net Sales']))) - Decimal(str(rules.amount(row['Net Return'])))
+            candidates = [{'vetbuddy': name, 'bills': len(value['bills']), 'dates': sorted(value['dates']),
+                           'net_before_gst': format(value['net'], '.2f')}
+                          for name, value in sorted(seen_sathya.items())]
+            # When the operator's name matches zero or multiple bills on the date, retain the figures for review.
+            if len(wrong_day_bills) == 1:
+                records = [row for row in records if not (
+                    row['source'] == 'Vetbuddy' and row['date'] == DAY and row['bill'] in wrong_day_bills
+                    and doctor_id(row['doctor']) in wrong_day_codes)]
             eligible = set()
-            summarize(records, FIRST, DAY, eligible_clinical=eligible)
+            roster = summarize(records, FIRST, DAY, eligible_clinical=eligible)[-1]
             aliases, phones = eligible_phone_links(vet_file, records, eligible, roles)
             linked, stats = link_retail(records, audit, doctor_bills, returns, aliases, phones)
             OUTPUT.mkdir(exist_ok=True)
             stage = 'rendering and verifying the two-section scorecard'
-            image = OUTPUT / 'Madurai_Clinical_ABV_and_Grooming_2026-12-14_Preview.png'
+            image = OUTPUT / 'Madurai_Clinical_ABV_and_Grooming_2026-12-14_Roster_Review.png'
             render(records, DAY, image, retail=linked)
-            summary = {'date': str(DAY), 'stats': stats, 'message_sent': False}
+            summary = {'date': str(DAY), 'stats': stats, 'message_sent': False,
+                       'doctor_names': review_doctor_names(records, roles, roster),
+                       'sathya_candidates_mtd': candidates,
+                       'sathya_matching_unit_bills_on_report_day': len(wrong_day_bills),
+                       'sathya_unit_bills_removed': int(len(wrong_day_bills) == 1)}
             for scope, start in (('daily', DAY), ('mtd', FIRST)):
                 before = summarize(records, start, DAY)
                 after = summarize(records, start, DAY, retail=linked)
