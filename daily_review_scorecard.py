@@ -180,7 +180,12 @@ def render(records, report_day, output, *, retail=None, hidden_doctors=(), revie
     panel_step = 513 + extra
     offset = 0
     doctor_conversions = review_metrics is not None and 'doctor_boarding' in review_metrics
-    review_height = (756 if doctor_conversions else 516) if review_metrics is not None else 0
+    unassigned_daily = unassigned_mtd = 0
+    if doctor_conversions:
+        unassigned_daily = review_metrics['doctor_retail_conversion']['daily']['unassigned'][1]
+        unassigned_mtd = review_metrics['doctor_retail_conversion']['mtd']['unassigned'][1]
+    attribution_note_height = 28 if unassigned_daily or unassigned_mtd else 0
+    review_height = (611 + attribution_note_height if doctor_conversions else 516) if review_metrics is not None else 0
     image = Image.new('RGB', (WIDTH * SCALE, (HEIGHT + extra + (len(sections) - 1) * panel_step + review_height) * SCALE), PALETTE['bg'])
     draw = ImageDraw.Draw(image)
 
@@ -260,7 +265,7 @@ def render(records, report_day, output, *, retail=None, hidden_doctors=(), revie
 
     if review_metrics is not None:
         offset = extra + (len(sections) - 1) * panel_step
-        rect(42, 899, 1218, 1396 + (240 if doctor_conversions else 0), 'white', 23)
+        rect(42, 899, 1218, 1396 + (95 if doctor_conversions else 0) + attribution_note_height, 'white', 23)
         text(72, 940, 'Clinical invoice mix', 37, weight='Bold')
         text(1176, 942, 'Invoice count  ·  Daily / MTD', 21, 'muted', 'SemiBold', align='r')
         rect(64, 970, 1196, 1021, 'pale', 8)
@@ -281,27 +286,28 @@ def render(records, report_day, output, *, retail=None, hidden_doctors=(), revie
                 daily_n = bands['daily'][code][index]
                 mtd_n = bands['mtd'][code][index]
                 text(x, top + 20, f'{daily_n} / {mtd_n}', 22, weight='SemiBold', align='m')
-        line(67, 1241, 1193, 1241)
-        text(78, 1268, 'Clinical conversions', 24, weight='Bold')
-        text(776, 1269, date_label, 19, 'green', 'Bold', align='r')
-        text(1170, 1269, 'MTD', 19, 'green', 'Bold', align='r')
-        for i, (label, key) in enumerate((('To IP Boarding', 'boarding'), ('To GoFrugal', 'retail_conversion'))):
-            y = 1311 + i * 42
-            rect(65, y - 18, 1195, y + 18, 'pale', 6)
-            text(78, y, label, 22, weight='SemiBold')
-            for x, scope in ((776, 'daily'), (1170, 'mtd')):
-                numerator, denominator = review_metrics[key][scope]
-                text(x, y, f'{numerator}/{denominator} · {rate(numerator, denominator)}', 22,
-                     'green', 'Bold', align='r')
+        if not doctor_conversions:
+            line(67, 1241, 1193, 1241)
+            text(78, 1268, 'Clinical conversions', 24, weight='Bold')
+            text(776, 1269, date_label, 19, 'green', 'Bold', align='r')
+            text(1170, 1269, 'MTD', 19, 'green', 'Bold', align='r')
+            for i, (label, key) in enumerate((('To IP Boarding', 'boarding'), ('To GoFrugal', 'retail_conversion'))):
+                y = 1311 + i * 42
+                rect(65, y - 18, 1195, y + 18, 'pale', 6)
+                text(78, y, label, 22, weight='SemiBold')
+                for x, scope in ((776, 'daily'), (1170, 'mtd')):
+                    numerator, denominator = review_metrics[key][scope]
+                    text(x, y, f'{numerator}/{denominator} · {rate(numerator, denominator)}', 22,
+                         'green', 'Bold', align='r')
 
         if doctor_conversions:
-            line(67, 1386, 1193, 1386)
-            text(78, 1411, 'Clinical conversions by doctor', 24, weight='Bold')
-            rect(64, 1431, 1196, 1473, 'pale', 8)
-            text(78, 1452, 'Converted / eligible', 17, 'muted', 'SemiBold')
+            line(67, 1241, 1193, 1241)
+            text(78, 1266, 'Clinical conversions by doctor', 24, weight='Bold')
+            rect(64, 1286, 1196, 1328, 'pale', 8)
+            text(78, 1307, 'Converted / eligible', 17, 'muted', 'SemiBold')
             for x, label in zip(centres, labels.values()):
                 _, _, surname = label.partition(' ')
-                text(x, 1452, surname, 17, 'green', 'Bold', align='m', max_width=155)
+                text(x, 1307, surname, 17, 'green', 'Bold', align='m', max_width=155)
             rows = (
                 ('IP Boarding · daily', 'doctor_boarding', 'daily'),
                 ('IP Boarding · MTD', 'doctor_boarding', 'mtd'),
@@ -309,7 +315,7 @@ def render(records, report_day, output, *, retail=None, hidden_doctors=(), revie
                 ('GoFrugal · MTD', 'doctor_retail_conversion', 'mtd'),
             )
             for i, (label, key, scope) in enumerate(rows):
-                y = 1490 + i * 37
+                y = 1345 + i * 37
                 if i % 2 == 0:
                     rect(65, y - 16, 1195, y + 18, 'pale', 5)
                 text(78, y, label, 20, weight='SemiBold')
@@ -317,6 +323,11 @@ def render(records, report_day, output, *, retail=None, hidden_doctors=(), revie
                     numerator, denominator = review_metrics[key][scope][code]
                     value = f'{numerator}/{denominator} · {rate(numerator, denominator)}' if denominator else '—'
                     text(x, y, value, 17, 'green', 'SemiBold', align='m', max_width=155)
+
+            if attribution_note_height:
+                text(78, 1495,
+                     f'Doctor attribution violation: {unassigned_daily} unassigned invoices daily · {unassigned_mtd} MTD.',
+                     15, 'amber', 'SemiBold', max_width=1100)
 
     offset = extra + (len(sections) - 1) * panel_step + review_height
     rect(42, 899, 1218, 1326, 'white', 23)
@@ -362,7 +373,7 @@ def render(records, report_day, output, *, retail=None, hidden_doctors=(), revie
              19, 'muted', max_width=1154)
         text(53, 1426, 'Clinical includes diagnostics. ABV is before GST, net of returns. Unlinked retail sales are excluded.',
              19, 'muted', max_width=1154)
-    text(53, 1452, 'Each ABV section counts one pet per day per doctor. Night and unit totals deduplicate shared pets.',
+    text(53, 1307, 'Each ABV section counts one pet per day per doctor. Night and unit totals deduplicate shared pets.',
          19, 'muted', max_width=1154)
     text(53, 1478, 'Grooming deduplicates pets daily per groomer and for the team. Exact Combo item only. Vet on Wheels excluded.',
          19, 'muted', max_width=1154)
