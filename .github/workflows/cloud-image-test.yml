@@ -102,7 +102,7 @@ jobs:
           GOFRUGAL_PASSWORD: ${{ secrets.GOFRUGAL_PASSWORD }}
           SANCHU_CLOUD_MASTER_KEY: ${{ secrets.SANCHU_CLOUD_MASTER_KEY }}
         run: |
-          test "$(TZ=Asia/Kolkata date -d yesterday +%F)" = 2026-12-13
+          test "$(TZ=Asia/Kolkata date -d yesterday +%F)" = 2026-12-14
           python cloud_prepare.py
       - name: Retain image and small validation summary for one day
         if: success()
