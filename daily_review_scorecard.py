@@ -171,7 +171,7 @@ def font(size, weight, currency=False):
     return ImageFont.truetype(f'/usr/share/fonts/truetype/dejavu/DejaVuSans{suffix}.ttf', size * SCALE)
 
 
-def render(records, report_day, output, *, retail=None, hidden_doctors=()):
+def render(records, report_day, output, *, retail=None, hidden_doctors=(), review_metrics=None):
     day = summarize(records, report_day, report_day, retail=retail)
     mtd = summarize(records, report_day.replace(day=1), report_day, retail=retail)
     sections = ('Clinical',) if retail is not None else ABV_SECTIONS
@@ -179,7 +179,8 @@ def render(records, report_day, output, *, retail=None, hidden_doctors=()):
     extra = 44 * (len(doctor_names) - len(DOCTORS) + 1)
     panel_step = 513 + extra
     offset = 0
-    image = Image.new('RGB', (WIDTH * SCALE, (HEIGHT + extra + (len(sections) - 1) * panel_step) * SCALE), PALETTE['bg'])
+    review_height = 516 if review_metrics is not None else 0
+    image = Image.new('RGB', (WIDTH * SCALE, (HEIGHT + extra + (len(sections) - 1) * panel_step + review_height) * SCALE), PALETTE['bg'])
     draw = ImageDraw.Draw(image)
 
     def rect(x1, y1, x2, y2, fill, radius=0):
@@ -256,7 +257,41 @@ def render(records, report_day, output, *, retail=None, hidden_doctors=()):
         for x, value in zip(cols, (str(previous[0]), money(previous[1]), str(current[0]), money(current[1]))):
             text(x, 837, value, 27, 'green', 'Bold', align='r')
 
-    offset = extra + (len(sections) - 1) * panel_step
+    if review_metrics is not None:
+        offset = extra + (len(sections) - 1) * panel_step
+        rect(42, 899, 1218, 1396, 'white', 23)
+        text(72, 940, 'Clinical invoice mix', 37, weight='Bold')
+        text(1176, 942, 'Invoice count  ·  Daily / MTD', 21, 'muted', 'SemiBold', align='r')
+        rect(64, 970, 1196, 1021, 'pale', 8)
+        text(78, 997, 'VetBuddy invoice band', 21, 'muted', 'Bold', max_width=292)
+        centres = (449, 612, 778, 940, 1101)
+        labels = review_metrics['band_doctors']
+        for x, label in zip(centres, labels.values()):
+            text(x, 997, label, 19, 'green', 'Bold', align='m', max_width=156)
+        bands = review_metrics['bands']
+        for index, label in enumerate(review_metrics['band_labels']):
+            top = 1026 + index * 40
+            if index % 2 == 0:
+                rect(65, top, 1195, top + 39, 'pale', 5)
+            text(78, top + 20, label, 22, weight='SemiBold', max_width=300)
+            for x, code in zip(centres, labels):
+                daily_n = bands['daily'][code][index]
+                mtd_n = bands['mtd'][code][index]
+                text(x, top + 20, f'{daily_n} / {mtd_n}', 22, weight='SemiBold', align='m')
+        line(67, 1241, 1193, 1241)
+        text(78, 1268, 'Clinical conversions', 24, weight='Bold')
+        text(776, 1269, date_label, 19, 'green', 'Bold', align='r')
+        text(1170, 1269, 'MTD', 19, 'green', 'Bold', align='r')
+        for i, (label, key) in enumerate((('To IP Boarding', 'boarding'), ('To GoFrugal', 'retail_conversion'))):
+            y = 1311 + i * 42
+            rect(65, y - 18, 1195, y + 18, 'pale', 6)
+            text(78, y, label, 22, weight='SemiBold')
+            for x, scope in ((776, 'daily'), (1170, 'mtd')):
+                numerator, denominator = review_metrics[key][scope]
+                text(x, y, f'{numerator}/{denominator} · {rate(numerator, denominator)}', 22,
+                     'green', 'Bold', align='r')
+
+    offset = extra + (len(sections) - 1) * panel_step + review_height
     rect(42, 899, 1218, 1326, 'white', 23)
     text(72, 939, 'Groomers’ Combo Conversion', 37, weight='Bold', max_width=750)
     text(1181, 942, 'Pet visits', 22, 'muted', 'SemiBold', align='r')

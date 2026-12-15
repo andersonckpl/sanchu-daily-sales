@@ -190,6 +190,121 @@ def review_doctor_names(records, roles, names):
     return result
 
 
+BAND_DOCTORS = {
+    'P00158': 'Dr Vairavasamy',
+    'P00157': 'Dr Chinthanaiyalan',
+    'P00194': 'Dr Jaianusiya',
+    'P00169': 'Dr Santhosh',
+    'P00168': 'Dr Mohan Raj',
+}
+BANDS = (
+    'Consultation only', '₹0–₹1,000', '>₹1,000–₹2,000', '>₹2,000–₹4,000', '>₹4,000',
+)
+CONSULTATIONS = {'consultation', 'night consultation', 'emergency consultation'}
+VACCINE_SUPPORT = {'vaccine cold chain storage charges', 'vaccination disposable charges'}
+
+
+def clinical_line(row, vaccine_bills, *, include_diagnostic=False):
+    if row['category'] != 'Clinical' and not (include_diagnostic and row['category'] == 'Diagnostic'):
+        return False
+    item = rules.canonical(row['name']).replace('-', ' ')
+    return item != 'one time pet registration' and not (
+        (row['date'], row['bill']) in vaccine_bills and item in VACCINE_SUPPORT)
+
+
+def invoice_mix_and_conversions(records, vet_file, audit, returns):
+    vet_rows = [r for r in records if r['source'] == 'Vetbuddy']
+    vaccine_bills = {(r['date'], r['bill']) for r in vet_rows if r['category'] == 'Vaccination'}
+    all_bill_lines = defaultdict(list)
+    clinical_by_doctor = defaultdict(list)
+    clinical_pets, ip_pets, clinical_bills = set(), set(), set()
+    for row in vet_rows:
+        day, bill = row['date'], row['bill']
+        all_bill_lines[day, bill].append(row)
+        clinical = clinical_line(row, vaccine_bills)
+        if row['qty'] > 0:
+            if clinical:
+                clinical_bills.add((day, bill))
+                if row['patient_id']:
+                    clinical_pets.add((day, str(row['patient_id'])))
+            if (row['category'] == 'Boarding' and rules.canonical(row['subcategory']) == 'ip boarding'
+                    and row['patient_id']):
+                ip_pets.add((day, str(row['patient_id'])))
+        code = doctor_id(row['doctor'])
+        if row['role'] == 'Doctor' and code in BAND_DOCTORS and clinical_line(
+                row, vaccine_bills, include_diagnostic=True):
+            clinical_by_doctor[day, bill, code].append(row)
+
+    def consultation(row):
+        return row['category'] == 'Clinical' and (
+            rules.canonical(row['name']) in CONSULTATIONS
+            or rules.canonical(row['subcategory']) in CONSULTATIONS)
+
+    bands = {scope: {code: [0] * len(BANDS) for code in BAND_DOCTORS} for scope in ('daily', 'mtd')}
+    for (day, bill, code), rows in clinical_by_doctor.items():
+        if not any(row['qty'] > 0 for row in rows):
+            continue
+        net = sum((Decimal(str(row['sales'])) - Decimal(str(row['returns'])) for row in rows), Decimal(0))
+        if net < 0:
+            continue
+        bill_lines = [row for row in all_bill_lines[day, bill] if row['revenue'] != 0]
+        if not bill_lines:
+            bill_lines = [row for row in all_bill_lines[day, bill] if row['qty'] > 0]
+        if bill_lines and all(consultation(row) for row in bill_lines):
+            bucket = 0
+        else:
+            bucket = next((index for index, upper in enumerate((1000, 2000, 4000), 1) if net <= upper), 4)
+        bands['mtd'][code][bucket] += 1
+        if day == DAY:
+            bands['daily'][code][bucket] += 1
+
+    raw = rules.excel_rows(vet_file)
+    head = next(i for i, row in enumerate(raw[:15]) if 'Sr No.' in row and 'Invoice #' in row)
+    headers = [rules.text(value) for value in raw[head]]
+    if not {'Primary Phone', 'Date', 'Invoice #'}.issubset(headers):
+        raise ValueError('VetBuddy conversion link fields are missing.')
+    bills_by_phone = defaultdict(set)
+    for values in raw[head + 1:]:
+        row = dict(zip(headers, values))
+        serial = row.get('Sr No.')
+        if not isinstance(serial, (int, float)) or serial <= 0:
+            continue
+        day, bill = rules.report_date(row['Date']), rules.text(row['Invoice #'])
+        phone = rules.normalized_phone(row['Primary Phone'])
+        if phone and (day, bill) in clinical_bills:
+            bills_by_phone[day, phone].add((day, bill))
+
+    net_retail_bills = defaultdict(Decimal)
+    for row in records:
+        if row['source'] == 'GoFrugal' and not row.get('manual_adjustment'):
+            net_retail_bills[row['date'], row['bill']] += Decimal(str(row['revenue']))
+    for day, sold_day, bill, amount in returns:
+        if (sold_day, bill) in net_retail_bills:
+            net_retail_bills[sold_day, bill] -= amount
+
+    retail_converted = set()
+    ambiguous_retail = set()
+    for key, net in net_retail_bills.items():
+        phones = audit['GoFrugal'].get(key, ())
+        if net <= 0 or any((key[0], phone) in audit['Vetbuddy'] for phone in phones):
+            continue
+        matches = {bill for phone in phones for bill in bills_by_phone[key[0], phone]}
+        if len(matches) == 1:
+            retail_converted.update(matches)
+        elif matches:
+            ambiguous_retail.add(key)
+
+    def pair(numerator, denominator, start):
+        return [sum(day >= start for day, _ in numerator), sum(day >= start for day, _ in denominator)]
+
+    return {'bands': bands, 'band_doctors': BAND_DOCTORS, 'band_labels': BANDS,
+            'boarding': {scope: pair(clinical_pets & ip_pets, clinical_pets, first)
+                         for scope, first in (('daily', DAY), ('mtd', FIRST))},
+            'retail_conversion': {scope: pair(retail_converted, clinical_bills, first)
+                                  for scope, first in (('daily', DAY), ('mtd', FIRST))},
+            'ambiguous_retail_bills': len(ambiguous_retail)}
+
+
 def main():
     stage = 'reading the private master'
     try:
@@ -241,13 +356,15 @@ def main():
             hidden_doctors = {'P00182'} if not base_mtd[0]['Clinical'].get('P00182', (0, None))[0] else set()
             aliases, phones = eligible_phone_links(vet_file, records, eligible, roles)
             linked, stats = link_retail(records, audit, doctor_bills, returns, aliases, phones)
+            review_metrics = invoice_mix_and_conversions(records, vet_file, audit, returns)
             OUTPUT.mkdir(exist_ok=True)
             stage = 'rendering and verifying the two-section scorecard'
-            image = OUTPUT / 'Madurai_Clinical_ABV_and_Grooming_2026-12-14_Roster_Updated.png'
-            render(records, DAY, image, retail=linked, hidden_doctors=hidden_doctors)
+            image = OUTPUT / 'Madurai_Daily_Review_2026-12-14_Conversion_Preview.png'
+            render(records, DAY, image, retail=linked, hidden_doctors=hidden_doctors, review_metrics=review_metrics)
             summary = {'date': str(DAY), 'stats': stats, 'message_sent': False,
                        'doctor_names': review_doctor_names(records, roles, {code: name for code, name in roster.items()
                                                                           if code not in hidden_doctors}),
+                       'review_metrics': review_metrics,
                        'hidden_doctor_codes': sorted(hidden_doctors),
                        'excluded_wrong_unit_doctor': wrong_unit_doctor}
             for scope, start in (('daily', DAY), ('mtd', FIRST)):
