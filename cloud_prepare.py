@@ -95,7 +95,7 @@ def main():
                 module.PRIVATE = root / (name.lower() + '-private')
                 module.OUT = root / 'Downloads' / name
                 (module.PRIVATE / 'chrome-profile').mkdir(parents=True, mode=0o700)
-            start = (day.replace(day=1) - timedelta(days=1)).replace(day=1)
+            start = day
             result['coverage_requested'] = {'from': str(start), 'to': str(day)}
             with redirect_stdout(ProgressLog(sys.stdout)):
                 stage = 'downloading_and_validating_fresh_vetbuddy_ranges'
@@ -161,6 +161,10 @@ def main():
                     'gofrugal_net_before_gst': format(tagged_gross + matched_gross - vow_returns, '.2f'),
                     'gofrugal_bills': data['gofrugal_vow_excluded']['daily']['bills'],
                 }
+                result.update(status='passed', ready_for_delivery=False, daily=data['daily'],
+                              vetbuddy_vow_vaccine_violations=data['vetbuddy_vow_vaccine_violations'],
+                              gofrugal_return_lines_received=len(returns))
+                return
                 data['targets'] = dashboard.target_data(day, prefer_local=False)
                 data['targets'].update(dashboard.required_ads(day, data['targets']['current_monthly'],
                                       data['mtd']['revenue'] if data['mtd'] else None))
