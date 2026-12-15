@@ -120,6 +120,47 @@ def main():
                 returns = read_range(manifest_path(gf.OUT, start, day), start, day, 'Sanchu Madurai')
                 data = dashboard.build(records, coverage, day, flags, sources, retail_vow=retail_vow,
                                        retail_returns=returns)
+                from decimal import Decimal
+                import re
+                from closing_stock_validation import code_text
+
+                vet_vow = {}
+                for flag in flags:
+                    if flag[1] != 'VOW invoice excluded' or not flag[2].startswith(str(day) + ' / '):
+                        continue
+                    _, _, identity, detail = flag
+                    amount = re.search(r'excluded net pre-GST revenue (-?[0-9]+\.[0-9]{2});', detail)
+                    if amount is None:
+                        raise ValueError('Could not reconcile the excluded VetBuddy invoice amount.')
+                    value = Decimal(amount[1])
+                    if identity in vet_vow and vet_vow[identity] != value:
+                        raise ValueError('Conflicting VetBuddy invoice totals.')
+                    vet_vow[identity] = value
+
+                retail_rows = [row for row in records if row['source'] == 'GoFrugal']
+                phone_vow = [row for row in retail_rows if row.get('vow_violation')]
+                excluded_keys = {(r['date'], code_text(r['bill'])) for r in retail_vow + phone_vow}
+                regular_keys = {(r['date'], code_text(r['bill'])) for r in retail_rows
+                                if not r.get('vow_violation') and not r.get('manual_adjustment')}
+                tagged_gross = sum((Decimal(str(r['revenue'])) for r in retail_vow if r['date'] == day), Decimal(0))
+                matched_gross = sum((Decimal(str(r['revenue'])) for r in phone_vow if r['date'] == day), Decimal(0))
+                vow_returns = sum((amount for return_day, sold_day, bill, amount in returns
+                                   if return_day == day and (sold_day, code_text(bill)) in excluded_keys), Decimal(0))
+                unmatched_returns = sum(return_day == day and (sold_day, code_text(bill)) not in excluded_keys | regular_keys
+                                        for return_day, sold_day, bill, amount in returns)
+                if (tagged_gross + matched_gross).quantize(Decimal('0.01')) != Decimal(
+                        str(data['gofrugal_vow_excluded']['daily']['revenue'])).quantize(Decimal('0.01')):
+                    raise ValueError('VOW retail audit does not reconcile to Daily Sales.')
+                result['vow_only'] = {
+                    'vetbuddy_net_before_gst': format(sum(vet_vow.values(), Decimal(0)), '.2f'),
+                    'vetbuddy_bills': len(vet_vow),
+                    'gofrugal_tagged_before_gst': format(tagged_gross, '.2f'),
+                    'gofrugal_phone_matched_before_gst': format(matched_gross, '.2f'),
+                    'gofrugal_linked_returns_before_gst': format(vow_returns, '.2f'),
+                    'gofrugal_unmatched_return_lines': unmatched_returns,
+                    'gofrugal_net_before_gst': format(tagged_gross + matched_gross - vow_returns, '.2f'),
+                    'gofrugal_bills': data['gofrugal_vow_excluded']['daily']['bills'],
+                }
                 data['targets'] = dashboard.target_data(day, prefer_local=False)
                 data['targets'].update(dashboard.required_ads(day, data['targets']['current_monthly'],
                                       data['mtd']['revenue'] if data['mtd'] else None))
