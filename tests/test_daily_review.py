@@ -59,6 +59,18 @@ class DailyReviewTests(unittest.TestCase):
         self.assertEqual(doctors['Vaccination']['P00194'], (1, Decimal(100)))
         self.assertEqual(total, {'Clinical': (3, Decimal(200)), 'Vaccination': (1, Decimal(100))})
 
+    def test_combined_clinical_abv_keeps_existing_pet_day_denominator(self):
+        doctor = 'Dr Jaianusiya S P00194'
+        records = [line('clinical', doctor, 'Clinical', 'Consultation', 100, role='Doctor')]
+        eligible = set()
+        summarize(records, DAY, DAY, eligible_clinical=eligible)
+        self.assertEqual(eligible, {('P00194', DAY, '1')})
+        doctors, total, *_ = summarize(records, DAY, DAY, retail={('P00194', DAY, '1'): Decimal(50)})
+        self.assertEqual(doctors['Clinical']['P00194'], (1, Decimal(150)))
+        self.assertEqual(total['Clinical'], (1, Decimal(150)))
+        with self.assertRaisesRegex(ValueError, 'eligible clinical pet-day'):
+            summarize(records, DAY, DAY, retail={('P00194', DAY, '2'): Decimal(50)})
+
     def test_doctor_revenue_requires_pet_id_but_not_billing_time(self):
         doctor = 'Dr Jaianusiya S P00194'
         rows = [line('missing-time', doctor, 'Diagnostic', 'Test', 100, role='Doctor'),

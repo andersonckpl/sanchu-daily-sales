@@ -32,7 +32,7 @@ def ranges(start, end):
         start = last + timedelta(days=1)
 
 
-def prepare_daily_review(records, coverage, day, output):
+def prepare_daily_review(records, coverage, day, output, *, review_options=None, retail_audit=None):
     from daily_review_scorecard import render
     from github_scorecard import image_filename
 
@@ -42,7 +42,7 @@ def prepare_daily_review(records, coverage, day, output):
     with tempfile.TemporaryDirectory(prefix='madurai-daily-review-') as folder:
         staged = Path(folder)
         image = staged / image_filename(day, review=True)
-        size = render(records, day, image)
+        size = render(records, day, image, **(review_options or {}))
         payload = image.read_bytes()
         if not 0 < len(payload) <= 10_000_000:
             raise ValueError('Daily Review PNG exceeds the output limit.')
@@ -52,6 +52,8 @@ def prepare_daily_review(records, coverage, day, output):
             'message_sent': False, 'image_size': size, 'image_bytes': len(payload),
             'image_sha256': hashlib.sha256(payload).hexdigest(),
         }
+        if retail_audit is not None:
+            result['retail_attribution'] = retail_audit
         (staged / 'cloud-prepare-result.json').write_text(json.dumps(result, indent=2) + '\n')
         shutil.copytree(staged, output)
 
@@ -114,7 +116,9 @@ def main():
                 import daily_sales_dashboard as dashboard
                 dashboard.ROOT = root
                 dashboard.MASTERS = root / 'Masters'
-                records, coverage, flags, sources, retail_vow = dashboard.load_sources(vb_files, gf_files)
+                review_audit = {}
+                records, coverage, flags, sources, retail_vow = dashboard.load_sources(
+                    vb_files, gf_files, review_phone_audit=review_audit)
                 from gofrugal_daily_returns import manifest_path, read_range
 
                 returns = read_range(manifest_path(gf.OUT, start, day), start, day, 'Sanchu Madurai')
@@ -153,7 +157,22 @@ def main():
                               service_mapping_check={k: data['service_mapping_check'][k]
                                   for k in ('automatic_services', 'unresolved_qualifying_services')})
                 try:
-                    prepare_daily_review(records, coverage, day, review_output)
+                    from daily_review_retail import prepare_review_inputs
+                    from daily_sales_rules import roles_file
+
+                    # Preserve the first verified sales image if the independent 3111 export fails.
+                    now = datetime.now(ZoneInfo('Asia/Kolkata'))
+                    sales_buffer = now.replace(hour=8, minute=57, second=0, microsecond=0)
+                    timeout = 150
+                    if now < now.replace(hour=9, minute=0, second=0, microsecond=0):
+                        timeout = min(timeout, int((sales_buffer - now).total_seconds()))
+                    if timeout < 45:
+                        raise TimeoutError('Keep the Daily Sales delivery window available.')
+                    review_records, review_options, retail_stats = prepare_review_inputs(
+                        records, vb_files, review_audit, returns,
+                        roles_file(root / 'Masters' / 'doctor_master.csv'), day, timeout=timeout)
+                    prepare_daily_review(review_records, coverage, day, review_output,
+                                         review_options=review_options, retail_audit=retail_stats)
                     if allowed_day(datetime.now(ZoneInfo('Asia/Kolkata')).date(), pilot_delivered) != day:
                         raise RuntimeError('India date changed during the Daily Review build.')
                     print('Daily Review scorecard prepared and validated.')
