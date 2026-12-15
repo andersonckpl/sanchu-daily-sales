@@ -36,7 +36,7 @@ def coverage_days(start,end):
     return {start+timedelta(days=i) for i in range((end-start).days+1)}
 
 
-def load_sources(vb_files,gf_files):
+def load_sources(vb_files,gf_files,*,review_phone_audit=None):
     master=rules.read_master(MASTERS/'item_master.csv');roles=rules.roles_file(MASTERS/'doctor_master.csv')
     groups={'Vetbuddy':[],'GoFrugal':[]};flags=[]
     for source,paths in [('Vetbuddy',vb_files),('GoFrugal',gf_files)]:
@@ -75,6 +75,8 @@ def load_sources(vb_files,gf_files):
     for row in combined:
         if row['source'] == 'GoFrugal' and (row['date'], row['bill']) in violations:
             row['vow_violation'] = True
+    if review_phone_audit is not None:
+        review_phone_audit.update(Vetbuddy=vow_phones, GoFrugal=untagged_phones)
     flags=list(dict.fromkeys(tuple(x) for x in flags))
     rules.enrich(combined,MASTERS/'service_master.csv',flags)
     service_self_check.resolve(combined,flags)
