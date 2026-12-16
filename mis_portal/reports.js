@@ -1,66 +1,6 @@
-const questionLibrary = [
-  ["Daily and live sales", [
-    ["What did Madurai and Coimbatore sell yesterday?", "report", "coimbatore-sales"],
-    ["How much came from VetBuddy versus GoFrugal?", "ask", "Net sales for both units"],
-    ["What are Coimbatore and Madurai at so far today?", "note", "This offline export covers completed report dates. Live intraday sales require a fresh source connection."]
-  ]],
-  ["Period comparisons, targets and forecasting", [
-    ["How did yesterday compare with the previous day and the same weekday last week?", "report", "madurai-sales"],
-    ["How does MTD compare with the equivalent period last month?", "report", "coimbatore-sales"],
-    ["What is our sales target, actual average daily sales and required daily sales?", "report", "madurai-sales"],
-    ["Where are we likely to close this month based on MTD actuals?", "note", "Month-end projections require the approved forecast inputs. Daily Sales shows the target and required average daily sales."],
-    ["How do Madurai, Coimbatore and Adyar compare?", "note", "This portal contains verified Madurai and Coimbatore data."]
-  ]],
-  ["Sales drivers and service mix", [
-    ["What are the top 10 services by revenue in Coimbatore?", "ask", "Top 10 services in Coimbatore"],
-    ["Which sales categories generated the most revenue?", "ask", "Category revenue for both units"],
-    ["Did sales change because of walk-ins, ABV or service mix?", "report", "madurai-sales"],
-    ["How did sales change by weekday, hour, new versus returning pets or camp activity?", "note", "The snapshot contains category and service aggregates. Hour, customer cohort and camp comparisons require their own data views."]
-  ]],
-  ["Vet on Wheels, returns and reconciliation", [
-    ["How much did each unit and Vet on Wheels sell?", "ask", "Net sales for both units"],
-    ["Which VOW bills lacked a GoFrugal PO tag or a VetBuddy visit marker?", "report", "madurai-sales"],
-    ["How much did returns reduce VetBuddy and GoFrugal sales?", "ask", "Net sales and returns for both units"],
-    ["Which amount fields are used, and where do I check invoice-level differences?", "note", "Unit sales use VetBuddy net sales less returns and GoFrugal 3123 Item Amt BeforeGST less 3126 returns. The portal shows totals and VOW counts. Invoice-level reconciliation requires its source workbook."]
-  ]],
-  ["Doctor ABV and conversions", [
-    ["What is each doctor’s daily and MTD Clinical ABV?", "report", "madurai-review"],
-    ["Can I compare doctors across units and periods?", "ask", "Compare doctor ABV"],
-    ["How many invoices were consultation only or in each invoice band?", "report", "coimbatore-review"],
-    ["Which clinical visits converted to IP Boarding or a GoFrugal purchase?", "report", "madurai-review"],
-    ["How many converted invoices could not be assigned to a doctor?", "report", "coimbatore-review"]
-  ]],
-  ["Grooming", [
-    ["How many pets did each groomer see and convert to Combo, daily and MTD?", "report", "coimbatore-review"],
-    ["Where can I see the full Madurai Groomers Dashboard?", "report", "madurai-groomers"]
-  ]],
-  ["COGS and profitability", [
-    ["What are the top 10 product costs on a day?", "cogs", "day"],
-    ["What are the top 10 product costs for a week?", "cogs", "week"],
-    ["What are the top 10 product costs for a month?", "cogs", "month"],
-    ["What are the top 10 product costs across the full available period?", "cogs", "all"],
-    ["What are the product COGS, wastage and supplies by unit?", "ask", "Sales and COGS for both units"],
-    ["What did outsourced lab tests cost, and which tests have unmapped rates?", "note", "Outsourced lab rankings require the approved unit-specific test and vendor rate master."],
-    ["What does the unit’s margin or month-end profit look like?", "note", "The portal shows verified sales and GoFrugal product costs. Full margin and P&L require the remaining expense inputs."]
-  ]],
-  ["Runo calls and callbacks", [
-    ["How many calls came in, were missed, or were missed while staff were on another call?", "report", "madurai-runo"],
-    ["How many unique callers were missed, and which lines or hours had the most missed calls?", "report", "coimbatore-runo"],
-    ["How quickly did we call back, and how many callbacks connected?", "report", "madurai-runo"],
-    ["Can I see the underlying call details and compare MTD with the daily figures?", "report", "coimbatore-runo"],
-    ["Can we compare missed calls across two different weeks?", "note", "Open the detailed Runo workbook for the available daily and MTD rows. A cross-week comparison requires both periods to be loaded."]
-  ]],
-  ["No Show and delivery", [
-    ["Which appointments were missed and what follow-ups are due in Madurai?", "report", "madurai-no-show"],
-    ["Which appointments were missed and what follow-ups are due in Coimbatore?", "report", "coimbatore-no-show"],
-    ["When was a report built, and did Green API accept it or a fallback skip it?", "note", "Open the linked GitHub Actions workflow from Daily Reports to check preparation, send acceptance, and duplicate claims."]
-  ]]
-];
-
 const reportSelect = byId("reportSelect");
 const detail = byId("reportDetail");
 const availableReports = data.reports || [];
-const options = {day: "Day", week: "Week", month: "Month", all: "Full loaded period"};
 
 function jump(id) {
   byId(id).scrollIntoView({block: "start"});
@@ -146,36 +86,17 @@ function openReport(id) {
   jump("daily-reports");
 }
 
-function cogsRanking(scope, anchor, through, unit, limit, host) {
+function showCogs({start, end, unit}, limit) {
+  heading("Top " + limit + " product COGS", "GoFrugal 3123 Cost WOT");
+  const host = element("div");
+  byId("results").append(host);
   const finance = data.finance;
-  host.replaceChildren();
   if (!finance?.product_costs) {
     host.append(element("p", "Build the portal with Include finance to rank verified product costs."));
     return;
   }
-  if (scope !== "all" && (!anchor || anchor > finance.to || (scope === "day" && anchor < finance.from))) {
+  if (!start || !end || start > end || start > finance.to || end < finance.from) {
     host.append(element("p", "GoFrugal product COGS is verified for " + periodLabel(finance.from, finance.to) + "."));
-    return;
-  }
-  let start = anchor;
-  let end = anchor;
-  if (scope === "week") {
-    const date = new Date(anchor + "T00:00:00Z");
-    date.setUTCDate(date.getUTCDate() - (date.getUTCDay() + 6) % 7);
-    start = date.toISOString().slice(0, 10);
-    date.setUTCDate(date.getUTCDate() + 6);
-    end = date.toISOString().slice(0, 10);
-  }
-  if (scope === "month") {
-    start = anchor.slice(0, 7) + "-01";
-    const date = new Date(start + "T00:00:00Z");
-    date.setUTCMonth(date.getUTCMonth() + 1, 0);
-    end = date.toISOString().slice(0, 10);
-  }
-  if (scope === "all") [start, end] = [finance.from, finance.to];
-  if (scope === "range") end = through;
-  if (!end || start > end || end < finance.from) {
-    host.append(element("p", "Choose a valid period within " + periodLabel(finance.from, finance.to) + "."));
     return;
   }
   if (start < finance.from || end > finance.to) {
@@ -212,40 +133,100 @@ function cogsRanking(scope, anchor, through, unit, limit, host) {
   host.append(wrap, element("p", "GoFrugal 3123 Cost WOT as exported. Unit rankings exclude Vet on Wheels.", "source-note"));
 }
 
-function showCogs(scope = "all", anchor = data.finance?.to, unit = byId("unit").value, limit = 10, period) {
-  heading("Top " + limit + " product COGS", "GoFrugal 3123 Cost WOT");
-  const filters = element("div", undefined, "report-actions");
-  const interval = element("select");
-  interval.setAttribute("aria-label", "COGS period");
-  Object.entries(options).forEach(([id, label]) => option(interval, id, label));
-  option(interval, "range", "Date range");
-  interval.value = scope;
-  const day = element("input");
-  day.type = "date";
-  day.setAttribute("aria-label", "COGS date");
-  day.value = anchor || "";
-  day.min = data.finance?.from || "";
-  day.max = data.finance?.to || "";
-  const through = element("input");
-  through.type = "date";
-  through.setAttribute("aria-label", "COGS through date");
-  through.value = period?.to || anchor || "";
-  const site = element("select");
-  site.setAttribute("aria-label", "COGS unit");
-  option(site, "both", "Both units");
-  data.units.forEach(name => option(site, name));
-  site.value = unit;
-  const results = element("div");
-  const update = () => {
-    day.hidden = interval.value === "all";
-    through.hidden = interval.value !== "range";
-    cogsRanking(interval.value, day.value, through.value, site.value, limit, results);
-  };
-  [interval, day, through, site].forEach(control => control.addEventListener("change", update));
-  filters.append(interval, day, through, site);
-  byId("results").append(filters, results);
-  update();
-  jump("analysis");
+function summaryFields(rows, headerLabel, totalLabel = "") {
+  const offset = rows.findIndex(row => row.includes(headerLabel));
+  if (offset < 0) return {};
+  const headers = rows[offset];
+  const values = totalLabel ? rows.slice(offset + 1).find(row => row[0] === totalLabel) : rows[offset + 1];
+  return Object.fromEntries(headers.map((label, i) => [label, values?.[i] || "—"]));
+}
+
+function renderRuno(report, period) {
+  const summary = report.sheets?.find(sheet => sheet.name === "Summary")?.rows || [];
+  if (period.from === report.date && period.to === report.date) {
+    const volume = summaryFields(summary, "Total Inbound Calls", "Total");
+    const followUps = summaryFields(summary, "No callback found", "Total");
+    if (!Object.keys(volume).length) return false;
+    table(["Call volume", "Calls"], [
+      ["Total calls", volume["Total Calls (Inbound + Outbound)"]],
+      ["Inbound calls", volume["Total Inbound Calls"]],
+      ["Inbound answered", volume["Inbound answered"]],
+      ["Missed calls", volume["Missed"]],
+      ["Outbound calls", volume["Total Outbound Calls"]],
+      ["Possible busy overlap", volume["Possible busy overlap"]],
+      ["Misses with a follow-up attempt", followUps["Attempted"]],
+      ["Misses with a connected follow-up", followUps["Connected"]],
+      ["No callback found", followUps["No callback found"]],
+    ].map(([label, value]) => [label, value ?? "—"]), [1], "Runo daily Summary. Busy overlap indicates a possible cause. Follow-ups include eligible answered customer return calls.");
+    return true;
+  }
+  const mtd = report.sheets?.find(sheet => sheet.name === "MTD Call Details");
+  if (!mtd?.complete || !mtd.rows.some(row => row[1] === "Call start (IST)" && row[2] === "Call type")) return false;
+  const unavailable = new Set(mtd.rows.flatMap(row => row[0]?.startsWith("Unavailable source dates:") ? row[0].match(/\d{4}-\d\d-\d\d/g) || [] : []));
+  const totals = new Map();
+  for (const [, stamp, kind] of mtd.rows) {
+    const day = stamp?.slice(0, 10);
+    if (!day || day < period.from || day > period.to || unavailable.has(day) || !["incoming", "missed"].includes(kind)) continue;
+    const entry = totals.get(day) || [0, 0];
+    entry[kind === "incoming" ? 0 : 1]++;
+    totals.set(day, entry);
+  }
+  if (!totals.size) return false;
+  const entries = [...totals].sort(([a], [b]) => a.localeCompare(b));
+  table(["Verified date", "Inbound answered", "Missed calls"], entries.map(([day, [incoming, missed]]) =>
+    [dayLabel(day), count.format(incoming), count.format(missed)]), [1, 2],
+    "Runo MTD Call Details. Dates with no verified call rows are omitted. The daily report provides the callback metrics for its own date.");
+  return true;
+}
+
+function renderAppointments(report, period) {
+  if (period.from !== report.date || period.to !== report.date) return false;
+  const timing = report.sheets?.find(sheet => sheet.name === "Appointment Call Timing");
+  const offset = timing?.rows.findIndex(row => row.includes("Appointment status")) ?? -1;
+  if (timing?.complete && offset >= 0) {
+    const status = timing.rows[offset].indexOf("Appointment status");
+    const booked = timing.rows[offset].indexOf("Appointment start (IST)");
+    const totals = new Map();
+    for (const row of timing.rows.slice(offset + 1)) {
+      if (!row[booked]?.startsWith(report.date)) continue;
+      const label = row[status]?.trim().toLowerCase() || "Unspecified";
+      totals.set(label, (totals.get(label) || 0) + 1);
+    }
+    const display = label => ({ "check out / completed": "Completed", "cancel": "Cancelled", "no show": "No Show" }[label]
+      || label.charAt(0).toUpperCase() + label.slice(1));
+    table(["VetBuddy appointment status", "Appointments"], [...totals]
+      .sort(([, a], [, b]) => b - a).map(([label, value]) => [display(label), count.format(value)]), [1],
+      "VetBuddy Appointment Status records included in the No Show workbook’s Appointment Call Timing tab.");
+  }
+  const followUps = report.sheets?.find(sheet => sheet.name === "No Show Follow-up");
+  const summary = summaryFields(followUps?.rows || [], "No-show appointments");
+  if (Object.keys(summary).length) {
+    table(["No Show follow-up", "Count"], ["No-show appointments", "Unique clients", "Attempted", "Connected",
+      "No attempt", "Callback pending"].map(label => [label, summary[label] ?? "—"]), [1],
+    "No Show Follow-up workbook summary.");
+  }
+  return offset >= 0 || Object.keys(summary).length > 0;
+}
+
+function renderOperations(kind, units, period) {
+  if (!period.from || !period.to || period.from > period.to) return notice("Check the dates", "Choose a valid date range.");
+  const title = kind === "runo" ? "Runo calls and callbacks" : "Appointment status and No Show";
+  heading(title, periodLabel(period.from, period.to));
+  for (const unit of units) {
+    const report = availableReports.find(item => item.id === unit.toLowerCase() + "-" + kind);
+    byId("results").append(element("h3", unit));
+    const rendered = report && (kind === "runo" ? renderRuno(report, period) : renderAppointments(report, period));
+    if (!rendered) {
+      const message = report ? "Verified figures for this selection are unavailable. The workbook is dated " + dayLabel(report.date) + "."
+        : "This export does not contain the workbook.";
+      byId("results").append(element("p", message, "notice"));
+    }
+    if (report) {
+      const button = element("button", "Open " + report.label, "question-link");
+      button.addEventListener("click", () => openReport(report.id));
+      byId("results").append(button);
+    }
+  }
 }
 
 function answerReport(kind, units, period, query) {
@@ -279,45 +260,11 @@ function answerReport(kind, units, period, query) {
   }
 }
 
-function renderQuestions(filter = "") {
-  const host = byId("questionGroups");
-  host.replaceChildren();
-  for (const [group, questions] of questionLibrary) {
-    const matches = questions.filter(([label]) => (group + " " + label).toLowerCase().includes(filter));
-    if (!matches.length) continue;
-    const panel = element("details");
-    panel.open = Boolean(filter);
-    panel.append(element("summary", group));
-    const list = element("ul");
-    for (const [label, action, value] of matches) {
-      const row = element("li");
-      const button = element("button", label, "question-link");
-      button.addEventListener("click", () => {
-        if (action === "report") openReport(value);
-        if (action === "cogs") showCogs(value);
-        if (action === "ask") {
-          byId("question").value = value;
-          ask(value);
-          jump("analysis");
-        }
-        if (action === "note") {
-          notice(label, value);
-          jump("analysis");
-        }
-      });
-      row.append(button);
-      list.append(row);
-    }
-    panel.append(list);
-    host.append(panel);
-  }
-  if (!host.children.length) host.append(element("p", "No matching questions."));
-}
-
 for (const report of availableReports) option(reportSelect, report.id, report.label);
 reportSelect.disabled = !availableReports.length;
 reportSelect.addEventListener("change", () => renderReport(reportSelect.value));
 renderReport(reportSelect.value);
-byId("questionSearch").addEventListener("input", event => renderQuestions(event.target.value.trim().toLowerCase()));
-renderQuestions();
 
+
+
+apply();
