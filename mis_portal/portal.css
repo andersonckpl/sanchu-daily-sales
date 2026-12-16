@@ -17,7 +17,7 @@ h1{font:normal clamp(48px,8vw,76px)/1 Georgia,serif;letter-spacing:-.055em}
 .coverage span{display:block;font-weight:730}
 .coverage small,.optional{color:var(--muted)}
 .workspace{display:grid;grid-template-columns:minmax(290px,340px) minmax(0,1fr);gap:22px;align-items:start}
-.card{background:var(--white);border:1px solid var(--line);border-radius:14px;box-shadow:0 8px 25px #0d3a2510}
+.card{min-width:0;background:var(--white);border:1px solid var(--line);border-radius:14px;box-shadow:0 8px 25px #0d3a2510}
 .controls,.results{padding:24px}
 .controls h2{font-size:18px;margin:0 0 16px}
 label{display:block;font-weight:650;font-size:13px;margin:12px 0 5px}
@@ -48,16 +48,14 @@ th:first-child,td:first-child{padding-left:0}
 .notice{background:#fff2e6;color:var(--orange);border-radius:9px;padding:13px 15px}
 .source-note{margin-top:18px}
 footer{padding:24px 0 33px;color:var(--muted);font-size:12px}
-@media(max-width:780px){.workspace{grid-template-columns:1fr}.intro{align-items:flex-start;flex-direction:column}.results{min-height:0}}
+@media(max-width:780px){.workspace{grid-template-columns:minmax(0,1fr)}.intro{align-items:flex-start;flex-direction:column}.results{min-height:0}}
 @media(max-width:465px){.shell{width:calc(100% - 28px)}.brand-secondary{display:none}.intro{padding-top:33px}.controls,.results{padding:17px}th,td{padding:8px 5px}}
 .portal-nav, .report-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem; margin: 1rem 0; }
 .portal-nav a, .report-actions a { color: #145759; text-underline-offset: .2em; }
-.portal-section { margin: 1.25rem 0; scroll-margin-top: 1rem; }
-#questionGroups details { border-top: 1px solid #d5e1e1; padding: .7rem 0; }
-#questionGroups details:first-child { margin-top: 1rem; }
-#questionGroups summary { cursor: pointer; font-weight: 650; }
+.portal-section { padding: 24px; margin: 1.25rem 0; scroll-margin-top: 1rem; }
 .question-link { background: transparent; color: #145759; text-align: left; padding: .35rem 0; font: inherit; }
 .question-link:hover { text-decoration: underline; }
 .report-image { display: block; width: min(100%, 900px); height: auto; margin: 1rem auto 0; }
 .report-actions select, .report-actions input { width: auto; max-width: 100%; }
 #sheetPreview { margin-top: .75rem; }
+
