@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 import hashlib
 import io
 import json
+import os
 from urllib.parse import urlsplit
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 from zipfile import ZipFile
@@ -13,6 +14,7 @@ from PIL import Image
 REPO = 'andersonckpl/sanchu-daily-sales'
 API = 'https://api.github.com/repos/' + REPO
 WORKFLOW = 'cloud-image-test.yml'
+WORKFLOW_ID = 418194383
 IST = ZoneInfo('Asia/Kolkata')
 MAX_BYTES = 12 * 1024 * 1024
 SALES_ARTIFACT = 'cloud-sales-scorecard'
@@ -96,8 +98,17 @@ def validate_bundle(payload, report_day, *, review=False):
 
 
 def download(today, token, *, review=False):
-    runs = request('/actions/workflows/' + WORKFLOW + '/runs?status=success&per_page=50', token)['workflow_runs']
-    run = latest_run(runs, today)
+    source = os.environ.get('SCORECARD_SOURCE_RUN', '').strip()
+    if source:
+        if not source.isascii() or not source.isdecimal():
+            raise ValueError('Expected a numeric scorecard preparation run ID.')
+        candidate = request('/actions/runs/' + source, token)
+        if candidate.get('workflow_id') != WORKFLOW_ID:
+            raise ValueError('The selected run is not a scorecard preparation workflow.')
+        run = latest_run([candidate], today)
+    else:
+        runs = request('/actions/workflows/' + WORKFLOW + '/runs?status=success&per_page=50', token)['workflow_runs']
+        run = latest_run(runs, today)
     if run is None:
         return None
     artifacts = request('/actions/runs/' + str(run['id']) + '/artifacts', token)['artifacts']

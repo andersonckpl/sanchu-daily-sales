@@ -6,6 +6,10 @@ on:
     - cron: '34 3 * * *' # 09:04 IST: backup if the first run could not send.
   workflow_dispatch:
     inputs:
+      source_run:
+        description: 'Optional successful same-day scorecard preparation run ID'
+        type: string
+        default: ''
       operation:
         description: Deliver at or after 09:00 IST or verify the image without sending
         type: choice
@@ -65,6 +69,7 @@ jobs:
       - name: Deliver the verified scorecard once
         if: steps.gate.outputs.send == 'true'
         env:
+          SCORECARD_SOURCE_RUN: ${{ inputs.source_run }}
           GH_TOKEN: ${{ github.token }}
           GREEN_API_URL: ${{ secrets.GREEN_API_URL }}
           GREEN_API_MEDIA_URL: ${{ secrets.GREEN_API_MEDIA_URL }}

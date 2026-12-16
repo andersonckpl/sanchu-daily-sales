@@ -6,6 +6,10 @@ on:
     - cron: '59 1 * * *' # 07:29 IST backup runner request.
   workflow_dispatch:
     inputs:
+      source_run:
+        description: 'Optional successful same-day scorecard preparation run ID'
+        type: string
+        default: ''
       recovery_date:
         description: 'Optional IST date (YYYY-MM-DD) to restrict a manual run'
         type: string
@@ -35,6 +39,7 @@ jobs:
         run: python -m pip install --disable-pip-version-check 'Pillow==11.3.0'
       - name: Deliver the validated Daily Review to Daily Sales recipients
         env:
+          SCORECARD_SOURCE_RUN: ${{ inputs.source_run }}
           REPORT_RECOVERY_DATE: ${{ inputs.recovery_date }}
           GH_TOKEN: ${{ github.token }}
           GREEN_API_URL: ${{ secrets.GREEN_API_URL }}

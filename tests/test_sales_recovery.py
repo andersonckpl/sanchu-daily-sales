@@ -3,6 +3,7 @@ from datetime import date
 from hashlib import sha256
 from io import BytesIO
 import json
+import os
 import unittest
 from unittest.mock import Mock, patch
 from zipfile import ZipFile
@@ -90,7 +91,8 @@ class ScorecardRetryTests(unittest.TestCase):
     def request(self, payload):
         run = {"id": 15, "head_branch": "refs/heads/main", "event": "workflow_dispatch",
                "created_at": "2026-11-24T05:47:25Z",
-               "path": ".github/workflows/" + scorecard.WORKFLOW + "@refs/heads/main", "conclusion": "success"}
+               "path": ".github/workflows/" + scorecard.WORKFLOW + "@refs/heads/main", "conclusion": "success",
+               "workflow_id": scorecard.WORKFLOW_ID}
         artifacts = [
             {"id": 100, "name": "cloud-sales-scorecard", "size_in_bytes": 628,
              "expired": False, "created_at": "2026-11-24T05:51:18Z"},
@@ -101,6 +103,8 @@ class ScorecardRetryTests(unittest.TestCase):
             if "/workflows/" in path:
                 self.assertNotIn("branch=", path)
                 return {"workflow_runs": [dict(run, id=16, head_branch="preview"), run]}
+            if path == "/actions/runs/15":
+                return run
             if path == "/actions/runs/15/artifacts":
                 return {"artifacts": artifacts}
             self.assertEqual(path, "/actions/artifacts/101/zip")
@@ -114,6 +118,14 @@ class ScorecardRetryTests(unittest.TestCase):
             image, _, provenance = scorecard.download(self.today, "local-test")
         self.assertEqual(image, expected)
         self.assertEqual(provenance, {"github_run_id": 15, "github_artifact_id": 101})
+
+    def test_explicit_source_run_still_uses_validated_bundle(self):
+        payload, expected = self.bundle()
+        with patch.dict(os.environ, {"SCORECARD_SOURCE_RUN": "15"}), \
+             patch.object(scorecard, "request", side_effect=self.request(payload)) as request:
+            image, _, _ = scorecard.download(self.today, "local-test")
+        self.assertEqual(image, expected)
+        self.assertEqual(request.call_args_list[0].args[0], "/actions/runs/15")
 
     def test_newest_artifact_still_requires_a_valid_checksum(self):
         payload, _ = self.bundle(digest="invalid")
