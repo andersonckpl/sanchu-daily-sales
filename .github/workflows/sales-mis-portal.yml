@@ -9,6 +9,9 @@ on:
       - 'sales_mis_archive.py'
       - 'sales_mis_finance.py'
       - 'daily_review_retail.py'
+      - 'coimbatore_daily_reports.py'
+      - 'coimbatore_sales_pilot.py'
+      - 'portal_ai.py'
       - 'tests/test_sales_mis_finance.py'
       - 'mis_portal/**'
       - 'tests/*sales_mis_portal*.py'
@@ -64,11 +67,14 @@ jobs:
           if [[ -n "$END" ]]; then args+=(--end "$END"); fi
           if [[ "$INCLUDE_FINANCE" == true ]]; then args+=(--finance); fi
           xvfb-run -a python sales_mis_portal.py "$RUNNER_TEMP/Sales-MIS-Portal.html" "${args[@]}"
+      - run: cp portal_ai.py "$RUNNER_TEMP/portal_ai.py"
       - name: Keep the browser portal in the private Actions run
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: Sales-MIS-Portal
-          path: ${{ runner.temp }}/Sales-MIS-Portal.html
+          path: |
+            ${{ runner.temp }}/Sales-MIS-Portal.html
+            ${{ runner.temp }}/portal_ai.py
           retention-days: 7
           if-no-files-found: error
 
@@ -90,3 +96,4 @@ jobs:
           python -m unittest discover -s tests -p 'test_sales_mis_portal.py' -v
           python -m unittest discover -s tests -p 'test_sales_mis_finance.py' -v
           PYTHONPATH=. python tests/check_sales_mis_portal_browser.py
+

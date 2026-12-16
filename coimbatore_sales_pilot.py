@@ -53,8 +53,8 @@ def grouped(rows, bill_col, date_col, required, outlet=None):
     return bills
 
 
-def split(hospital, retail, start, end, *, review_audit=None):
-    if not hospital or not retail:
+def split(hospital, retail, start, end, *, review_audit=None, require_activity=True):
+    if require_activity and (not hospital or not retail):
         raise ValueError("No hospital or retail transactions found.")
     if any(not start <= day <= end for day, _ in [*hospital, *retail]):
         raise ValueError("A transaction falls outside the requested report period.")
@@ -115,15 +115,21 @@ def split(hospital, retail, start, end, *, review_audit=None):
     return regular, excluded
 
 
-def load(hospital_path, retail_rows, start, end, *, review_audit=None):
-    hospital = grouped(rules.excel_rows(hospital_path), "Invoice #", "Date",
+def hospital_groups(hospital_path):
+    return grouped(rules.excel_rows(hospital_path), "Invoice #", "Date",
                       ("Date", "Primary Phone", "Services and Goods", "Performed/Carted Clinic",
                        "Net Sales", "Net Return", "Qty", "Client ID", "Patient",
                        "Plan Category", "Plan SubCategory", "Doctor"))
-    retail = grouped(retail_rows, "Bill No", "Bill Dt.",
+
+
+def retail_groups(retail_rows):
+    return grouped(retail_rows, "Bill No", "Bill Dt.",
                      ("Bill Dt.", "Outlet Name", "ItemCode", "Sold Qty",
                       "Item Amt BeforeGST", *rules.RETAIL_PHONE_COLUMNS), OUTLET)
-    return split(hospital, retail, start, end, review_audit=review_audit)
+
+
+def load(hospital_path, retail_rows, start, end, *, review_audit=None):
+    return split(hospital_groups(hospital_path), retail_groups(retail_rows), start, end, review_audit=review_audit)
 
 
 def download(root, start, end, *, retail_returns=None, review_audit=None):
@@ -193,11 +199,9 @@ def download(root, start, end, *, retail_returns=None, review_audit=None):
     raise ValueError("Could not read the GoFrugal export.")
 
 
-def build_scorecard(day, regular, excluded, covered, provenance, masters, *, retail_returns=None):
+def enrich_scorecard_records(regular, masters, flags):
     import service_self_check
 
-    if {row["source"] for row in regular + excluded if row["date"] == day} != {"Vetbuddy", "GoFrugal"}:
-        raise ValueError("Both sources need billing-date activity before the report can be sent.")
     item_master = rules.read_master(masters / "item_master.csv")
     role_master = rules.roles_file(masters / "doctor_master.csv")
     for row in regular:
@@ -208,11 +212,17 @@ def build_scorecard(day, regular, excluded, covered, provenance, masters, *, ret
             role = "Doctor" if re.match(r"^Dr[.]?\s", name, re.I) else "Staff"
             row["doctor"], row["role"] = role_master.get(name, (name or "Unassigned", role if name else "Unassigned"))
 
+    rules.enrich(regular, masters / "service_master.csv", flags)
+    service_self_check.resolve(regular, flags)
+
+
+def build_scorecard(day, regular, excluded, covered, provenance, masters, *, retail_returns=None):
+    if {row["source"] for row in regular + excluded if row["date"] == day} != {"Vetbuddy", "GoFrugal"}:
+        raise ValueError("Both sources need billing-date activity before the report can be sent.")
     flags = [["REVIEW", rules.VOW_VACCINE_VIOLATION, str(day), bill]
              for bill in sorted({row["bill"] for row in excluded
                                  if row["date"] == day and row.get("vow_vaccine_violation")})]
-    rules.enrich(regular, masters / "service_master.csv", flags)
-    service_self_check.resolve(regular, flags)
+    enrich_scorecard_records(regular, masters, flags)
     retail_vow = defaultdict(list)
     for row in excluded:
         if row["source"] == "GoFrugal":
@@ -341,3 +351,4 @@ if __name__ == "__main__":
         message = str(error) if action == "prepare" and str(error).startswith(("vetbuddy_download export", "gofrugal_download export")) else type(error).__name__
         print(f"Coimbatore pilot stopped ({message}).", file=sys.stderr)
         sys.exit(1)
+

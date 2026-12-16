@@ -97,11 +97,44 @@ def aggregate(indexes, first, last, covered, finance=None):
     }
 
 
+def coimbatore_sources(source_exports, sales_file, masters):
+    import csv
+
+    from coimbatore_sales_pilot import enrich_scorecard_records, hospital_groups, retail_groups, split
+
+    with sales_file.open(encoding="utf-8-sig", newline="") as handle:
+        retail = retail_groups(csv.reader(handle))
+    records = []
+    audit = {"Vetbuddy": set(), "GoFrugal": defaultdict(set), "hospital_phones": defaultdict(set)}
+    for files, first, last in source_exports:
+        interval_retail = {key: lines for key, lines in retail.items() if first <= key[0] <= last}
+        hospital = hospital_groups(files["VetBuddy_Coimbatore.xls"])
+        regular, _ = split(hospital, interval_retail, first, last, review_audit=audit, require_activity=False)
+        records.extend(regular)
+    enrich_scorecard_records(records, masters, [])
+    return records, audit
+
+
+def add_clinical_abv(data, unit, rows, retail, first, last, *, hidden=(), roster=None):
+    from daily_review_scorecard import NIGHT_TOTAL, PAISE, summarize
+
+    for day in days(first, last):
+        stamp = day.isoformat()
+        doctors, totals, _, _, _, labels = summarize(rows, day, day, retail=retail, roster=roster)
+        visits, abv = totals["Clinical"]
+        revenue = (abv * visits).quantize(PAISE) if visits else Decimal(0)
+        data["unit_abv"].append([stamp, unit, str(revenue), visits])
+        for doctor, (pet_days, doctor_abv) in doctors["Clinical"].items():
+            if doctor != NIGHT_TOTAL and doctor not in hidden and pet_days:
+                net = (doctor_abv * pet_days).quantize(PAISE)
+                data["doctors"].append([stamp, unit, labels[doctor], str(net), pet_days])
+
+
 def verified_snapshot(root, first, last, *, include_costs=False):
     import daily_sales_dashboard as dashboard
     from cloud_master_config import decrypt_bundle
     from daily_review_retail import prepare_clinical_inputs
-    from daily_review_scorecard import NIGHT_TOTAL, PAISE, summarize
+    from coimbatore_daily_reports import prepare_review_sources
     from daily_sales_rules import roles_file
 
     masters = root / "Masters"
@@ -118,7 +151,7 @@ def verified_snapshot(root, first, last, *, include_costs=False):
         madurai_vet.append(files["VetBuddy_Madurai.xls"])
         start = end + DAY
 
-    returns = []
+    returns, coimbatore_returns = [], []
     from sales_mis_finance import vet_vow_phones
 
     vow_phones = {unit: set() for unit in UNITS}
@@ -128,7 +161,8 @@ def verified_snapshot(root, first, last, *, include_costs=False):
             vow_phones[unit].update(phones[unit])
     product_costs = {} if include_costs else None
     files, finance = retail_exports(root, first, last, vow_phones=vow_phones,
-                                    include_costs=include_costs, review_returns=returns, product_costs=product_costs)
+                                    include_costs=include_costs, review_returns=returns, product_costs=product_costs,
+                                    coimbatore_returns=coimbatore_returns)
     audit = {}
     with patch.object(dashboard, "MASTERS", masters):
         records, _, _, _, _ = dashboard.load_sources(
@@ -150,7 +184,9 @@ def verified_snapshot(root, first, last, *, include_costs=False):
     for field in ("sales_before_gst", "net_retail_before_gst"):
         madurai[field] = str(decimal(madurai[field]) + adjustment)
 
-    data["doctors"] = [row for row in data["doctors"] if row[1] != "Madurai"]
+    coimbatore_rows, coimbatore_audit = coimbatore_sources(source_exports, files["GoFrugal_3123_Sales.csv"], masters)
+    data["doctors"] = []
+    data["unit_abv"] = []
     start = first
     while start <= last:
         next_month = (start.replace(day=28) + 4 * DAY).replace(day=1)
@@ -158,15 +194,12 @@ def verified_snapshot(root, first, last, *, include_costs=False):
         review_rows, retail, hidden, _, _ = prepare_clinical_inputs(
             records, madurai_vet, audit, returns, roles, start, end
         )
-        for day in days(start, end):
-            daily_doctors, _, _, _, _, labels = summarize(review_rows, day, day, retail=retail)
-            for doctor, (pet_days, abv) in daily_doctors["Clinical"].items():
-                if doctor != NIGHT_TOTAL and doctor not in hidden and pet_days:
-                    net = (abv * pet_days).quantize(PAISE)
-                    data["doctors"].append([str(day), "Madurai", labels[doctor], str(net), pet_days])
+        add_clinical_abv(data, "Madurai", review_rows, retail, start, end, hidden=hidden)
+        rows, linked, roster = prepare_review_sources(coimbatore_rows, coimbatore_audit,
+                                                       coimbatore_returns, roles, start, end, require_activity=False)
+        add_clinical_abv(data, "Coimbatore", rows, linked, start, end, roster=roster)
         start = end + DAY
-    data["doctor_sources"] = {"Madurai": "VetBuddy and attributed GoFrugal (3123 and 3111)",
-                              "Coimbatore": "VetBuddy doctor index"}
+    data["doctor_sources"] = {unit: "VetBuddy and attributed GoFrugal (3123 and 3111)" for unit in UNITS}
     finance["includes_costs"] = include_costs
     finance["product_costs"] = [[*key, str(amount)] for key, amount in sorted(product_costs.items())] if product_costs is not None else None
     return data
@@ -217,5 +250,6 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 
 
