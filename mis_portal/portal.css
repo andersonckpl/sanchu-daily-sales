@@ -52,12 +52,10 @@ footer{padding:24px 0 33px;color:var(--muted);font-size:12px}
 @media(max-width:465px){.shell{width:calc(100% - 28px)}.brand-secondary{display:none}.intro{padding-top:33px}.controls,.results{padding:17px}th,td{padding:8px 5px}}
 .portal-nav, .report-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem; margin: 1rem 0; }
 .portal-nav a, .report-actions a { color: #145759; text-underline-offset: .2em; }
-.portal-section { margin: 1.25rem 0; scroll-margin-top: 1rem; }
-#questionGroups details { border-top: 1px solid #d5e1e1; padding: .7rem 0; }
-#questionGroups details:first-child { margin-top: 1rem; }
-#questionGroups summary { cursor: pointer; font-weight: 650; }
+.portal-section { padding: 24px; margin: 1.25rem 0; scroll-margin-top: 1rem; }
 .question-link { background: transparent; color: #145759; text-align: left; padding: .35rem 0; font: inherit; }
 .question-link:hover { text-decoration: underline; }
 .report-image { display: block; width: min(100%, 900px); height: auto; margin: 1rem auto 0; }
 .report-actions select, .report-actions input { width: auto; max-width: 100%; }
 #sheetPreview { margin-top: .75rem; }
+
