@@ -210,7 +210,7 @@ function renderVowReviews(filter) {
 const analysisGroups = {
   sales: ["Sales & returns", [["net-sales", "Net sales"], ["returns", "Sales returns"], ["finance", "Sales and COGS summary"], ["sales", "Daily Sales image"]]],
   costs: ["COGS", [["cogs", "Top product COGS"], ["lab", "Outsourced lab COGS"]]],
-  clinical: ["Clinical & services", [["services", "Top 10 services"], ["categories", "Category revenue"], ["doctor", "Compare doctor ABV"], ["doctor-leaders", "Doctor caseload and ABV"], ["review", "Clinical Review image"]]],
+  clinical: ["Clinical & services", [["services", "Top 10 services"], ["categories", "Category revenue"], ["unit-abv", "Compare unit Clinical ABV"], ["doctor", "Compare doctor ABV"], ["doctor-leaders", "Doctor caseload and ABV"], ["review", "Clinical Review image"]]],
   grooming: ["Grooming", [["groom-leaders", "Groomer Combo conversions"], ["groomers", "Groomers dashboard"]]],
   calls: ["Runo calls", [["runo", "Calls, misses and callbacks"]]],
   appointments: ["Appointments", [["no-show", "Appointment status and No Show"]]],
@@ -244,7 +244,7 @@ function setAnalysis(mode) {
     button.type = "button";
     button.addEventListener("click", () => {
       byId("question").value = phrase;
-      ask(phrase);
+      submitQuestion(phrase);
     });
     return button;
   }));
@@ -262,7 +262,7 @@ function resolvePeriod(period, mode) {
     return [offsetDay(high, -((dow + 6) % 7)), high];
   }
   if (period?.scope === "month") return [high.slice(0, 7) + "-01", high];
-  if (period?.scope === "all" || ["finance", "cogs", "services", "categories", "doctor"].includes(mode)) return [low, high];
+  if (period?.scope === "all" || ["finance", "cogs", "services", "categories", "doctor", "unit-abv"].includes(mode)) return [low, high];
   return [high, high];
 }
 
@@ -303,6 +303,27 @@ function renderSales(filter, mode) {
 
 let costLimit = 10;
 
+function renderUnitABV({unit, start, end}) {
+  const units = unit === "both" ? data.units : [unit];
+  const rows = [];
+  for (const site of units) {
+    const days = new Map((data.unit_abv || []).filter(([day, label]) => label === site && day >= start && day <= end)
+      .map(([day, , net, visits]) => [day, [Number(net), visits]]));
+    let total = 0;
+    let visits = 0;
+    for (let day = start; day <= end; day = stepDay(day)) {
+      const values = days.get(day);
+      if (!values) return notice("Unit Clinical ABV", "Verified unit ABV is unavailable for " + site + " on " + dayLabel(day) + ".");
+      total += values[0];
+      visits += values[1];
+    }
+    rows.push([site, money(total), count.format(visits), visits ? money(total / visits) : "—"]);
+  }
+  heading("Unit Clinical ABV", periodLabel(start, end));
+  table(["Unit", "Clinical net revenue", "Eligible pet-days", "Clinical ABV"], rows, [1, 2, 3],
+    "VetBuddy plus attributed GoFrugal, before GST and after returns. Each eligible pet-day is counted once per unit.");
+}
+
 function apply(query = "") {
   const mode = byId("metric").value;
   const filter = { unit: byId("unit").value, start: byId("start").value, end: byId("end").value };
@@ -319,6 +340,7 @@ function apply(query = "") {
   if (mode === "delivery") return notice("Report delivery", "Daily Reports links to the workflows for preparation and Green API acceptance. Handset delivery status is outside this snapshot.");
   const error = rangeProblem(filter.start, filter.end);
   if (error) return notice("Archive coverage", error);
+  if (mode === "unit-abv") return renderUnitABV(filter);
   if (mode === "doctor") return renderDoctors(filter);
   const title = mode === "services" ? "Top 10 services" : "Category revenue";
   heading(title, (filter.unit === "both" ? "Madurai and Coimbatore" : filter.unit) + " · " + periodLabel(filter.start, filter.end));
@@ -344,7 +366,7 @@ const monthNames = "january february march april may june july august september 
 const weekdays = "sunday monday tuesday wednesday thursday friday saturday".split(" ");
 
 function questionText(value) {
-  return value.toLowerCase().replace(/[’']s\b/g, " ").replace(/[’']/g, "").replace(/[^\p{L}\d\s/-]/gu, " ").replace(/\s+/g, " ").trim();
+  return value.toLowerCase().replace(/[’']s\b/g, " ").replace(/[’']/g, "").replace(/[^\p{L}\d\s/–—-]/gu, " ").replace(/[–—]/g, "-").replace(/\s+/g, " ").trim();
 }
 
 function isoDay(year, month, day) {
@@ -362,7 +384,10 @@ function offsetDay(value, days) {
 function questionPeriod(query) {
   const today = new Intl.DateTimeFormat("en-CA", {timeZone: "Asia/Kolkata", year: "numeric",
     month: "2-digit", day: "2-digit"}).format(new Date());
-  const numeric = query.replace(/\b(\d{1,2})[/-](\d{1,2})[/-](\d{4})\b/g,
+  const expanded = query.replace(/\b(\d{1,2})(?:st|nd|rd|th)?\s*(?:-|to)\s*(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]{3,9})(?:\s+(\d{4}))?\b/g,
+    (match, from, to, month, year) => monthNames.some(name => name === month || name.slice(0, 3) === month)
+      ? from + " " + month + (year ? " " + year : "") + " to " + to + " " + month + (year ? " " + year : "") : match);
+  const numeric = expanded.replace(/\b(\d{1,2})[/-](\d{1,2})[/-](\d{4})\b/g,
     (_, day, month, year) => [year, month.padStart(2, "0"), day.padStart(2, "0")].join("-"));
   const dates = [...numeric.matchAll(/\b(?:(\d{4})-(\d{2})-(\d{2})|(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]{3,9})(?:\s+(\d{4}))?)\b/g)]
     .flatMap(([, year, month, day, namedDay, namedMonth, namedYear]) => {
@@ -505,7 +530,7 @@ function answerLeaders(intent, units, period, query) {
       + ". Caseload is measured in eligible clinical pet-days.");
 }
 
-function ask(raw) {
+function ask(raw, plan) {
   const query = questionText(raw);
   if (!query) return notice("Ask a question", "Enter a question or choose one of the examples.");
   if (/^(start over|reset|new question)$/.test(query)) {
@@ -514,17 +539,26 @@ function ask(raw) {
     return notice("Ask a new question", "The previous question’s filters have been cleared.");
   }
   const explicitUnits = questionUnits(query);
+  const statedUnits = explicitUnits.length ? explicitUnits : plan?.unit === "both" ? data.units
+    : data.units.includes(plan?.unit) ? [plan.unit] : [];
   const named = [...namedDoctor.values()].filter(doctor => usesDoctor(query, doctor));
   const parsedPeriod = questionPeriod(query);
+  const plannedPeriod = plan?.from && plan?.to && isoDay(...plan.from.split("-")) && isoDay(...plan.to.split("-"))
+    ? {from: plan.from, to: plan.to} : null;
   if (parsedPeriod?.error) return notice("Check the dates", parsedPeriod.error);
   if (/\b(?:adyar|chennai|trichy|velachery|annanagar|anna nagar|neelankarai|valasaravakkam)\b/.test(query)) {
     return notice("Unit unavailable", "This export contains Madurai and Coimbatore.");
   }
-  const explicitIntent = questionIntent(query) || (parsedPeriod && explicitUnits.length && /\bhow much\b/.test(query) ? "net-sales" : "");
+  const mentionsUnitABV = /\b(?:abv|average bill(?:ing)? value)\b/.test(query) && !named.length && !/\bdoctors?\b/.test(query)
+    && (statedUnits.length > 1 || /\b(?:unit|branch|both|hospital)\b/.test(query));
+  const modelIntent = Object.values(analysisGroups).some(([, modes]) => modes.some(([id]) => id === plan?.intent))
+    ? plan.intent : "";
+  const explicitIntent = (mentionsUnitABV ? "unit-abv" : modelIntent || questionIntent(query)) || (parsedPeriod && explicitUnits.length && /\bhow much\b/.test(query) ? "net-sales" : "");
   const filterFollowUp = /^(?:(?:and|what about|how about|same|instead|now|only|just)\b)|^(?:coimbatore|cbe|kovai|madurai|both)(?: units)?$/.test(query)
     || /^(?:(?:for|on|last|this|yesterday|today|the day|\d)\b)/.test(query);
+  const carryPeriod = /\b(?:then|that (?:day|date|week|month|period)|same (?:day|date|period)|on that)\b/.test(query) || plan?.carry === true;
   const followUp = Boolean(previousQuestion && (/^(?:and|what about|how about|same|instead|now|only|just)\b/.test(query)
-    || (!explicitIntent && filterFollowUp)));
+    || carryPeriod || (!explicitIntent && filterFollowUp)));
   let intent = explicitIntent || (followUp ? previousQuestion.intent : "")
     || (filterFollowUp && parsedPeriod ? byId("metric").value : "");
   if (!intent && named.length) intent = "doctor";
@@ -535,19 +569,19 @@ function ask(raw) {
   }
   const both = /\bboth(?: units)?\b/.test(query);
   const inferredUnits = [...new Set(named.map(doctor => doctor.unit))];
-  const units = both ? data.units : explicitUnits.length ? explicitUnits : inferredUnits.length ? inferredUnits
+  const units = both ? data.units : statedUnits.length ? statedUnits : inferredUnits.length ? inferredUnits
     : followUp ? previousQuestion.units : [byId("unit").value].flatMap(unit => unit === "both" ? data.units : [unit]);
-  const sameTopic = followUp && (intent === previousQuestion.intent || /\bsame (?:day|date|period)\b/.test(query));
-  const period = parsedPeriod || (sameTopic ? previousQuestion.period : null);
+  const sameTopic = followUp && (intent === previousQuestion.intent || carryPeriod);
+  const period = parsedPeriod || plannedPeriod || (sameTopic ? previousQuestion.period : null);
   const rememberedDoctors = followUp && previousQuestion.intent === "doctor" ? previousQuestion.named : [];
   const doctors = named.length ? named : rememberedDoctors.filter(doctor => units.includes(doctor.unit));
-  previousQuestion = {intent, units, period, named: doctors};
   const unit = units.length > 1 ? "both" : units[0];
   byId("unit").value = unit;
 
   setAnalysis(intent);
   const [start, end] = resolvePeriod(period, intent);
   fillPeriod(start, end);
+  previousQuestion = {intent, units, period: {...period, from: start, to: end}, named: doctors};
   if (intent === "cogs") costLimit = Math.min(10, Number(query.match(/\b(?:top|highest|largest)\s+([1-9]\d?)\b/)?.[1]) || 10);
   if (intent === "doctor") {
     const [a, b] = doctors.filter(doctor => units.includes(doctor.unit))
@@ -561,6 +595,34 @@ function ask(raw) {
     byId("endB").value = period?.dates?.[3] || end || last;
   } else syncDoctorControls();
   apply(query);
+}
+
+async function submitQuestion(raw) {
+  const token = document.querySelector('meta[name="sanchu-local-ai"]')?.content;
+  if (!token || !raw.trim() || /^(start over|reset|new question)$/.test(questionText(raw))) return ask(raw);
+  const button = byId("questionForm").querySelector("button");
+  if (button.disabled) return;
+  button.disabled = true;
+  const prior = previousQuestion;
+  const context = {
+    unit: prior ? (prior.units.length > 1 ? "both" : prior.units[0]) : byId("unit").value,
+    from: prior?.period.from || byId("start").value,
+    to: prior?.period.to || byId("end").value,
+    intent: prior?.intent || byId("metric").value,
+  };
+  try {
+    notice("Interpreting question", "OpenAI is identifying the analysis and filters.");
+    const response = await fetch("/interpret", {method: "POST", credentials: "same-origin",
+      headers: {"Content-Type": "application/json", "X-Portal-Token": token},
+      body: JSON.stringify({question: raw, context, latest: last})});
+    if (!response.ok) throw new Error("Question interpretation unavailable");
+    ask(raw, await response.json());
+  } catch {
+    ask(raw);
+    byId("results").append(element("p", "OpenAI interpretation was unavailable. The portal used its offline question parser.", "source-note"));
+  } finally {
+    button.disabled = false;
+  }
 }
 
 const last = data.coverage.at(-1);
@@ -593,5 +655,9 @@ for (const name of ["unit", "unitB"]) byId(name).addEventListener("change", () =
   syncDoctorControls();
 });
 byId("filterForm").addEventListener("submit", event => { event.preventDefault(); apply(); });
-byId("questionForm").addEventListener("submit", event => { event.preventDefault(); ask(byId("question").value); });
+byId("questionForm").addEventListener("submit", event => { event.preventDefault(); submitQuestion(byId("question").value); });
 chooseDefault("net-sales");
+if (document.querySelector('meta[name="sanchu-local-ai"]')) {
+  byId("question").placeholder = "Ask OpenAI about the loaded data";
+}
+
