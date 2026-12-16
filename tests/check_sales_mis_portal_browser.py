@@ -84,6 +84,10 @@ def main():
         ask.click()
         assert page.get_by_label("COGS date", exact=True).input_value() == "2026-11-29"
         assert "GoFrugal product COGS is verified for" in result.inner_text()
+        question.fill("What's Madurai's COGS last Thursday?")
+        ask.click()
+        assert page.get_by_label("COGS unit", exact=True).input_value() == "Madurai"
+        assert "₹999.00" in result.inner_text() and "Other unit" in result.inner_text()
         question.fill("What did Madurai spend on products on 3 Dec 2026?")
         ask.click()
         assert "₹999.00" in result.inner_text() and "Other unit" in result.inner_text()
