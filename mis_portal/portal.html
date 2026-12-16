@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
   <title>Sanchu | MIS Q&amp;A</title>
   <style>/* PORTAL_CSS */</style>
 </head>
@@ -19,7 +19,11 @@
       <div><h1>MIS Q&amp;A</h1><p>Ask about sales, services, and doctor ABV across Madurai and Coimbatore.</p></div>
       <div class="coverage"><span id="coverageHeadline"></span><small id="coverageDates"></small></div>
     </section>
-    <div class="workspace">
+    <nav class="portal-nav" aria-label="Portal">
+      <a href="#analysis">Ask a question</a><a href="#question-library">Question library</a>
+      <a href="#daily-reports">Daily reports</a>
+    </nav>
+    <div class="workspace" id="analysis">
       <section class="card controls">
         <h2>Ask a question</h2>
         <form id="questionForm">
@@ -54,6 +58,18 @@
       </section>
       <section class="card results" id="results" aria-live="polite"></section>
     </div>
+    <section class="card portal-section" id="question-library">
+      <h2>Question library</h2>
+      <label for="questionSearch">Find a saved question</label>
+      <input id="questionSearch" type="search" placeholder="Search sales, COGS, ABV, or Runo">
+      <div id="questionGroups"></div>
+    </section>
+    <section class="card portal-section" id="daily-reports">
+      <h2>Daily reports</h2>
+      <label for="reportSelect">Report</label>
+      <select id="reportSelect"></select>
+      <div id="reportDetail" aria-live="polite"></div>
+    </section>
     <footer>All dates use IST. Financial and clinical data come from separate source reports.</footer>
   </main>
   <script type="application/json" id="portal-data">PORTAL_DATA</script>

@@ -116,8 +116,9 @@ def verified_snapshot(root, first, last, *, include_costs=False):
         phones = vet_vow_phones({unit: files[f"VetBuddy_{unit}.xls"] for unit in UNITS}, start, end)
         for unit in UNITS:
             vow_phones[unit].update(phones[unit])
+    product_costs = {} if include_costs else None
     files, finance = retail_exports(root, first, last, vow_phones=vow_phones,
-                                    include_costs=include_costs, review_returns=returns)
+                                    include_costs=include_costs, review_returns=returns, product_costs=product_costs)
     audit = {}
     with patch.object(dashboard, "MASTERS", masters):
         records, _, _, _, _ = dashboard.load_sources(
@@ -147,6 +148,7 @@ def verified_snapshot(root, first, last, *, include_costs=False):
     data["doctor_sources"] = {"Madurai": "VetBuddy and attributed GoFrugal (3123 and 3111)",
                               "Coimbatore": "VetBuddy doctor index"}
     finance["includes_costs"] = include_costs
+    finance["product_costs"] = [[*key, str(amount)] for key, amount in sorted(product_costs.items())] if product_costs is not None else None
     return data
 
 
@@ -155,7 +157,9 @@ def render(data, output):
     payload = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
     html = (TEMPLATE / "portal.html").read_text(encoding="utf-8")
     html = html.replace("/* PORTAL_CSS */", (TEMPLATE / "portal.css").read_text(encoding="utf-8"))
-    html = html.replace("// PORTAL_JS", (TEMPLATE / "portal.js").read_text(encoding="utf-8"))
+    script = (TEMPLATE / "portal.js").read_text(encoding="utf-8")
+    script += "\n" + (TEMPLATE / "reports.js").read_text(encoding="utf-8")
+    html = html.replace("// PORTAL_JS", script)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(html.replace("PORTAL_DATA", payload), encoding="utf-8")
 
@@ -180,6 +184,11 @@ def main():
                 data = verified_snapshot(Path(temp), first, last, include_costs=args.finance)
         except Exception as exc:
             raise SystemExit(f"Portal verification stopped ({type(exc).__name__}).") from None
+    token = os.environ.get("PORTAL_ACTIONS_TOKEN")
+    if token:
+        from sales_mis_portal_reports import collect_reports
+
+        data["reports"] = collect_reports(last, token)
     render(data, args.output)
     print(f"Private portal created for {first} through {last} with verified sales and Madurai clinical ABV.")
     if args.finance:

@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import json
 import os
 import re
+import shutil
 import sys
 
 import xlsxwriter
@@ -239,6 +240,10 @@ def main():
                 for row in extract(vb.OUT / f'Vetbuddy_Madurai_{first}_to_{last}.xls', first, last)]
         path = root / f'Madurai_Groomers_Dashboard_{day}.xlsx'
         build(path, rows, start, day, end)
+        if output := os.environ.get('GROOMERS_PORTAL_OUTPUT'):
+            folder = Path(output)
+            folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+            shutil.copyfile(path, folder / path.name)
         deliver(path, day)
 
 

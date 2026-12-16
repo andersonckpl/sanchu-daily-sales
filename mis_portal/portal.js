@@ -236,6 +236,7 @@ function fillPeriod(start, end) {
 function ask(raw) {
   const text = raw.trim().toLowerCase();
   if (!text) return notice("Ask a question", "Enter a question or choose one of the examples.");
+  if (routePortalQuestion(text)) return;
   let mode;
   if (/\babv\b|average bill/.test(text)) mode = "doctor";
   else if (/\btop\b.*\bservices?\b/.test(text)) mode = "services";
@@ -254,6 +255,7 @@ function ask(raw) {
   if (mode === "finance" && data.finance) fillPeriod(data.finance.from, data.finance.to);
   const dates = text.match(/\b\d{4}-\d{2}-\d{2}\b/g) || [];
   if (dates.length >= 2) fillPeriod(dates[0], dates[1]);
+  else if (dates.length === 1 && mode !== "finance") fillPeriod(dates[0], dates[0]);
   if (dates.length === 4 && mode === "doctor") {
     byId("startB").value = dates[2];
     byId("endB").value = dates[3];

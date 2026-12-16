@@ -84,7 +84,7 @@ def read_sales(path, *, include_costs=True):
     return titles, pos, [row for row in rows[header_index + 1:] if row and row[0].strip()]
 
 
-def reconcile(sales_path, returns, wastage, master, first, last, *, vow_phones=None, include_costs=True):
+def reconcile(sales_path, returns, wastage, master, first, last, *, vow_phones=None, include_costs=True, product_costs=None):
     from closing_stock_validation import code_text, columns, field_date, number
     from daily_sales_rules import RETAIL_PHONE_COLUMNS, canonical, has_vow_po, retail_phones
     from sales_mis_archive import UNITS
@@ -95,6 +95,8 @@ def reconcile(sales_path, returns, wastage, master, first, last, *, vow_phones=N
     bills = {}
     sales = []
     titles, pos, rows = read_sales(sales_path, include_costs=include_costs)
+    if product_costs is not None:
+        item_code, item_name = (titles.index(field) for field in ("ItemCode", "Item Name"))
     violations = defaultdict(set)
     if vow_phones is not None and not set(RETAIL_PHONE_COLUMNS).intersection(titles):
         raise ValueError("3123 is missing phone columns required to audit VOW billing.")
@@ -135,7 +137,11 @@ def reconcile(sales_path, returns, wastage, master, first, last, *, vow_phones=N
         else:
             totals[unit]["sales_before_gst"] += value
             if include_costs:
-                totals[unit]["product_cost_wot_as_exported"] += number(row[pos["cost"]], "3123 Cost WOT")
+                cost = number(row[pos["cost"]], "3123 Cost WOT")
+                totals[unit]["product_cost_wot_as_exported"] += cost
+                if product_costs is not None:
+                    key = (str(day), unit, code_text(row[item_code]), str(row[item_name]).strip())
+                    product_costs[key] = product_costs.get(key, Decimal(0)) + cost
 
     fields = ("Outlet Name", "Return Date", "Sold Billdate", "Sold Billno", "Return value(WOT)")
     c = columns(returns, fields)
