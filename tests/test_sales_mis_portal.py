@@ -36,6 +36,19 @@ class PortalAITests(TestCase):
 
 
 class SalesMISPortalTests(TestCase):
+    def test_coimbatore_retail_parser_receives_indexable_rows(self):
+        from sales_mis_portal import coimbatore_sources
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "Sales.csv"
+            source.write_text("Report,3123\nOutlet Name,Bill No\n", encoding="utf-8")
+            with patch("coimbatore_sales_pilot.enrich_scorecard_records"), \
+                 patch("coimbatore_sales_pilot.retail_groups", side_effect=lambda rows: rows[:1] and {}) as parse:
+                records, _ = coimbatore_sources([], source, root)
+            self.assertEqual(records, [])
+            self.assertEqual(parse.call_args.args[0][0], ["Report", "3123"])
+
     def test_snapshot_aggregates_vetbuddy_and_omits_all_record_identifiers(self):
         first, last = date(2026, 12, 1), date(2026, 12, 3)
         with TemporaryDirectory() as tmp, patch.dict(
