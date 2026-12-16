@@ -57,9 +57,9 @@ def token_from_keychain():
 def latest_run(runs, today):
     matches = []
     for run in runs:
-        if (run.get('conclusion') != 'success' or run.get('head_branch') != 'main'
+        if (run.get('conclusion') != 'success' or run.get('head_branch') not in ('main', 'refs/heads/main')
                 or run.get('event') not in ('schedule', 'workflow_dispatch')
-                or run.get('path') != '.github/workflows/' + WORKFLOW):
+                or (run.get('path') or '').split('@', 1)[0] != '.github/workflows/' + WORKFLOW):
             continue
         created = datetime.fromisoformat(run['created_at'].replace('Z', '+00:00'))
         if created.astimezone(IST).date() == today:
@@ -96,7 +96,7 @@ def validate_bundle(payload, report_day, *, review=False):
 
 
 def download(today, token, *, review=False):
-    runs = request('/actions/workflows/' + WORKFLOW + '/runs?branch=main&status=success&per_page=50', token)['workflow_runs']
+    runs = request('/actions/workflows/' + WORKFLOW + '/runs?status=success&per_page=50', token)['workflow_runs']
     run = latest_run(runs, today)
     if run is None:
         return None

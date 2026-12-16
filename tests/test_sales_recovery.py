@@ -88,9 +88,9 @@ class ScorecardRetryTests(unittest.TestCase):
         return zip_output.getvalue(), image
 
     def request(self, payload):
-        run = {"id": 15, "head_branch": "main", "event": "workflow_dispatch",
+        run = {"id": 15, "head_branch": "refs/heads/main", "event": "workflow_dispatch",
                "created_at": "2026-11-24T05:47:25Z",
-               "path": ".github/workflows/" + scorecard.WORKFLOW, "conclusion": "success"}
+               "path": ".github/workflows/" + scorecard.WORKFLOW + "@refs/heads/main", "conclusion": "success"}
         artifacts = [
             {"id": 100, "name": "cloud-sales-scorecard", "size_in_bytes": 628,
              "expired": False, "created_at": "2026-11-24T05:51:18Z"},
@@ -99,7 +99,8 @@ class ScorecardRetryTests(unittest.TestCase):
         ]
         def fake_request(path, token, binary=False):
             if "/workflows/" in path:
-                return {"workflow_runs": [run]}
+                self.assertNotIn("branch=", path)
+                return {"workflow_runs": [dict(run, id=16, head_branch="preview"), run]}
             if path == "/actions/runs/15/artifacts":
                 return {"artifacts": artifacts}
             self.assertEqual(path, "/actions/artifacts/101/zip")
