@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       recovery_date:
-        description: 'Today’s IST date (YYYY-MM-DD) for an explicitly requested one-time catch-up'
+        description: 'Optional IST date (YYYY-MM-DD) to restrict a manual run'
         type: string
         default: ''
 
@@ -44,6 +44,10 @@ jobs:
           GREEN_API_RECIPIENT_NUMBER: ${{ secrets.GREEN_API_RECIPIENT_NUMBER }}
           GREEN_API_ADDITIONAL_NUMBERS: ${{ secrets.GREEN_API_ADDITIONAL_NUMBERS }}
         run: |
+          if [[ -n "$REPORT_RECOVERY_DATE" && "$REPORT_RECOVERY_DATE" != "$(TZ=Asia/Kolkata date +%F)" ]]; then
+            echo 'The requested delivery date is not today in IST.'
+            exit 1
+          fi
           if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
             python cloud_delivery_policy.py python - <<'PY'
           from time import sleep

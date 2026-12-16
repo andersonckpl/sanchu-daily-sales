@@ -14,7 +14,7 @@ from urllib.request import Request, urlopen
 
 import github_scorecard as scorecard
 from cloud_delivery_policy import (
-    PILOT_DATE, PILOT_TAG, REVIEW_DELIVERY_TIME, SALES_DELIVERY_TIME, india_now, manual_recovery_open, morning_window_open,
+    PILOT_DATE, PILOT_TAG, REVIEW_DELIVERY_TIME, SALES_DELIVERY_TIME, india_now, morning_window_open,
     pilot_verified, sales_preparation_allowed, send_allowed,
 )
 
@@ -30,7 +30,7 @@ class DeliveryHold(RuntimeError):
 
 def review_allowed(now, pilot_delivered):
     return (pilot_delivered and now.date() > PILOT_DATE
-            and (morning_window_open(now) or manual_recovery_open(now))
+            and morning_window_open(now)
             and now.time() >= REVIEW_DELIVERY_TIME)
 
 

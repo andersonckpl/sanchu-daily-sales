@@ -104,7 +104,7 @@ jobs:
           GOFRUGAL_PASSWORD: ${{ secrets.GOFRUGAL_PASSWORD }}
           SANCHU_CLOUD_MASTER_KEY: ${{ secrets.SANCHU_CLOUD_MASTER_KEY }}
         run: python cloud_delivery_policy.py python cloud_prepare.py
-      - name: Check the morning window before publishing
+      - name: Check the IST delivery date before publishing
         id: publish_window
         if: always()
         run: python cloud_delivery_policy.py

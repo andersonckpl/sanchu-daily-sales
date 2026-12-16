@@ -1,5 +1,5 @@
 """Authorization for the cloud Madurai scorecard and its WhatsApp sender."""
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 import json
 import os
 import sys
@@ -14,7 +14,6 @@ SALES_PREPARATION_TIME = time(8, 40)
 SALES_DELIVERY_TIME = time(9)
 REVIEW_DELIVERY_TIME = time(7, 44)
 MORNING_START = time(3)
-MORNING_END = time(10)
 IST = ZoneInfo('Asia/Kolkata')
 REPO = 'andersonckpl/sanchu-daily-sales'
 
@@ -24,23 +23,17 @@ def india_now():
 
 
 def morning_window_open(now):
-    return MORNING_START < now.astimezone(IST).time() < MORNING_END
+    # A late report can still be sent on its delivery date.
+    return MORNING_START < now.astimezone(IST).time()
 
 
 class MorningWindowClosed(ValueError):
     pass
 
 
-def manual_recovery_open(now):
-    local = now.astimezone(IST)
-    return (os.environ.get('GITHUB_EVENT_NAME') == 'workflow_dispatch'
-            and os.environ.get('REPORT_RECOVERY_DATE') == str(local.date())
-            and MORNING_END <= local.time() < time(13))
-
-
 def require_morning_delivery(now):
-    if not (morning_window_open(now) or manual_recovery_open(now)):
-        raise MorningWindowClosed('Daily report delivery is outside the 03:00–10:00 IST window.')
+    if not morning_window_open(now):
+        raise MorningWindowClosed('Daily report delivery has not opened for this IST date.')
 
 
 def send_allowed(now, pilot_delivered):
@@ -79,10 +72,11 @@ if __name__ == '__main__':
     if scheduled:
         now = india_now()
         if not morning_window_open(now):
-            sys.exit('Scheduled report held outside the 03:00–10:00 IST window.')
-        seconds = int((now.replace(hour=10, minute=0, second=0, microsecond=0) - now).total_seconds())
+            sys.exit('Scheduled report held before the 03:00 IST start.')
+        next_day = datetime.combine(now.date() + timedelta(days=1), time.min, tzinfo=IST)
+        seconds = int((next_day - now).total_seconds())
         if seconds < 1:
-            sys.exit('Scheduled report held because its morning window has closed.')
+            sys.exit('Scheduled report held because the IST date is changing.')
         if args:
             args = ['timeout', '--kill-after=5s', f'{seconds}s', *args]
     if args:
