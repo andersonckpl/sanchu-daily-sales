@@ -12,7 +12,12 @@ def main():
     data = {
         "version": 1,
         "window": ["2026-12-01", "2026-12-03"],
-        "coverage": ["2026-12-01", "2026-12-03"],
+        "coverage": ["2026-12-01", "2026-12-02", "2026-12-03"],
+        "unit_abv": [
+            ["2026-12-01", "Madurai", "250", 1], ["2026-12-02", "Madurai", "0", 0],
+            ["2026-12-03", "Madurai", "750", 2], ["2026-12-01", "Coimbatore", "100", 1],
+            ["2026-12-02", "Coimbatore", "200", 1], ["2026-12-03", "Coimbatore", "300", 1],
+        ],
         "units": ["Madurai", "Coimbatore"],
         "doctors": [
             ["2026-12-03", "Madurai", "Dr Sample", "420.20", 2],
@@ -136,6 +141,19 @@ def main():
         ask_text("Which doctor had the most cases and better ABV?")
         assert "Most eligible clinical pet-days: Dr Sample (2)" in result.inner_text()
         assert "Highest Clinical ABV: Dr Fast (₹380.00)" in result.inner_text()
+        ask_text("Madurai vs Coimbatore’s ABV for 1-3 Dec")
+        assert page.locator("#metric").input_value() == "unit-abv"
+        assert page.locator("#unit").input_value() == "both"
+        assert page.locator("#start").input_value() == "2026-12-01"
+        assert page.locator("#end").input_value() == "2026-12-03"
+        assert "₹333.33" in rows() and "₹200.00" in rows()
+
+        ask_text("Madurai sale on 03rd Dec")
+        ask_text("Which doctor had the best ABV then?")
+        assert page.locator("#metric").input_value() == "doctor-leaders"
+        assert page.locator("#unit").input_value() == "Madurai"
+        assert page.locator("#start").input_value() == page.locator("#end").input_value() == "2026-12-03"
+        assert "Highest Clinical ABV: Dr Fast (₹380.00)" in result.inner_text()
         page.set_viewport_size({"width": 390, "height": 844})
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         assert not errors, errors
@@ -145,5 +163,6 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 
 
