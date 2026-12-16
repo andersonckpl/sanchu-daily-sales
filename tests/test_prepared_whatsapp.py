@@ -94,17 +94,19 @@ class PreparedWhatsAppTests(TestCase):
             self.assertEqual(green.call_count, 1)
             self.assertIn("getStateInstance", green.call_args.args[0])
 
-    def test_coimbatore_wait_refuses_rollover_other_reports_keep_morning_end(self):
+    def test_prepared_reports_allow_late_delivery_and_refuse_rollover(self):
         day = date(2026, 12, 17)
         late = datetime.combine(day, time(10, 23), reports.IST)
         rollover = datetime.combine(date(2026, 12, 18), time(9, 5), reports.IST)
         with patch.object(reports, "india_now", return_value=late):
             reports.wait_for_send(day, time(9, 5), report="coimbatore-sales")
-            with self.assertRaisesRegex(ValueError, "outside the 03:00"):
-                reports.wait_for_send(day, time(5, 13), report="coimbatore-runo")
+            reports.wait_for_send(day, time(5, 13), report="coimbatore-runo")
+            reports.wait_for_send(day, time(5, 41), report="no-show")
         with patch.object(reports, "india_now", return_value=rollover):
             with self.assertRaisesRegex(ValueError, "delivery date changed"):
                 reports.wait_for_send(day, time(9, 5), report="coimbatore-sales")
+            with self.assertRaisesRegex(ValueError, "delivery date changed"):
+                reports.wait_for_send(day, time(5, 13), report="coimbatore-runo")
             with patch("sys.argv", ["prepared_whatsapp.py", "deliver", "coimbatore-sales"]), \
                  patch.object(reports, "fetch") as find:
                 reports.main()
