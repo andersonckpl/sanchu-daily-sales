@@ -1,0 +1,85 @@
+name: Coimbatore Daily Sales and Review WhatsApp
+
+on:
+  schedule:
+    - cron: '35 2 * * *' # 08:05 IST preparation for the 09:05 send.
+    - cron: '0 4 * * *' # 09:30 IST fallback when either image has no attempt.
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Deliver to the configured Coimbatore Runo chat or verify without sending
+        type: choice
+        options: [deliver, verify]
+        default: deliver
+
+permissions:
+  contents: write
+
+concurrency:
+  group: coimbatore-daily-reports
+  cancel-in-progress: false
+
+jobs:
+  reports:
+    if: github.ref == 'refs/heads/main' && github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - run: |
+          python -m pip install --disable-pip-version-check -r requirements-cloud.txt
+          command -v google-chrome >/dev/null || python -m playwright install --with-deps chrome
+      - name: Check report date and existing attempts
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFY: ${{ inputs.operation == 'verify' }}
+        run: |
+          python - <<'PY'
+          import os
+          from datetime import timedelta
+          from cloud_delivery_policy import india_now
+          from coimbatore_daily_reports import outstanding
+
+          today = india_now().date()
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print(f"day={today}", file=output)
+              needed = outstanding(today - timedelta(days=1), os.environ["GH_TOKEN"])
+              print(f"prepare={str(bool(needed) or os.environ['VERIFY'] == 'true').lower()}", file=output)
+          PY
+      - name: Prepare and validate the two Coimbatore images
+        if: steps.check.outputs.prepare == 'true'
+        env:
+          COIMBATORE_DELIVERY_DAY: ${{ steps.check.outputs.day }}
+          SANCHU_CLOUD_DOWNLOAD_TEST: '1'
+          SANCHU_CLOUD_MASTER_KEY: ${{ secrets.SANCHU_CLOUD_MASTER_KEY }}
+          VETBUDDY_USERNAME: ${{ secrets.VETBUDDY_USERNAME }}
+          VETBUDDY_PASSWORD: ${{ secrets.VETBUDDY_PASSWORD }}
+          GOFRUGAL_USERNAME: ${{ secrets.GOFRUGAL_USERNAME }}
+          GOFRUGAL_PASSWORD: ${{ secrets.GOFRUGAL_PASSWORD }}
+        run: python cloud_delivery_policy.py python coimbatore_daily_reports.py prepare
+      - name: Keep the validated images in the private run
+        if: steps.check.outputs.prepare == 'true'
+        uses: actions/upload-artifact@ea165f8d65e75b540449e92b4886f43607fa02
+        with:
+          name: coimbatore-daily-images-${{ steps.check.outputs.day }}
+          path: ${{ runner.temp }}/coimbatore-reports/*.png
+          retention-days: 1
+          if-no-files-found: error
+      - name: Deliver to the Coimbatore Runo chat
+        if: steps.check.outputs.prepare == 'true'
+        env:
+          COIMBATORE_DELIVERY_DAY: ${{ steps.check.outputs.day }}
+          OPERATION: ${{ inputs.operation == 'verify' && 'verify' || 'deliver' }}
+          GH_TOKEN: ${{ github.token }}
+          GREEN_API_URL: ${{ secrets.GREEN_API_URL }}
+          GREEN_API_MEDIA_URL: ${{ secrets.GREEN_API_MEDIA_URL }}
+          GREEN_API_INSTANCE_ID: ${{ secrets.GREEN_API_INSTANCE_ID }}
+          GREEN_API_TOKEN: ${{ secrets.GREEN_API_TOKEN }}
+          GREEN_API_RUNO_COIMBATORE_NUMBER: ${{ secrets.GREEN_API_RUNO_COIMBATORE_NUMBER }}
+        run: python cloud_delivery_policy.py python coimbatore_daily_reports.py "$OPERATION"

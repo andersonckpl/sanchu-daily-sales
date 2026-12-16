@@ -1,10 +1,6 @@
 name: Coimbatore provisional WhatsApp pilot
 
 on:
-  schedule:
-    - cron: '35 2 8-17 12 *' # 08:05 IST preparation
-    - cron: '22 3 8-17 12 *' # 08:52 IST preload for 09:05
-    - cron: '0 4 8-17 12 *' # 09:30 IST fallback
   workflow_dispatch:
     inputs:
       operation:
@@ -24,8 +20,7 @@ jobs:
   prepare:
     if: >-
       github.ref == 'refs/heads/main' &&
-      (github.event.schedule == '35 2 8-17 12 *' ||
-      (github.event_name == 'workflow_dispatch' && inputs.operation == 'prepare' && !inputs.send_to_test_number))
+      github.event_name == 'workflow_dispatch' && inputs.operation == 'prepare' && !inputs.send_to_test_number
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     concurrency:
@@ -67,8 +62,7 @@ jobs:
   deliver:
     if: >-
       github.ref == 'refs/heads/main' &&
-      (github.event.schedule == '22 3 8-17 12 *' || github.event.schedule == '0 4 8-17 12 *' ||
-      (github.event_name == 'workflow_dispatch' && (inputs.operation != 'prepare' || inputs.send_to_test_number)))
+      github.event_name == 'workflow_dispatch' && (inputs.operation != 'prepare' || inputs.send_to_test_number)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     concurrency:
