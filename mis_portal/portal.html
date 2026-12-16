@@ -16,11 +16,11 @@
   </header>
   <main class="shell">
     <section class="intro">
-      <div><h1>MIS Q&amp;A</h1><p>Ask about sales, services, and doctor ABV across Madurai and Coimbatore.</p></div>
+      <div><h1>MIS Q&amp;A</h1><p>Explore sales, costs, clinical activity, calls, and appointments across Madurai and Coimbatore.</p></div>
       <div class="coverage"><span id="coverageHeadline"></span><small id="coverageDates"></small></div>
     </section>
     <nav class="portal-nav" aria-label="Portal">
-      <a href="#analysis">Ask a question</a><a href="#question-library">Question library</a>
+      <a href="#analysis">Analysis</a>
       <a href="#daily-reports">Daily reports</a>
     </nav>
     <div class="workspace" id="analysis">
@@ -28,22 +28,14 @@
         <h2>Ask a question</h2>
         <form id="questionForm">
           <label for="question">Question</label>
-          <div class="question-row"><input id="question" placeholder="Top 10 services in Coimbatore" maxlength="300"><button type="submit">Ask</button></div>
+          <div class="question-row"><input id="question" placeholder="Madurai sales yesterday" maxlength="300"><button type="submit">Ask</button></div>
         </form>
-        <div class="examples" aria-label="Example questions">
-          <button type="button" data-question="Top 10 services in Coimbatore">Top services</button>
-          <button type="button" data-question="Compare doctor ABV">Doctor ABV</button>
-          <button type="button" data-question="Category revenue in Madurai">Category revenue</button>
-          <button type="button" data-question="Net sales and COGS for both units">Sales and COGS</button>
-        </div>
+        <div id="questionSuggestions" class="examples" aria-label="Suggested questions"></div>
         <form id="filterForm">
+          <label for="category">Category</label>
+          <select id="category"></select>
           <label for="metric">Analysis</label>
-          <select id="metric">
-            <option value="services">Top 10 services</option>
-            <option value="doctor">Compare doctor ABV</option>
-            <option value="categories">Category revenue</option>
-            <option value="finance">Unit sales and optional COGS</option>
-          </select>
+          <select id="metric"></select>
           <label for="unit">Unit</label>
           <select id="unit"></select>
           <div class="dates"><label>From<input type="date" id="start" required></label><label>Through<input type="date" id="end" required></label></div>
@@ -58,12 +50,6 @@
       </section>
       <section class="card results" id="results" aria-live="polite"></section>
     </div>
-    <section class="card portal-section" id="question-library">
-      <h2>Question library</h2>
-      <label for="questionSearch">Find a saved question</label>
-      <input id="questionSearch" type="search" placeholder="Search sales, COGS, ABV, or Runo">
-      <div id="questionGroups"></div>
-    </section>
     <section class="card portal-section" id="daily-reports">
       <h2>Daily reports</h2>
       <label for="reportSelect">Report</label>
@@ -76,3 +62,4 @@
   <script>// PORTAL_JS</script>
 </body>
 </html>
+
