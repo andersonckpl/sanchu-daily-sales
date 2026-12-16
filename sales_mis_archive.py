@@ -143,7 +143,7 @@ def confirm_empty_report(stock, frame, report_id, first, last):
     }, [], 0
 
 
-def retail_exports(root, first, last, *, vet_files=None, include_costs=True, review_returns=None, vow_phones=None, product_costs=None):
+def retail_exports(root, first, last, *, vet_files=None, include_costs=True, review_returns=None, vow_phones=None, product_costs=None, coimbatore_returns=None):
     import closing_stock_download as stock
     import closing_stock_validation as validation
     import gofrugal_download as gf
@@ -244,14 +244,16 @@ def retail_exports(root, first, last, *, vet_files=None, include_costs=True, rev
         vow_phones = vet_vow_phones({unit: vet_files[f"VetBuddy_{unit}.xls"] for unit in UNITS}, first, last)
     summary = reconcile(sales_subset, reports["3126"], reports.get("3218"), reports.get("13033"),
                         first, last, vow_phones=vow_phones, include_costs=include_costs, product_costs=product_costs)
-    if review_returns is not None:
+    if review_returns is not None or coimbatore_returns is not None:
         from gofrugal_daily_returns import report_rows
 
-        review_returns.extend(
-            (date.fromisoformat(row["date"]), date.fromisoformat(row["sold_day"]) if row["sold_day"] else None,
-             row["sold_bill"], Decimal(row["amount"]))
-            for row in report_rows(reports["3126"], first, last) if row["outlet"] == "sanchu madurai"
-        )
+        by_outlet = {"sanchu madurai": review_returns, "sanchu coimbatore": coimbatore_returns}
+        for row in report_rows(reports["3126"], first, last):
+            target = by_outlet.get(row["outlet"])
+            if target is not None:
+                target.append((date.fromisoformat(row["date"]),
+                               date.fromisoformat(row["sold_day"]) if row["sold_day"] else None,
+                               row["sold_bill"], Decimal(row["amount"])))
     summary_path = write_summary(root, summary)
     files[summary_path.name] = summary_path
     return files, summary
@@ -541,4 +543,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 
