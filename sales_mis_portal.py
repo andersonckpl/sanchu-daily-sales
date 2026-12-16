@@ -103,7 +103,7 @@ def coimbatore_sources(source_exports, sales_file, masters):
     from coimbatore_sales_pilot import enrich_scorecard_records, hospital_groups, retail_groups, split
 
     with sales_file.open(encoding="utf-8-sig", newline="") as handle:
-        retail = retail_groups(csv.reader(handle))
+        retail = retail_groups(list(csv.reader(handle)))
     records = []
     audit = {"Vetbuddy": set(), "GoFrugal": defaultdict(set), "hospital_phones": defaultdict(set)}
     for files, first, last in source_exports:
