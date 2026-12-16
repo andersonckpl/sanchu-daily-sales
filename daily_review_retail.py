@@ -32,7 +32,7 @@ def doctor_alias(name):
     return re.sub(r'[^a-z0-9]', '', cleaned.casefold())
 
 
-def download_doctor_report(folder, first, report_day):
+def download_doctor_report(folder, first, report_day, *, outlet=OUTLET):
     from playwright.sync_api import sync_playwright
 
     gf.AUTH_SUBMITTED = False
@@ -62,7 +62,7 @@ def download_doctor_report(folder, first, report_day):
     pos = columns(report, fields)
     result = defaultdict(list)
     for row in report[3]:
-        if rules.canonical(row[pos['Outlet Name']]) != rules.canonical(OUTLET):
+        if rules.canonical(row[pos['Outlet Name']]) != rules.canonical(outlet):
             continue
         day = field_date(row[pos['Bill Dt.']], report[4])
         bill = code_text(row[pos['Bill No']])
@@ -74,7 +74,7 @@ def download_doctor_report(folder, first, report_day):
     return result
 
 
-def eligible_phone_links(source_phones, records, eligible, roles):
+def eligible_phone_links(source_phones, records, eligible, roles, *, doctors=DOCTORS):
     by_invoice_and_pet = defaultdict(set)
     for row in records:
         if row['source'] == 'Vetbuddy' and row['role'] == 'Doctor':
@@ -83,7 +83,7 @@ def eligible_phone_links(source_phones, records, eligible, roles):
                 by_invoice_and_pet[row['date'], row['bill'], visit[2]].add(visit)
 
     aliases = defaultdict(set)
-    for code, label in DOCTORS.items():
+    for code, label in doctors.items():
         aliases[doctor_alias(label)].add(code)
     for row in records:
         if row['source'] == 'Vetbuddy' and row['role'] == 'Doctor':
@@ -178,7 +178,7 @@ def clinical_line(row, vaccine_bills, *, include_diagnostic=False):
         (row['date'], row['bill']) in vaccine_bills and item in VACCINE_SUPPORT)
 
 
-def invoice_mix_and_conversions(records, source_phones, audit, returns, report_day):
+def invoice_mix_and_conversions(records, source_phones, audit, returns, report_day, *, band_doctors=BAND_DOCTORS):
     first = report_day.replace(day=1)
     vet_rows = [r for r in records if r['source'] == 'Vetbuddy']
     vaccine_bills = {(r['date'], r['bill']) for r in vet_rows if r['category'] == 'Vaccination'}
@@ -206,7 +206,7 @@ def invoice_mix_and_conversions(records, source_phones, audit, returns, report_d
                     and row['patient_id']):
                 ip_pets.add((day, str(row['patient_id'])))
         code = doctor_id(row['doctor'])
-        if row['role'] == 'Doctor' and code in BAND_DOCTORS and clinical_line(
+        if row['role'] == 'Doctor' and code in band_doctors and clinical_line(
                 row, vaccine_bills, include_diagnostic=True):
             clinical_by_doctor[day, bill, code].append(row)
 
@@ -215,7 +215,7 @@ def invoice_mix_and_conversions(records, source_phones, audit, returns, report_d
             rules.canonical(row['name']) in CONSULTATIONS
             or rules.canonical(row['subcategory']) in CONSULTATIONS)
 
-    bands = {scope: {code: [0] * len(BANDS) for code in BAND_DOCTORS} for scope in ('daily', 'mtd')}
+    bands = {scope: {code: [0] * len(BANDS) for code in band_doctors} for scope in ('daily', 'mtd')}
     for (day, bill, code), rows in clinical_by_doctor.items():
         if not any(row['qty'] > 0 for row in rows):
             continue
@@ -267,14 +267,14 @@ def invoice_mix_and_conversions(records, source_phones, audit, returns, report_d
         for event in denominator:
             candidates = attributed[event]
             code = next(iter(candidates)) if len(candidates) == 1 else None
-            buckets[code if code in BAND_DOCTORS else 'unassigned'].add(event)
+            buckets[code if code in band_doctors else 'unassigned'].add(event)
         result = {code: pair(numerator & buckets[code], buckets[code], start)
-                  for code in (*BAND_DOCTORS, 'unassigned')}
+                  for code in (*band_doctors, 'unassigned')}
         assert [sum(values[i] for values in result.values()) for i in (0, 1)] == pair(
             numerator, denominator, start)
         return result
 
-    return {'bands': bands, 'band_doctors': BAND_DOCTORS, 'band_labels': BANDS,
+    return {'bands': bands, 'band_doctors': band_doctors, 'band_labels': BANDS,
             'doctor_boarding': {scope: doctor_pairs(clinical_pets & ip_pets, clinical_pets, pet_doctors, first)
                                 for scope, first in (('daily', report_day), ('mtd', first))},
             'doctor_retail_conversion': {scope: doctor_pairs(retail_converted, clinical_bills, bill_doctors, first)
@@ -314,10 +314,10 @@ def vet_phone_index(vet_files, first, report_day):
     return {key: phones for values in by_day.values() for key, phones in values.items()}
 
 
-def verified_doctor_bills(first, report_day, timeout):
+def verified_doctor_bills(first, report_day, timeout, *, outlet=OUTLET):
     # A stalled GoFrugal session must not hold Daily Sales indefinitely.
-    with TemporaryDirectory(prefix='madurai-3111-') as temp:
-        subprocess.run([sys.executable, str(Path(__file__).resolve()), str(first), str(report_day), temp],
+    with TemporaryDirectory(prefix='daily-review-3111-') as temp:
+        subprocess.run([sys.executable, str(Path(__file__).resolve()), str(first), str(report_day), temp, outlet],
                        check=True, timeout=timeout)
         payload = json.loads((Path(temp) / 'aggregate.json').read_text(encoding='utf-8'))
     return {(date.fromisoformat(day), bill): [(name, Decimal(value), Decimal(qty))
@@ -352,7 +352,7 @@ if __name__ == '__main__':
     first, report_day = map(date.fromisoformat, sys.argv[1:3])
     folder = Path(sys.argv[3])
     try:
-        bills = download_doctor_report(folder, first, report_day)
+        bills = download_doctor_report(folder, first, report_day, outlet=sys.argv[4] if len(sys.argv) > 4 else OUTLET)
         (folder / 'aggregate.json').write_text(json.dumps(
             [(str(day), bill, lines) for (day, bill), lines in bills.items()], default=str),
             encoding='utf-8')

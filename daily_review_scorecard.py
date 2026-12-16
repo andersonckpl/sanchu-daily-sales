@@ -52,12 +52,13 @@ def rate(converted, visits):
     return f'{percent}%'
 
 
-def summarize(records, start, end, *, retail=None, eligible_clinical=None):
+def summarize(records, start, end, *, retail=None, eligible_clinical=None, roster=None):
+    doctors_roster, groomers_roster, night_doctors = roster if roster is not None else (DOCTORS, GROOMERS, NIGHT_DOCTORS)
     visits = defaultdict(set)
     converted = defaultdict(set)
     unit_pets = set()
     doctor_pet_days = {section: defaultdict(Decimal) for section in ABV_SECTIONS}
-    doctor_names = DOCTORS.copy()
+    doctor_names = doctors_roster.copy()
     grooming = []
     records = [row for row in records if row['source'] == 'Vetbuddy' and start <= row['date'] <= end]
     vaccine_bills = {(row['date'], row['bill']) for row in records
@@ -76,7 +77,7 @@ def summarize(records, start, end, *, retail=None, eligible_clinical=None):
             if not key:
                 raise ValueError('Doctor sales lines require doctor attribution.')
             display = name[:code.start()].strip() if code else name
-            if doctor_names.setdefault(key, display) != display and key not in DOCTORS:
+            if doctor_names.setdefault(key, display) != display and key not in doctors_roster:
                 raise ValueError('Doctor attribution differs across source lines.')
             net = (Decimal(str(row['sales'])) - Decimal(str(row['returns']))).quantize(
                 PAISE, rounding=ROUND_HALF_UP)
@@ -95,10 +96,13 @@ def summarize(records, start, end, *, retail=None, eligible_clinical=None):
     for row in grooming:
         pet_day = row['date'], row['patient_id']
         unit_pets.add(pet_day)
-        code = row['doctor'].partition('-')[0].strip()
-        if code not in GROOMERS:
-            code = row['raw_doctor'].partition('-')[0].strip()
-        if code in GROOMERS:
+        if roster is None:
+            code = row['doctor'].partition('-')[0].strip()
+            if code not in groomers_roster:
+                code = row['raw_doctor'].partition('-')[0].strip()
+        else:
+            code = grooming_identity(row)
+        if code in groomers_roster:
             visits[code].add(pet_day)
             if (row['date'], row['bill'], row['patient_id']) in combo_pets:
                 converted[code].add(pet_day)
@@ -115,7 +119,7 @@ def summarize(records, start, end, *, retail=None, eligible_clinical=None):
             totals[code] += subtotal
             counts[code] += int(subtotal != 0)
             unit_pet_days[day, pet_id] += subtotal
-            if code in NIGHT_DOCTORS:
+            if code in night_doctors:
                 night_pet_days[day, pet_id] += subtotal
         night_count, night_abv = pet_day_abv(night_pet_days.values())
         unit_count, unit_abv = pet_day_abv(unit_pet_days.values())
@@ -128,7 +132,7 @@ def summarize(records, start, end, *, retail=None, eligible_clinical=None):
                     raise ValueError('Retail revenue must link to an eligible clinical pet-day.')
                 totals[code] += amount
                 added += amount
-                if code in NIGHT_DOCTORS:
+                if code in night_doctors:
                     night_added += amount
             if unit_count:
                 unit_abv = (sum(unit_pet_days.values()) + added) / unit_count
@@ -138,7 +142,7 @@ def summarize(records, start, end, *, retail=None, eligible_clinical=None):
                             for code in doctor_names}
         doctors[section][NIGHT_TOTAL] = (night_count, night_abv)
         doctor_abv[section] = (unit_count, unit_abv)
-    groomers = {code: (len(visits[code]), len(converted[code])) for code in GROOMERS}
+    groomers = {code: (len(visits[code]), len(converted[code])) for code in groomers_roster}
     grooming_total = tuple(len(set().union(*bucket.values())) for bucket in (visits, converted))
     return doctors, doctor_abv, groomers, grooming_total, len(unit_pets), doctor_names
 
@@ -172,12 +176,27 @@ def font(size, weight, currency=False):
     return ImageFont.truetype(f'/usr/share/fonts/truetype/dejavu/DejaVuSans{suffix}.ttf', size * SCALE)
 
 
-def render(records, report_day, output, *, retail=None, hidden_doctors=(), review_metrics=None):
-    day = summarize(records, report_day, report_day, retail=retail)
-    mtd = summarize(records, report_day.replace(day=1), report_day, retail=retail)
+def grooming_identity(row):
+    name = str(row.get('raw_doctor') or row.get('doctor') or '').strip()
+    if canonical(name) in ('', 'unassigned', 'not available'):
+        return ''
+    match = re.match(r'^[A-Z]\d+\s*[-–]', name, re.I)
+    return name[:match.end() - 1].strip().upper() if match else canonical(name)
+
+
+def render(records, report_day, output, *, retail=None, hidden_doctors=(), review_metrics=None,
+           unit='Madurai', roster=None):
+    _, groomers_roster, night_doctors = roster if roster is not None else (DOCTORS, GROOMERS, NIGHT_DOCTORS)
+    day = summarize(records, report_day, report_day, retail=retail, roster=roster)
+    mtd = summarize(records, report_day.replace(day=1), report_day, retail=retail, roster=roster)
     sections = ('Clinical',) if retail is not None else ABV_SECTIONS
     doctor_names = {code: name for code, name in mtd[-1].items() if code not in hidden_doctors}
-    extra = 44 * (len(doctor_names) - len(DOCTORS) + 1)
+    displayed_night = [code for code in night_doctors if code in doctor_names]
+    doctor_rows = [code for code in doctor_names if code not in displayed_night]
+    if displayed_night:
+        doctor_rows.extend([NIGHT_TOTAL, *displayed_night])
+    extra = 44 * (len(doctor_rows) - 6)
+    groomer_extra = 46 * (len(groomers_roster) - len(GROOMERS))
     panel_step = 513 + extra
     offset = 0
     doctor_conversions = review_metrics is not None and 'doctor_boarding' in review_metrics
@@ -186,8 +205,13 @@ def render(records, report_day, output, *, retail=None, hidden_doctors=(), revie
         unassigned_daily = review_metrics['doctor_retail_conversion']['daily']['unassigned'][1]
         unassigned_mtd = review_metrics['doctor_retail_conversion']['mtd']['unassigned'][1]
     attribution_note_height = 28 if unassigned_daily or unassigned_mtd else 0
-    review_height = (611 + attribution_note_height if doctor_conversions else 516) if review_metrics is not None else 0
-    image = Image.new('RGB', (WIDTH * SCALE, (HEIGHT + extra + (len(sections) - 1) * panel_step + review_height) * SCALE), PALETTE['bg'])
+    review_step = 611 + attribution_note_height if doctor_conversions else 516
+    review_groups = []
+    if review_metrics is not None:
+        keys = list(review_metrics['band_doctors'])
+        review_groups = [keys[i:i + 5] for i in range(0, len(keys), 5)] or [[]]
+    review_height = review_step * len(review_groups)
+    image = Image.new('RGB', (WIDTH * SCALE, (HEIGHT + extra + groomer_extra + (len(sections) - 1) * panel_step + review_height) * SCALE), PALETTE['bg'])
     draw = ImageDraw.Draw(image)
 
     def rect(x1, y1, x2, y2, fill, radius=0):
@@ -207,7 +231,7 @@ def render(records, report_day, output, *, retail=None, hidden_doctors=(), revie
         draw.text((x * SCALE, (y + offset) * SCALE), value, font=f, fill=PALETTE[color], anchor=align + 'm')
 
     rect(42, 38, 1218, 204, 'salvia', 24)
-    text(76, 79, 'SANCHU ANIMAL HOSPITAL  /  MADURAI', 23, 'ink', 'Bold')
+    text(76, 79, f'SANCHU ANIMAL HOSPITAL  /  {unit.upper()}', 23, 'ink', 'Bold')
     text(73, 141, 'Daily Review Scorecard', 64, 'ink', 'Bold', max_width=820)
     rect(961, 73, 1187, 120, 'light_green', 12)
     date_label = report_day.strftime('%d %b').upper()
@@ -231,7 +255,6 @@ def render(records, report_day, output, *, retail=None, hidden_doctors=(), revie
         text(x + 24, 340, detail, 21, foreground, 'SemiBold', max_width=card_width-48)
 
     cols = (560, 765, 919, 1168)
-    day_codes = [code for code in doctor_names if code not in NIGHT_DOCTORS]
     for panel, section in enumerate(sections):
         offset = panel * panel_step
         rect(42, 386, 1218, 879 + extra, 'white', 23)
@@ -244,13 +267,13 @@ def render(records, report_day, output, *, retail=None, hidden_doctors=(), revie
         text(991, 483, 'MTD', 19, 'green', 'Bold', align='m')
         for x, label in zip(cols, ('Pet-days', 'ABV', 'Pet-days', 'ABV')):
             text(x, 517, label, 22, 'muted', 'SemiBold', align='r')
-        for i, code in enumerate([*day_codes, NIGHT_TOTAL, *NIGHT_DOCTORS]):
+        for i, code in enumerate(doctor_rows):
             top = 545 + i * 44
             subtotal = code == NIGHT_TOTAL
             if subtotal or i % 2:
                 rect(65, top, 1195, top + 43, 'mint' if subtotal else 'pale', 5)
             name = NIGHT_TOTAL if subtotal else doctor_names[code]
-            x = 103 if code in NIGHT_DOCTORS else 77
+            x = 103 if code in displayed_night else 77
             text(x, top + 21, name, 25, 'green' if subtotal else 'ink',
                  'Bold' if subtotal else 'SemiBold', max_width=320)
             previous = daily_doctors[section].get(code, (0, None))
@@ -264,17 +287,19 @@ def render(records, report_day, output, *, retail=None, hidden_doctors=(), revie
         for x, value in zip(cols, (str(previous[0]), money(previous[1]), str(current[0]), money(current[1]))):
             text(x, 837, value, 27, 'green', 'Bold', align='r')
 
-    if review_metrics is not None:
-        offset = extra + (len(sections) - 1) * panel_step
+    for group_index, group in enumerate(review_groups):
+        offset = extra + (len(sections) - 1) * panel_step + group_index * review_step
         rect(42, 899, 1218, 1396 + (95 if doctor_conversions else 0) + attribution_note_height, 'white', 23)
         text(72, 940, 'Clinical invoice mix', 37, weight='Bold')
         text(1176, 942, 'Invoice count  ·  Daily / MTD', 21, 'muted', 'SemiBold', align='r')
         rect(64, 970, 1196, 1021, 'pale', 8)
         text(78, 997, 'VetBuddy invoice band', 21, 'muted', 'Bold', max_width=292)
         centres = (449, 612, 778, 940, 1101)
-        labels = review_metrics['band_doctors']
+        labels = {code: review_metrics['band_doctors'][code] for code in group}
         for x, label in zip(centres, labels.values()):
             title, _, name = label.partition(' ')
+            if roster is not None and len(name) > 16:
+                name = name[:15].rstrip() + '…'
             text(x, 984, title, 15, 'muted', 'SemiBold', align='m')
             text(x, 1006, name, 17, 'green', 'Bold', align='m', max_width=156)
         bands = review_metrics['bands']
@@ -308,6 +333,8 @@ def render(records, report_day, output, *, retail=None, hidden_doctors=(), revie
             text(78, 1307, 'Converted / eligible', 17, 'muted', 'SemiBold')
             for x, label in zip(centres, labels.values()):
                 _, _, surname = label.partition(' ')
+                if roster is not None and len(surname) > 16:
+                    surname = surname[:15].rstrip() + '…'
                 text(x, 1307, surname, 17, 'green', 'Bold', align='m', max_width=155)
             rows = (
                 ('IP Boarding · daily', 'doctor_boarding', 'daily'),
@@ -325,14 +352,14 @@ def render(records, report_day, output, *, retail=None, hidden_doctors=(), revie
                     value = f'{numerator}/{denominator} · {rate(numerator, denominator)}' if denominator else '—'
                     text(x, y, value, 17, 'green', 'SemiBold', align='m', max_width=155)
 
-            if attribution_note_height:
+            if attribution_note_height and group_index == len(review_groups) - 1:
                 rect(70, 1491, 79, 1500, 'orange', 4)
                 text(92, 1495,
                      f'Doctor attribution violation: {unassigned_daily} unassigned invoices daily · {unassigned_mtd} MTD.',
                      15, 'amber', 'SemiBold', max_width=1100)
 
     offset = extra + (len(sections) - 1) * panel_step + review_height
-    rect(42, 899, 1218, 1326, 'white', 23)
+    rect(42, 899, 1218, 1326 + groomer_extra, 'white', 23)
     text(72, 939, 'Groomers’ Combo Conversion', 37, weight='Bold', max_width=750)
     text(1181, 942, 'Pet visits', 22, 'muted', 'SemiBold', align='r')
     rect(64, 975, 1196, 1055, 'pale', 10)
@@ -343,7 +370,7 @@ def render(records, report_day, output, *, retail=None, hidden_doctors=(), revie
     cols = (493, 636, 768, 909, 1055, 1171)
     for x, label in zip(cols, ('Groomed', 'Converted', 'Rate', 'Groomed', 'Converted', 'Rate')):
         text(x, 1031, label, 21, 'muted', 'SemiBold', align='r', max_width=135)
-    for i, (code, name) in enumerate(GROOMERS.items()):
+    for i, (code, name) in enumerate(groomers_roster.items()):
         top = 1060 + i * 46
         if i % 2:
             rect(65, top, 1195, top + 45, 'pale', 5)
@@ -353,6 +380,7 @@ def render(records, report_day, output, *, retail=None, hidden_doctors=(), revie
                   str(current[0]), str(current[1]), rate(current[1], current[0]))
         for x, value in zip(cols, values):
             text(x, top + 22, value, 25, weight='SemiBold', align='r')
+    offset += groomer_extra
     rect(65, 1248, 1195, 1304, 'mint', 8)
     text(77, 1276, 'Team', 27, 'green', 'Bold')
     values = (str(daily_combo[0]), str(daily_combo[1]), rate(daily_combo[1], daily_combo[0]),

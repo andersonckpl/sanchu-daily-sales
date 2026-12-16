@@ -1,0 +1,156 @@
+"""Prepare and deliver Coimbatore's sales and clinical review images."""
+from datetime import date, time, timedelta
+from pathlib import Path
+import os
+import sys
+from urllib.error import HTTPError
+
+from cloud_delivery_policy import india_now
+from coimbatore_sales_pilot import OUTLET, prepare
+from prepared_whatsapp import wait_for_send
+
+SEND_TIME = time(9, 5)
+REPORTS = {
+    "sales": "Coimbatore Daily Sales",
+    "review": "Coimbatore Daily Review Scorecard",
+}
+
+
+def image_path(folder, report, day):
+    return folder / f"{REPORTS[report]} {day}.png"
+
+
+def render_review(records, audit, returns, masters, report_day, folder):
+    from daily_review_retail import (doctor_id, eligible_phone_links, invoice_mix_and_conversions,
+                                     link_retail, verified_doctor_bills)
+    from daily_review_scorecard import grooming_identity, render, summarize
+    from daily_sales_rules import roles_file
+
+    first = report_day.replace(day=1)
+    rows = [row for row in records if first <= row["date"] <= report_day and not row.get("vow_violation")]
+    doctors, groomers = {}, {}
+    for row in rows:
+        if row["source"] != "Vetbuddy":
+            continue
+        if row["role"] == "Doctor":
+            code = doctor_id(row["doctor"])
+            label = row["doctor"].removesuffix(code).strip() if code != row["doctor"] else code
+            doctors.setdefault(code, label)
+        if row["category"] == "Saloon" and row["qty"] > 0:
+            if code := grooming_identity(row):
+                groomers.setdefault(code, row["doctor"])
+    doctors = dict(sorted(doctors.items(), key=lambda item: item[1].casefold()))
+    groomers = dict(sorted(groomers.items(), key=lambda item: item[1].casefold()))
+    if not doctors:
+        raise ValueError("No Coimbatore doctor attribution was available.")
+    roster = (doctors, groomers, ())
+    eligible = set()
+    summarize(rows, first, report_day, eligible_clinical=eligible, roster=roster)
+    if not eligible:
+        raise ValueError("No verified Coimbatore clinical pet-days were available.")
+    roles = roles_file(masters / "doctor_master.csv")
+    aliases, phones = eligible_phone_links(audit["hospital_phones"], rows, eligible, roles, doctors=doctors)
+    doctor_bills = verified_doctor_bills(first, report_day, 420, outlet=OUTLET)
+    if not doctor_bills:
+        raise ValueError("3111 contained no verified Coimbatore bills.")
+    linked, _ = link_retail(rows, audit, doctor_bills, returns, aliases, phones, report_day)
+    review = invoice_mix_and_conversions(rows, audit["hospital_phones"], audit, returns, report_day,
+                                         band_doctors=doctors)
+    render(rows, report_day, image_path(folder, "review", report_day), retail=linked,
+           review_metrics=review, unit="Coimbatore", roster=roster)
+
+
+def attempt_tag(report, day):
+    return f"coimbatore-daily-{report}-whatsapp-attempt-{day}"
+
+
+def outstanding(day, token):
+    from github_scorecard import request
+
+    reports = []
+    for report in REPORTS:
+        try:
+            request(f"/git/ref/tags/{attempt_tag(report, day)}", token)
+        except HTTPError as error:
+            if error.code != 404:
+                raise
+            reports.append(report)
+    return reports
+
+
+def send_reports(folder, delivery_day, *, check_only=False):
+    from PIL import Image
+    from green_api_daily_sales import (GITHUB_TOKEN_PATTERN, PHONE_PATTERN, create_tag,
+                                       endpoint, green_request, setting)
+
+    if india_now().date() != delivery_day:
+        raise ValueError("The IST delivery date has changed.")
+    day = delivery_day - timedelta(days=1)
+    token = setting("GH_TOKEN", GITHUB_TOKEN_PATTERN)
+    commit = setting("GITHUB_SHA", r"[a-f0-9]{40}")
+    reports = tuple(REPORTS) if check_only else outstanding(day, token)
+    if not reports:
+        print("Both Coimbatore delivery attempts are already recorded for this report date.")
+        return
+    number = setting("GREEN_API_RUNO_COIMBATORE_NUMBER", PHONE_PATTERN)
+    api, media = endpoint("GREEN_API_URL"), endpoint("GREEN_API_MEDIA_URL")
+    instance = setting("GREEN_API_INSTANCE_ID", r"[0-9]+")
+    credential = setting("GREEN_API_TOKEN", r"[A-Za-z0-9_-]+")
+    if green_request(f"{api}/waInstance{instance}/getStateInstance/{credential}").get("stateInstance") != "authorized":
+        raise ValueError("Green API instance is not authorized.")
+    if not check_only:
+        wait_for_send(delivery_day, SEND_TIME)
+    missing = False
+    for report in reports:
+        path = image_path(folder, report, day)
+        if not path.is_file():
+            print(f"Coimbatore {report} image is unavailable.", flush=True)
+            missing = True
+            continue
+        with Image.open(path) as image:
+            if image.format != "PNG":
+                raise ValueError("Expected a verified PNG.")
+            image.verify()
+        if check_only:
+            print(f"Verified Coimbatore {report} PNG and configured Runo chat.")
+            continue
+        if india_now().date() != delivery_day:
+            raise ValueError("The IST delivery date has changed.")
+        if not create_tag(token, commit, attempt_tag(report, day)):
+            print(f"Coimbatore {report} delivery attempt is already recorded.")
+            continue
+        if india_now().date() != delivery_day:
+            raise ValueError("The IST delivery date has changed.")
+        result = green_request(
+            f"{media}/waInstance{instance}/sendFileByUpload/{credential}",
+            ["--form-string", f"chatId={number}@c.us", "--form", f"file=@{path};type=image/png"],
+        )
+        if not result.get("idMessage"):
+            raise ValueError(f"Green API acceptance is unconfirmed for Coimbatore {report}.")
+        print(f"Green API accepted Coimbatore {report} for {day} in the configured Runo chat.", flush=True)
+    if missing:
+        raise ValueError("One or more Coimbatore reports could not be prepared.")
+
+
+def main():
+    os.umask(0o077)
+    operation = sys.argv[1]
+    delivery_day = date.fromisoformat(os.environ["COIMBATORE_DELIVERY_DAY"])
+    if delivery_day != india_now().date():
+        raise ValueError("The IST delivery date has changed.")
+    folder = Path(os.environ["RUNNER_TEMP"]) / "coimbatore-reports"
+    folder.mkdir(mode=0o700, exist_ok=True)
+    if operation == "prepare":
+        prepare(folder, delivery_day, review=True)
+    elif operation in ("deliver", "verify"):
+        send_reports(folder, delivery_day, check_only=operation == "verify")
+    else:
+        raise ValueError("Invalid operation.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as error:
+        print(f"Coimbatore reports stopped ({type(error).__name__}).", flush=True)
+        raise SystemExit(1) from None

@@ -52,7 +52,7 @@ def grouped(rows, bill_col, date_col, required, outlet=None):
     return bills
 
 
-def split(hospital, retail, start, end):
+def split(hospital, retail, start, end, *, review_audit=None):
     if not hospital or not retail:
         raise ValueError("No hospital or retail transactions found.")
     if any(not start <= day <= end for day, _ in [*hospital, *retail]):
@@ -74,14 +74,19 @@ def split(hospital, retail, start, end):
             qty = rules.amount(row["Qty"])
             raw_category = rules.text(row["Plan Category"])
             subcategory = rules.text(row["Plan SubCategory"])
-            client = rules.text(row["Client ID"])
+            raw_client = rules.text(row["Client ID"])
+            parts = re.fullmatch(r"(\d+)\s*\((\d+)\)", raw_client)
+            pet_id = parts[2] if parts else ""
+            if review_audit is not None and not vow:
+                if phone := rules.normalized_phone(row["Primary Phone"]):
+                    review_audit["hospital_phones"][day, bill, pet_id].add(phone)
             sales = rules.amount(row["Net Sales"])
             returns = rules.amount(row["Net Return"])
             target.append({
                 "source": "Vetbuddy", "date": day, "bill": bill, "name": name,
                 "vow_vaccine_violation": vaccine_violation,
                 "qty": qty, "visit": qty > 0, "patient": rules.text(row["Patient"]),
-                "client": client, "raw_client": client, "row": 0,
+                "client": raw_client, "raw_client": raw_client, "patient_id": pet_id, "row": 0,
                 "raw_doctor": rules.text(row.get("Doctor")),
                 "raw_category": raw_category, "subcategory": subcategory,
                 "category": rules.service_group(raw_category, subcategory, name),
@@ -91,6 +96,8 @@ def split(hospital, retail, start, end):
         vow = any(rules.has_vow_po(row.get("PO No")) for row in lines)
         violation = not vow and any((day, phone) in vow_phones
                                     for row in lines for phone in rules.retail_phones(row))
+        if review_audit is not None and not vow:
+            review_audit["GoFrugal"][day, bill].update(phone for row in lines for phone in rules.retail_phones(row))
         target = excluded if vow else regular
         for row in lines:
             quantity = rules.amount(row["Sold Qty"])
@@ -102,10 +109,12 @@ def split(hospital, retail, start, end):
             })
     if len(regular) + len(excluded) != sum(map(len, hospital.values())) + sum(map(len, retail.values())):
         raise ValueError("Regular and VOW lines failed reconciliation.")
+    if review_audit is not None:
+        review_audit["Vetbuddy"].update(vow_phones)
     return regular, excluded
 
 
-def load(hospital_path, retail_rows, start, end):
+def load(hospital_path, retail_rows, start, end, *, review_audit=None):
     hospital = grouped(rules.excel_rows(hospital_path), "Invoice #", "Date",
                       ("Date", "Primary Phone", "Services and Goods", "Performed/Carted Clinic",
                        "Net Sales", "Net Return", "Qty", "Client ID", "Patient",
@@ -113,10 +122,10 @@ def load(hospital_path, retail_rows, start, end):
     retail = grouped(retail_rows, "Bill No", "Bill Dt.",
                      ("Bill Dt.", "Outlet Name", "ItemCode", "Sold Qty",
                       "Item Amt BeforeGST", *rules.RETAIL_PHONE_COLUMNS), OUTLET)
-    return split(hospital, retail, start, end)
+    return split(hospital, retail, start, end, review_audit=review_audit)
 
 
-def download(root, start, end, *, retail_returns=None):
+def download(root, start, end, *, retail_returns=None, review_audit=None):
     import gofrugal_download as gf
     import vetbuddy_download as vb
 
@@ -167,7 +176,7 @@ def download(root, start, end, *, retail_returns=None):
     for encoding in ("utf-8-sig", "cp1252"):
         try:
             with gf_path.open(encoding=encoding, newline="") as stream:
-                regular, excluded = load(vb_path, list(csv.reader(stream)), start, end)
+                regular, excluded = load(vb_path, list(csv.reader(stream)), start, end, review_audit=review_audit)
         except UnicodeDecodeError:
             continue
         provenance = [
@@ -218,7 +227,7 @@ def build_scorecard(day, regular, excluded, covered, provenance, masters, *, ret
     return data
 
 
-def prepare(folder, delivery_day):
+def prepare(folder, delivery_day, *, review=False):
     from PIL import Image
     from cloud_master_config import decrypt_bundle
     from daily_sales_image import render
@@ -234,9 +243,22 @@ def prepare(folder, delivery_day):
         dashboard.MASTERS = masters
         regular, excluded, provenance, returns = [], [], [], []
         covered = set()
+        audit = {"Vetbuddy": set(), "GoFrugal": defaultdict(set), "hospital_phones": defaultdict(set)} if review else None
         for start, end in ((previous_end.replace(day=1), previous_end), (first, report_day)):
             print(f"Checking Coimbatore trading period {start} to {end}.", flush=True)
-            rows, vow, sources = download(root / start.isoformat(), start, end, retail_returns=returns)
+            source = root / start.isoformat()
+            if review:
+                try:
+                    rows, vow, sources = download(source, start, end, retail_returns=returns, review_audit=audit)
+                except RuntimeError as error:
+                    if str(error) not in ("vetbuddy_download export failed (Error).",
+                                          "vetbuddy_download export failed (TimeoutError).",
+                                          "gofrugal_download export failed (TimeoutError)."):
+                        raise
+                    print("Retrying the trading period in a fresh browser session.", flush=True)
+                    rows, vow, sources = download(source / "retry", start, end, retail_returns=returns, review_audit=audit)
+            else:
+                rows, vow, sources = download(source, start, end, retail_returns=returns)
             regular.extend(rows)
             excluded.extend(vow)
             provenance.extend(sources)
@@ -249,6 +271,14 @@ def prepare(folder, delivery_day):
             if png.format != "PNG":
                 raise ValueError("Expected a PNG scorecard.")
             png.verify()
+        if review:
+            from coimbatore_daily_reports import render_review
+
+            try:
+                render_review(regular, audit, returns, masters, report_day, folder)
+            except Exception as error:
+                (folder / f"Coimbatore Daily Review Scorecard {report_day}.png").unlink(missing_ok=True)
+                print(f"Coimbatore Daily Review preparation stopped ({type(error).__name__}).", flush=True)
     print(f"Coimbatore scorecard for {report_day} passed export and image checks. "
           f"Review notes on the image: {len(data['issues'])}.", flush=True)
 
