@@ -220,12 +220,16 @@ def render(records, report_day, output, *, retail=None, hidden_doctors=(), revie
     def line(x1, y1, x2, y2, fill='line'):
         draw.line(tuple(v * SCALE for v in (x1, y1 + offset, x2, y2 + offset)), fill=PALETTE[fill], width=SCALE)
 
-    def text(x, y, value, size, color='ink', weight='Regular', align='l', max_width=None):
+    def text(x, y, value, size, color='ink', weight='Regular', align='l', max_width=None, ellipsis=False):
         f = font(size, weight, '₹' in value)
         if max_width is not None:
             while size > 15 and draw.textlength(value, font=f) > max_width * SCALE:
                 size -= 1
                 f = font(size, weight, '₹' in value)
+            if ellipsis and draw.textlength(value, font=f) > max_width * SCALE:
+                while value and draw.textlength(value + '…', font=f) > max_width * SCALE:
+                    value = value[:-1]
+                value = value.rstrip() + '…'
             if draw.textlength(value, font=f) > max_width * SCALE:
                 raise ValueError('Scorecard text exceeds the column width.')
         draw.text((x * SCALE, (y + offset) * SCALE), value, font=f, fill=PALETTE[color], anchor=align + 'm')
@@ -275,7 +279,7 @@ def render(records, report_day, output, *, retail=None, hidden_doctors=(), revie
             name = NIGHT_TOTAL if subtotal else doctor_names[code]
             x = 103 if code in displayed_night else 77
             text(x, top + 21, name, 25, 'green' if subtotal else 'ink',
-                 'Bold' if subtotal else 'SemiBold', max_width=320)
+                 'Bold' if subtotal else 'SemiBold', max_width=320, ellipsis=roster is not None)
             previous = daily_doctors[section].get(code, (0, None))
             current = mtd_doctors[section][code]
             for x, value in zip(cols, (str(previous[0]), money(previous[1]), str(current[0]), money(current[1]))):
@@ -301,7 +305,7 @@ def render(records, report_day, output, *, retail=None, hidden_doctors=(), revie
             if roster is not None and len(name) > 16:
                 name = name[:15].rstrip() + '…'
             text(x, 984, title, 15, 'muted', 'SemiBold', align='m')
-            text(x, 1006, name, 17, 'green', 'Bold', align='m', max_width=156)
+            text(x, 1006, name, 17, 'green', 'Bold', align='m', max_width=156, ellipsis=roster is not None)
         bands = review_metrics['bands']
         for index, label in enumerate(review_metrics['band_labels']):
             top = 1026 + index * 40
@@ -335,7 +339,7 @@ def render(records, report_day, output, *, retail=None, hidden_doctors=(), revie
                 _, _, surname = label.partition(' ')
                 if roster is not None and len(surname) > 16:
                     surname = surname[:15].rstrip() + '…'
-                text(x, 1307, surname, 17, 'green', 'Bold', align='m', max_width=155)
+                text(x, 1307, surname, 17, 'green', 'Bold', align='m', max_width=155, ellipsis=roster is not None)
             rows = (
                 ('IP Boarding · daily', 'doctor_boarding', 'daily'),
                 ('IP Boarding · MTD', 'doctor_boarding', 'mtd'),
@@ -374,7 +378,7 @@ def render(records, report_day, output, *, retail=None, hidden_doctors=(), revie
         top = 1060 + i * 46
         if i % 2:
             rect(65, top, 1195, top + 45, 'pale', 5)
-        text(77, top + 22, name, 27, weight='SemiBold', max_width=302)
+        text(77, top + 22, name, 27, weight='SemiBold', max_width=302, ellipsis=roster is not None)
         previous, current = daily_groomers[code], mtd_groomers[code]
         values = (str(previous[0]), str(previous[1]), rate(previous[1], previous[0]),
                   str(current[0]), str(current[1]), rate(current[1], current[0]))

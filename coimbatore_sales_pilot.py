@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import traceback
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
@@ -227,7 +228,7 @@ def build_scorecard(day, regular, excluded, covered, provenance, masters, *, ret
     return data
 
 
-def prepare(folder, delivery_day, *, review=False):
+def prepare(folder, delivery_day, *, review=False, review_only=False):
     from PIL import Image
     from cloud_master_config import decrypt_bundle
     from daily_sales_image import render
@@ -244,7 +245,10 @@ def prepare(folder, delivery_day, *, review=False):
         regular, excluded, provenance, returns = [], [], [], []
         covered = set()
         audit = {"Vetbuddy": set(), "GoFrugal": defaultdict(set), "hospital_phones": defaultdict(set)} if review else None
-        for start, end in ((previous_end.replace(day=1), previous_end), (first, report_day)):
+        periods = [(first, report_day)]
+        if not review_only:
+            periods.insert(0, (previous_end.replace(day=1), previous_end))
+        for start, end in periods:
             print(f"Checking Coimbatore trading period {start} to {end}.", flush=True)
             source = root / start.isoformat()
             if review:
@@ -265,12 +269,15 @@ def prepare(folder, delivery_day, *, review=False):
             covered.update(dashboard.coverage_days(start, end))
         data = build_scorecard(report_day, regular, excluded, covered, provenance, masters,
                                retail_returns=returns)
-        image = folder / f"Coimbatore Daily Sales {report_day}.png"
-        render(data, image)
-        with Image.open(image) as png:
-            if png.format != "PNG":
-                raise ValueError("Expected a PNG scorecard.")
-            png.verify()
+        if not review_only:
+            image = folder / f"Coimbatore Daily Sales {report_day}.png"
+            render(data, image)
+            with Image.open(image) as png:
+                if png.format != "PNG":
+                    raise ValueError("Expected a PNG scorecard.")
+                png.verify()
+            print(f"Coimbatore scorecard for {report_day} passed export and image checks. "
+                  f"Review notes on the image: {len(data['issues'])}.", flush=True)
         if review:
             from coimbatore_daily_reports import render_review
 
@@ -278,9 +285,11 @@ def prepare(folder, delivery_day, *, review=False):
                 render_review(regular, audit, returns, masters, report_day, folder)
             except Exception as error:
                 (folder / f"Coimbatore Daily Review Scorecard {report_day}.png").unlink(missing_ok=True)
-                print(f"Coimbatore Daily Review preparation stopped ({type(error).__name__}).", flush=True)
-    print(f"Coimbatore scorecard for {report_day} passed export and image checks. "
-          f"Review notes on the image: {len(data['issues'])}.", flush=True)
+                origin = traceback.extract_tb(error.__traceback__)[-1]
+                print(f"Coimbatore Daily Review preparation stopped ({type(error).__name__}, "
+                      f"{Path(origin.filename).name}:{origin.lineno}).", flush=True)
+                if review_only:
+                    raise
 
 
 def send(folder, delivery_day):

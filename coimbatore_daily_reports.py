@@ -54,6 +54,7 @@ def render_review(records, audit, returns, masters, report_day, folder):
     if not doctor_bills:
         raise ValueError("3111 contained no verified Coimbatore bills.")
     linked, _ = link_retail(rows, audit, doctor_bills, returns, aliases, phones, report_day)
+    print("Verified Coimbatore doctor attribution for the review image.", flush=True)
     review = invoice_mix_and_conversions(rows, audit["hospital_phones"], audit, returns, report_day,
                                          band_doctors=doctors)
     render(rows, report_day, image_path(folder, "review", report_day), retail=linked,
@@ -141,7 +142,7 @@ def main():
     folder = Path(os.environ["RUNNER_TEMP"]) / "coimbatore-reports"
     folder.mkdir(mode=0o700, exist_ok=True)
     if operation == "prepare":
-        prepare(folder, delivery_day, review=True)
+        prepare(folder, delivery_day, review=True, review_only=os.environ.get("REVIEW_ONLY") == "true")
     elif operation in ("deliver", "verify"):
         send_reports(folder, delivery_day, check_only=operation == "verify")
     else:
