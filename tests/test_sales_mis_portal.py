@@ -12,6 +12,29 @@ from sales_mis_archive import index_cipher
 from sales_mis_portal import aggregate, render, snapshot
 
 
+class PortalAITests(TestCase):
+    def test_only_question_and_filters_are_transmitted(self):
+        from io import BytesIO
+        from unittest.mock import MagicMock
+
+        from portal_ai import interpret
+
+        plan = {"intent": "doctor-leaders", "unit": "Madurai", "from": "2026-12-03", "to": "2026-12-03", "carry": True}
+        api_result = {"status": "completed", "output": [
+            {"type": "message", "content": [{"type": "output_text", "text": json.dumps(plan)}]},
+        ]}
+        request = MagicMock()
+        request.open.return_value.__enter__.return_value = BytesIO(json.dumps(api_result).encode())
+        with patch("portal_ai.build_opener", return_value=request):
+            result = interpret({"question": "Best doctor then?", "latest": "2026-12-15",
+                                "context": {"unit": "Madurai", "private_total": 999, "intent": "net-sales"},
+                                "report": "private workbook"}, "local-test-key")
+        self.assertEqual(result, plan)
+        payload = json.loads(request.open.call_args.args[0].data)
+        self.assertFalse(payload["store"])
+        self.assertNotIn("private", payload["input"])
+
+
 class SalesMISPortalTests(TestCase):
     def test_snapshot_aggregates_vetbuddy_and_omits_all_record_identifiers(self):
         first, last = date(2026, 12, 1), date(2026, 12, 3)
@@ -95,6 +118,8 @@ class SalesMISPortalTests(TestCase):
              patch("sales_mis_portal.vet_index", return_value=index), \
              patch("sales_mis_finance.vet_vow_phones", return_value={"Madurai": set(), "Coimbatore": set()}), \
              patch("sales_mis_portal.retail_exports", return_value=({"GoFrugal_3123_Sales.csv": Path("sales")}, finance)), \
+             patch("sales_mis_portal.coimbatore_sources", return_value=([], {})), \
+             patch("coimbatore_daily_reports.prepare_review_sources", return_value=([], {}, ({}, {}, ()))), \
              patch("daily_sales_dashboard.load_sources", return_value=(records, None, None, None, None)), \
              patch("daily_review_retail.prepare_clinical_inputs",
                    Mock(return_value=(records, combined, set(), {}, {}))):
@@ -106,5 +131,7 @@ class SalesMISPortalTests(TestCase):
             [str(last), "Madurai", "Dr Vairavasamy K", "225.00", 1],
         ])
         self.assertEqual(sum(Decimal(row[3]) for row in madurai) / sum(row[4] for row in madurai), Decimal("162.50"))
+        self.assertIn([str(last), "Madurai", "225.00", 1], data["unit_abv"])
         self.assertFalse(data["finance"]["includes_costs"])
         self.assertNotIn("private-", json.dumps(data))
+
