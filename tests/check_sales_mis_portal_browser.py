@@ -22,13 +22,38 @@ def main():
         "services": [["2026-12-03", "Coimbatore", "Test consultation", "450", "3"]],
         "categories": [["2026-12-03", "Coimbatore", "Clinical", "450"]],
         "grooming": [["2026-12-03", "Madurai", [["Test Groomer", 8, 3], ["Other Groomer", 2, 2]]]],
+        "vet_finance": [["2026-12-03", "Madurai", "400", "20"],
+                        ["2026-12-03", "Coimbatore", "470", "20"]],
         "reports": [
             {"id": "coimbatore-runo", "label": "Coimbatore Runo", "date": "2026-12-03",
              "workflow": "https://github.com/example/example/actions", "filename": "example.xlsx",
-             "workbook": "AA==", "sheets": [{"name": "Missed calls", "rows": [["Callback connected"]],
-                                             "complete": True}]},
+             "workbook": "AA==", "sheets": [
+                 {"name": "Summary", "rows": [
+                     ["Line", "Total Calls (Inbound + Outbound)", "Total Outbound Calls",
+                      "Total Inbound Calls", "Inbound answered", "Missed", "Possible busy overlap"],
+                     ["Total", "22", "5", "17", "10", "7", "1"], [],
+                     ["Site", "Missed", "Attempted", "Connected", "No callback found"],
+                     ["Total", "7", "6", "5", "1"],
+                 ], "complete": True},
+                 {"name": "MTD Call Details", "rows": [
+                     ["Unavailable source dates: 2026-12-02"],
+                     ["Call ID", "Call start (IST)", "Call type"],
+                     ["1", "2026-12-01T12:00", "missed"], ["2", "2026-12-03T12:00", "incoming"],
+                 ], "complete": True},
+             ]},
+            {"id": "madurai-no-show", "label": "Madurai No Show", "date": "2026-12-03",
+             "workflow": "https://github.com/example/example/actions", "filename": "appointment.xlsx",
+             "workbook": "AA==", "sheets": [
+                 {"name": "Appointment Call Timing", "rows": [
+                     ["Appointment ID", "Appointment status", "Appointment start (IST)"],
+                     ["1", "Check Out / Completed", "2026-12-03T11:30"],
+                     ["2", "No Show", "2026-12-03T12:30"],
+                 ], "complete": True},
+             ]},
         ],
-        "finance": {"from": "2026-12-01", "to": "2026-12-03", "product_costs": [
+        "finance": {"from": "2026-12-01", "to": "2026-12-03", "daily": [
+            ["2026-12-03", "Madurai", "66", "6"], ["2026-12-03", "Coimbatore", "150", "13"],
+        ], "product_costs": [
             ["2026-12-01", "Coimbatore", "A", "Earlier item", "500"],
             ["2026-12-03", "Coimbatore", "B", "Latest item", "137"],
             ["2026-12-03", "Madurai", "C", "Other unit", "999"],
@@ -47,64 +72,70 @@ def main():
         page.clock.set_fixed_time(datetime(2026, 12, 6, 12, tzinfo=timezone.utc))
         page.goto(path.as_uri())
         result = page.locator("#results")
-        page.get_by_role("button", name="Top services", exact=True).click()
-        assert "Test consultation" in result.inner_text()
+        question = page.locator("#question")
+        ask = page.get_by_role("button", name="Ask", exact=True)
+        run = page.get_by_role("button", name="Run analysis", exact=True)
 
-        page.get_by_role("button", name="Doctor ABV", exact=True).click()
+        def ask_text(text):
+            question.fill(text)
+            ask.click()
+
+        def rows():
+            return result.locator("table").inner_text()
+
+        assert page.locator("#question-library").count() == 0
+        assert page.locator("#questionSuggestions button").count() == 2
+        page.select_option("#category", "clinical")
+        page.select_option("#unit", "Coimbatore")
+        run.click()
+        assert "Test consultation" in rows()
+        page.select_option("#metric", "doctor")
         page.select_option("#unit", "Madurai")
         page.select_option("#doctorA", "Dr Sample")
         page.select_option("#doctorB", "Dr Example")
-        page.get_by_role("button", name="Run analysis", exact=True).click()
-        assert "₹210.10" in result.inner_text() and "₹200.00" in result.inner_text()
+        run.click()
+        assert "₹210.10" in rows() and "₹200.00" in rows()
 
+        page.clock.set_fixed_time(datetime(2026, 12, 5, 12, tzinfo=timezone.utc))
+        ask_text("What's Madurai's sale the day before yesterday?")
+        assert page.locator("#category").input_value() == "sales"
+        assert page.locator("#metric").input_value() == "net-sales"
+        assert page.locator("#unit").input_value() == "Madurai"
+        assert page.locator("#start").input_value() == page.locator("#end").input_value() == "2026-12-03"
+        assert page.locator("#doctorFilters").is_hidden()
+        assert "₹440.00" in rows() and "₹380.00" in rows() and "₹60.00" in rows()
+
+        ask_text("And Coimbatore?")
+        assert "₹587.00" in rows()
+        ask_text("madurai returns 2 days ago")
+        assert "₹26.00" in rows() and "VetBuddy returns" in rows() and "GoFrugal returns" in rows()
+        ask_text("Coimbatore missed calls 3 Dec")
+        assert "Misses with a connected follow-up" in rows()
+        assert "7" in rows() and "5" in rows()
+        page.get_by_role("button", name="Open Coimbatore Runo", exact=True).click()
+        assert page.locator("#reportDetail h3").inner_text() == "Coimbatore Runo"
+        ask_text("coimbatore runo 1 Dec to 3 Dec")
+        assert "1 Dec 2026" in rows() and "3 Dec 2026" in rows() and "2 Dec 2026" not in rows()
+
+        ask_text("madurai appointments 3 dec")
+        assert "Completed" in result.inner_text() and "No Show" in result.inner_text()
+        ask_text("Top 10 product COGS for the day in Coimbatore")
+        assert "Latest item" in rows() and "Earlier item" not in rows() and "Other unit" not in rows()
         page.locator("#start").fill("2026-12-01")
-        page.get_by_role("button", name="Run analysis", exact=True).click()
-        assert "1 day(s) are missing" in result.inner_text()
+        run.click()
+        assert "Earlier item" in rows()
 
-        page.get_by_role("button", name="Sales and COGS", exact=True).click()
-        assert "₹137.00" in result.inner_text()
-        page.locator("#questionSearch").fill("unique callers")
-        page.get_by_role("button", name="How many unique callers were missed, and which lines or hours had the most missed calls?").click()
-        assert "Callback connected" in page.locator("#reportDetail").inner_text()
-        page.locator("#question").fill("Top 10 product COGS for the day in Coimbatore")
-        page.get_by_role("button", name="Ask", exact=True).click()
-        assert "Latest item" in result.inner_text() and "Earlier item" not in result.inner_text()
-        assert "Other unit" not in result.inner_text()
-        page.get_by_role("combobox", name="COGS period").select_option("week")
-        assert "Earlier item" in result.inner_text() and "Partial period" in result.inner_text()
-        page.get_by_role("combobox", name="COGS period").select_option("month")
-        assert "Earlier item" in result.inner_text()
-        page.get_by_role("combobox", name="COGS period").select_option("all")
-        assert "Earlier item" in result.inner_text() and "Partial period" not in result.inner_text()
-        # The current date is Sunday, so "last Sunday" resolves to the previous one.
         page.clock.set_fixed_time(datetime(2026, 12, 6, 12, tzinfo=timezone.utc))
-        question = page.locator("#question")
-        ask = page.get_by_role("button", name="Ask", exact=True)
-        question.fill("What's Madurai's COGS last Sunday?")
-        ask.click()
-        assert page.get_by_label("COGS date", exact=True).input_value() == "2026-11-29"
+        ask_text("What's Madurai's COGS last Sunday?")
+        assert page.locator("#start").input_value() == "2026-11-29"
         assert "GoFrugal product COGS is verified for" in result.inner_text()
-        question.fill("What's Madurai's COGS last Thursday?")
-        ask.click()
-        assert page.get_by_label("COGS unit", exact=True).input_value() == "Madurai"
-        assert "₹999.00" in result.inner_text() and "Other unit" in result.inner_text()
-        question.fill("What did Madurai spend on products on 3 Dec 2026?")
-        ask.click()
-        assert "₹999.00" in result.inner_text() and "Other unit" in result.inner_text()
-        question.fill("And Coimbatore?")
-        ask.click()
-        assert "₹137.00" in result.inner_text() and "Other unit" not in result.inner_text()
-        question.fill("Which groomer converted the most in Madurai?")
-        ask.click()
+        ask_text("What did Madurai spend on products on 3 Dec 2026?")
+        assert "₹999.00" in rows()
+        ask_text("Which groomer converted the most in Madurai?")
         assert "Most Combo conversions: Test Groomer (3)" in result.inner_text()
-        assert "Highest conversion rate: Other Groomer (100%)" in result.inner_text()
-        question.fill("Which doctor had the most cases and better ABV?")
-        ask.click()
+        ask_text("Which doctor had the most cases and better ABV?")
         assert "Most eligible clinical pet-days: Dr Sample (2)" in result.inner_text()
         assert "Highest Clinical ABV: Dr Fast (₹380.00)" in result.inner_text()
-        question.fill("Who didn't turn up for an appointment?")
-        ask.click()
-        assert "Report unavailable" in result.inner_text()
         page.set_viewport_size({"width": 390, "height": 844})
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         assert not errors, errors
@@ -114,4 +145,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 
