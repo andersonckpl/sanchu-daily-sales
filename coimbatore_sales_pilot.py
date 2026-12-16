@@ -92,11 +92,14 @@ def split(hospital, retail, start, end):
         violation = not vow and any((day, phone) in vow_phones
                                     for row in lines for phone in rules.retail_phones(row))
         target = excluded if vow else regular
-        target.extend({"source": "GoFrugal", "date": day, "bill": bill,
-                       "visit": rules.amount(row["Sold Qty"]) > 0,
-                       "item": rules.text(row.get("ItemCode")),
-                        "vow_violation": violation,
-                       "revenue": rules.amount(row["Item Amt BeforeGST"])} for row in lines)
+        for row in lines:
+            quantity = rules.amount(row["Sold Qty"])
+            target.append({
+                "source": "GoFrugal", "date": day, "bill": bill,
+                "qty": quantity, "visit": quantity > 0,
+                "item": rules.text(row.get("ItemCode")), "vow_violation": violation,
+                "revenue": rules.amount(row["Item Amt BeforeGST"]),
+            })
     if len(regular) + len(excluded) != sum(map(len, hospital.values())) + sum(map(len, retail.values())):
         raise ValueError("Regular and VOW lines failed reconciliation.")
     return regular, excluded

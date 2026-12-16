@@ -1,3 +1,4 @@
+from decimal import Decimal
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -53,7 +54,10 @@ class CoimbatoreSalesPilotTests(unittest.TestCase):
                                                   encoding='utf-8')
             output = root / 'scorecard.png'
             coverage = coverage_days(date(2026, 11, 1), report_day)
-            data = pilot.build_scorecard(report_day, regular, excluded, coverage, [], root)
+            data = pilot.build_scorecard(report_day, regular, excluded, coverage, [], root,
+                                         retail_returns=[(report_day, report_day, 'R', Decimal('20'))])
+            self.assertEqual(data['gofrugal_returns_deducted'], 20)
+            self.assertEqual(data['mtd']['revenue'], 480)
             self.assertEqual(data['targets']['current_monthly'], 2800000)
             self.assertEqual(data['targets']['previous_monthly'], 3000000)
             self.assertEqual(data['unit_label'], 'COIMBATORE')
