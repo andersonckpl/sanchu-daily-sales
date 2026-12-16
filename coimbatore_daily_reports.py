@@ -20,13 +20,11 @@ def image_path(folder, report, day):
     return folder / f"{REPORTS[report]} {day}.png"
 
 
-def render_review(records, audit, returns, masters, report_day, folder):
-    from daily_review_retail import (doctor_id, eligible_phone_links, invoice_mix_and_conversions,
+def prepare_review_sources(records, audit, returns, roles, first, report_day, *, require_activity=True):
+    from daily_review_retail import (doctor_id, eligible_phone_links,
                                      link_retail, verified_doctor_bills)
-    from daily_review_scorecard import grooming_identity, render, summarize
-    from daily_sales_rules import roles_file
+    from daily_review_scorecard import grooming_identity, summarize
 
-    first = report_day.replace(day=1)
     rows = [row for row in records if first <= row["date"] <= report_day and not row.get("vow_violation")]
     doctors, groomers = {}, {}
     for row in rows:
@@ -41,22 +39,34 @@ def render_review(records, audit, returns, masters, report_day, folder):
                 groomers.setdefault(code, row["doctor"])
     doctors = dict(sorted(doctors.items(), key=lambda item: item[1].casefold()))
     groomers = dict(sorted(groomers.items(), key=lambda item: item[1].casefold()))
-    if not doctors:
+    if require_activity and not doctors:
         raise ValueError("No Coimbatore doctor attribution was available.")
     roster = (doctors, groomers, ())
     eligible = set()
     summarize(rows, first, report_day, eligible_clinical=eligible, roster=roster)
     if not eligible:
-        raise ValueError("No verified Coimbatore clinical pet-days were available.")
-    roles = roles_file(masters / "doctor_master.csv")
+        if require_activity:
+            raise ValueError("No verified Coimbatore clinical pet-days were available.")
+        return rows, {}, roster
     aliases, phones = eligible_phone_links(audit["hospital_phones"], rows, eligible, roles, doctors=doctors)
     doctor_bills = verified_doctor_bills(first, report_day, 420, outlet=OUTLET)
     if not doctor_bills:
         raise ValueError("3111 contained no verified Coimbatore bills.")
     linked, _ = link_retail(rows, audit, doctor_bills, returns, aliases, phones, report_day)
+    return rows, linked, roster
+
+
+def render_review(records, audit, returns, masters, report_day, folder):
+    from daily_review_retail import invoice_mix_and_conversions
+    from daily_review_scorecard import render
+    from daily_sales_rules import roles_file
+
+    roles = roles_file(masters / "doctor_master.csv")
+    rows, linked, roster = prepare_review_sources(
+        records, audit, returns, roles, report_day.replace(day=1), report_day)
     print("Verified Coimbatore doctor attribution for the review image.", flush=True)
     review = invoice_mix_and_conversions(rows, audit["hospital_phones"], audit, returns, report_day,
-                                         band_doctors=doctors)
+                                         band_doctors=roster[0])
     render(rows, report_day, image_path(folder, "review", report_day), retail=linked,
            review_metrics=review, unit="Coimbatore", roster=roster)
 
@@ -155,3 +165,4 @@ if __name__ == "__main__":
     except Exception as error:
         print(f"Coimbatore reports stopped ({type(error).__name__}).", flush=True)
         raise SystemExit(1) from None
+
