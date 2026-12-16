@@ -146,15 +146,15 @@ function openReport(id) {
   jump("daily-reports");
 }
 
-function cogsRanking(scope, anchor, unit, host) {
+function cogsRanking(scope, anchor, through, unit, limit, host) {
   const finance = data.finance;
   host.replaceChildren();
   if (!finance?.product_costs) {
     host.append(element("p", "Build the portal with Include finance to rank verified product costs."));
     return;
   }
-  if (!anchor || anchor < finance.from || anchor > finance.to) {
-    host.append(element("p", "Choose a date inside the verified GoFrugal period."));
+  if (scope !== "all" && (!anchor || anchor > finance.to || (scope === "day" && anchor < finance.from))) {
+    host.append(element("p", "GoFrugal product COGS is verified for " + periodLabel(finance.from, finance.to) + "."));
     return;
   }
   let start = anchor;
@@ -173,6 +173,11 @@ function cogsRanking(scope, anchor, unit, host) {
     end = date.toISOString().slice(0, 10);
   }
   if (scope === "all") [start, end] = [finance.from, finance.to];
+  if (scope === "range") end = through;
+  if (!end || start > end || end < finance.from) {
+    host.append(element("p", "Choose a valid period within " + periodLabel(finance.from, finance.to) + "."));
+    return;
+  }
   if (start < finance.from || end > finance.to) {
     start = start < finance.from ? finance.from : start;
     end = end > finance.to ? finance.to : end;
@@ -187,12 +192,14 @@ function cogsRanking(scope, anchor, unit, host) {
     row.value += Math.round(Number(amount) * 100);
     items.set(key, row);
   }
-  host.append(element("p", periodLabel(start, end) + " · " + (unit === "both" ? "Both units" : unit)));
-  const rows = [...items.values()].sort((a, b) => b.value - a.value || a.name.localeCompare(b.name)).slice(0, 10);
+  const label = unit === "both" ? "Madurai and Coimbatore" : unit;
+  const total = [...items.values()].reduce((sum, item) => sum + item.value, 0);
+  const rows = [...items.values()].sort((a, b) => b.value - a.value || a.name.localeCompare(b.name)).slice(0, limit);
   if (!rows.length) {
     host.append(element("p", "No product costs were recorded for these filters."));
     return;
   }
+  host.append(element("p", label + " had " + money(total / 100) + " in product COGS for " + periodLabel(start, end) + "."));
   const grid = element("table");
   const headers = grid.createTHead().insertRow();
   headers.append(...["Rank", "Item", "Item code", "Cost WOT"].map(label => element("th", label)));
@@ -205,12 +212,13 @@ function cogsRanking(scope, anchor, unit, host) {
   host.append(wrap, element("p", "GoFrugal 3123 Cost WOT as exported. Unit rankings exclude Vet on Wheels.", "source-note"));
 }
 
-function showCogs(scope = "all", anchor = data.finance?.to, unit = byId("unit").value) {
-  heading("Top 10 product COGS", "Ranked by GoFrugal Cost WOT");
+function showCogs(scope = "all", anchor = data.finance?.to, unit = byId("unit").value, limit = 10, period) {
+  heading("Top " + limit + " product COGS", "GoFrugal 3123 Cost WOT");
   const filters = element("div", undefined, "report-actions");
   const interval = element("select");
   interval.setAttribute("aria-label", "COGS period");
   Object.entries(options).forEach(([id, label]) => option(interval, id, label));
+  option(interval, "range", "Date range");
   interval.value = scope;
   const day = element("input");
   day.type = "date";
@@ -218,6 +226,10 @@ function showCogs(scope = "all", anchor = data.finance?.to, unit = byId("unit").
   day.value = anchor || "";
   day.min = data.finance?.from || "";
   day.max = data.finance?.to || "";
+  const through = element("input");
+  through.type = "date";
+  through.setAttribute("aria-label", "COGS through date");
+  through.value = period?.to || anchor || "";
   const site = element("select");
   site.setAttribute("aria-label", "COGS unit");
   option(site, "both", "Both units");
@@ -226,39 +238,45 @@ function showCogs(scope = "all", anchor = data.finance?.to, unit = byId("unit").
   const results = element("div");
   const update = () => {
     day.hidden = interval.value === "all";
-    cogsRanking(interval.value, day.value, site.value, results);
+    through.hidden = interval.value !== "range";
+    cogsRanking(interval.value, day.value, through.value, site.value, limit, results);
   };
-  [interval, day, site].forEach(control => control.addEventListener("change", update));
-  filters.append(interval, day, site);
+  [interval, day, through, site].forEach(control => control.addEventListener("change", update));
+  filters.append(interval, day, through, site);
   byId("results").append(filters, results);
   update();
   jump("analysis");
 }
 
-function routePortalQuestion(query) {
-  const unit = data.units.find(name => query.includes(name.toLowerCase())) || "both";
-  const prefix = unit === "Coimbatore" ? "coimbatore" : "madurai";
-  if (/\b(outsource\w*|lab)\b.*\b(cogs|costs?)\b|\b(cogs|costs?)\b.*\b(outsource\w*|lab)\b/.test(query)) {
-    notice("Outsourced lab COGS", "The approved unit-specific test and vendor rate master is required to calculate lab costs.");
-  } else if (/\b(top|rank)\b.*\b(cogs|costs?)\b/.test(query)) {
-    const scope = Object.keys(options).find(key => key !== "all" && query.includes(key)) || "all";
-    showCogs(scope, query.match(/\d{4}-\d{2}-\d{2}/)?.[0], unit);
-  } else if (/\bruno\b|\bmissed calls?\b|\bcallbacks?\b/.test(query)) {
-    openReport(prefix + "-runo");
-  } else if (/no[ -]show|missed appointments?/.test(query)) {
-    openReport(prefix + "-no-show");
-  } else if (/groomers? dashboard/.test(query)) {
-    openReport("madurai-groomers");
-  } else if (/\b(today|intraday|so far)\b/.test(query)) {
-    notice("Today’s sales", "This offline build covers completed report dates. Live sales are unavailable in this snapshot.");
-  } else if (/\b(daily review|conversions?|combo|invoice bands?|invoice mix|unassigned)\b/.test(query)) {
-    openReport(prefix + "-review");
-  } else if (/\b(target|previous weekday|daily sales report|yesterday)\b/.test(query)) {
-    openReport(prefix + "-sales");
-  } else {
-    return false;
+function answerReport(kind, units, period, query) {
+  const ids = kind === "groomers" ? ["madurai-groomers"]
+    : units.map(unit => unit.toLowerCase() + "-" + kind);
+  const matching = availableReports.filter(report => ids.includes(report.id));
+  const requestedDay = period?.from === period?.to ? period?.from : null;
+  if (period?.from && (!requestedDay || !matching.some(report => report.date === requestedDay))) {
+    return notice("Report date unavailable", matching.length
+      ? "This copy has the report dated " + dayLabel(matching[0].date) + "."
+      : "This copy does not contain the requested report.");
   }
-  return true;
+  if (!matching.length) return notice("Report unavailable", "This copy does not contain the requested report.");
+  heading("Matching daily reports", "Report date " + dayLabel(matching[0].date));
+  for (const report of matching) {
+    const button = element("button", "Open " + report.label, "question-link");
+    button.addEventListener("click", () => {
+      openReport(report.id);
+      if (report.sheets?.length) {
+        const terms = /callback|call back/.test(query) ? /callback|call back/i
+          : /missed|waiting/.test(query) ? /missed|waiting/i : /mtd|month/.test(query) ? /mtd/i : null;
+        const index = terms ? report.sheets.findIndex(sheet => terms.test(sheet.name)) : -1;
+        const tabs = detail.querySelector("select");
+        if (tabs && index >= 0) {
+          tabs.value = String(index);
+          renderSheet(report, report.sheets[index]);
+        }
+      }
+    });
+    byId("results").append(button);
+  }
 }
 
 function renderQuestions(filter = "") {
@@ -302,3 +320,4 @@ reportSelect.addEventListener("change", () => renderReport(reportSelect.value));
 renderReport(reportSelect.value);
 byId("questionSearch").addEventListener("input", event => renderQuestions(event.target.value.trim().toLowerCase()));
 renderQuestions();
+
