@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/sales-mis-portal.yml'
       - 'sales_mis_portal.py'
+      - 'sales_mis_portal_reports.py'
       - 'sales_mis_archive.py'
       - 'sales_mis_finance.py'
       - 'daily_review_retail.py'
@@ -22,10 +23,11 @@ on:
       include_finance:
         description: Include GoFrugal COGS and wastage for the selected range (maximum 28 days)
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   build:
@@ -45,6 +47,7 @@ jobs:
           command -v google-chrome >/dev/null || python -m playwright install --with-deps chrome
       - name: Build the offline portal from verified summaries
         env:
+          PORTAL_ACTIONS_TOKEN: ${{ github.token }}
           START: ${{ inputs.start }}
           END: ${{ inputs.end }}
           INCLUDE_FINANCE: ${{ inputs.include_finance }}

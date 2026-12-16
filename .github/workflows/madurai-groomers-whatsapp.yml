@@ -49,7 +49,9 @@ jobs:
           python -m pip install --disable-pip-version-check -r requirements.txt XlsxWriter==3.2.9
           python -m playwright install --with-deps chrome
       - name: Refresh and validate the dashboard
+        id: report
         env:
+          GROOMERS_PORTAL_OUTPUT: ${{ runner.temp }}/groomers-portal
           SANCHU_CLOUD_DOWNLOAD_TEST: '1'
           VETBUDDY_USERNAME: ${{ secrets.VETBUDDY_USERNAME }}
           VETBUDDY_PASSWORD: ${{ secrets.VETBUDDY_PASSWORD }}
@@ -63,4 +65,14 @@ jobs:
           GROOMERS_CHECK_ONLY: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.check_only) }}
           REPORT_RECOVERY_DATE: ${{ inputs.recovery_date }}
           GH_TOKEN: ${{ github.token }}
-        run: python cloud_delivery_policy.py python madurai_groomers_daily.py
+        run: |
+          echo "report_date=$(TZ=Asia/Kolkata date -d yesterday +%F)" >> "$GITHUB_OUTPUT"
+          python cloud_delivery_policy.py python madurai_groomers_daily.py
+      - name: Retain the validated dashboard in the private run
+        if: always() && github.ref == 'refs/heads/main' && steps.report.outputs.report_date != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: madurai-groomers-${{ steps.report.outputs.report_date }}
+          path: ${{ runner.temp }}/groomers-portal/Madurai_Groomers_Dashboard_${{ steps.report.outputs.report_date }}.xlsx
+          retention-days: 2
+          if-no-files-found: ignore

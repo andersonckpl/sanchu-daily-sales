@@ -143,7 +143,7 @@ def confirm_empty_report(stock, frame, report_id, first, last):
     }, [], 0
 
 
-def retail_exports(root, first, last, *, vet_files=None, include_costs=True, review_returns=None, vow_phones=None):
+def retail_exports(root, first, last, *, vet_files=None, include_costs=True, review_returns=None, vow_phones=None, product_costs=None):
     import closing_stock_download as stock
     import closing_stock_validation as validation
     import gofrugal_download as gf
@@ -243,7 +243,7 @@ def retail_exports(root, first, last, *, vet_files=None, include_costs=True, rev
                 raise ValueError(f"VetBuddy export failed ({type(exc).__name__}).") from None
         vow_phones = vet_vow_phones({unit: vet_files[f"VetBuddy_{unit}.xls"] for unit in UNITS}, first, last)
     summary = reconcile(sales_subset, reports["3126"], reports.get("3218"), reports.get("13033"),
-                        first, last, vow_phones=vow_phones, include_costs=include_costs)
+                        first, last, vow_phones=vow_phones, include_costs=include_costs, product_costs=product_costs)
     if review_returns is not None:
         from gofrugal_daily_returns import report_rows
 
