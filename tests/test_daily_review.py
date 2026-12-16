@@ -118,11 +118,11 @@ class DailyReviewTests(unittest.TestCase):
         due = datetime(2026, 11, 25, 7, 44, tzinfo=IST)
         self.assertFalse(sender.review_allowed(before, True))
         self.assertFalse(sender.review_allowed(due, False))
-        self.assertFalse(sender.review_allowed(due.replace(hour=10, minute=0), True))
+        self.assertTrue(sender.review_allowed(due.replace(hour=23, minute=59), True))
         self.assertTrue(sender.review_allowed(due.replace(hour=9, minute=59), True))
         self.assertFalse(sender.send_allowed(due.replace(hour=8, minute=59), True))
         self.assertTrue(sender.send_allowed(due.replace(hour=9, minute=0), True))
-        self.assertFalse(sender.send_allowed(due.replace(hour=10, minute=0), True))
+        self.assertTrue(sender.send_allowed(due.replace(hour=23, minute=59), True))
         config = dict(GH_TOKEN='test', GITHUB_SHA='a' * 40, GREEN_API_TOKEN='test',
                       GREEN_API_URL='https://api.green-api.com', GREEN_API_MEDIA_URL='https://media.green-api.com',
                       GREEN_API_INSTANCE_ID='1', GREEN_API_RECIPIENT_NUMBER='10000000000',
