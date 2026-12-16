@@ -207,10 +207,116 @@ function renderVowReviews(filter) {
   }
 }
 
-function apply() {
+const analysisGroups = {
+  sales: ["Sales & returns", [["net-sales", "Net sales"], ["returns", "Sales returns"], ["finance", "Sales and COGS summary"], ["sales", "Daily Sales image"]]],
+  costs: ["COGS", [["cogs", "Top product COGS"], ["lab", "Outsourced lab COGS"]]],
+  clinical: ["Clinical & services", [["services", "Top 10 services"], ["categories", "Category revenue"], ["doctor", "Compare doctor ABV"], ["doctor-leaders", "Doctor caseload and ABV"], ["review", "Clinical Review image"]]],
+  grooming: ["Grooming", [["groom-leaders", "Groomer Combo conversions"], ["groomers", "Groomers dashboard"]]],
+  calls: ["Runo calls", [["runo", "Calls, misses and callbacks"]]],
+  appointments: ["Appointments", [["no-show", "Appointment status and No Show"]]],
+  reports: ["Report delivery", [["delivery", "Report preparation and delivery"]]],
+  planning: ["Planning", [["forecast", "Forecast and profit"]]],
+};
+
+const suggestions = {
+  sales: ["Madurai sale the day before yesterday", "VetBuddy and GoFrugal returns this month"],
+  costs: ["Top 10 COGS this week", "Coimbatore product COGS last Sunday"],
+  clinical: ["Which doctor had the most cases and best ABV?", "Top services in Coimbatore"],
+  grooming: ["Which groomer converted the most?", "Groomer Combo conversion this month"],
+  calls: ["Missed calls and connected callbacks yesterday", "Coimbatore inbound calls this month"],
+  appointments: ["How many appointments were completed or missed?", "No Show follow-ups yesterday"],
+  reports: ["Did WhatsApp accept the report?"],
+  planning: ["Where are we likely to close this month?"],
+};
+
+function setAnalysis(mode) {
+  const category = byId("category");
+  const group = Object.keys(analysisGroups).find(key => analysisGroups[key][1].some(([id]) => id === mode));
+  if (!group) return;
+  category.value = group;
+  const select = byId("metric");
+  select.replaceChildren();
+  for (const [id, label] of analysisGroups[group][1]) option(select, id, label);
+  select.value = mode;
+  const host = byId("questionSuggestions");
+  host.replaceChildren(...suggestions[group].map(phrase => {
+    const button = element("button", phrase);
+    button.type = "button";
+    button.addEventListener("click", () => {
+      byId("question").value = phrase;
+      ask(phrase);
+    });
+    return button;
+  }));
+  syncDoctorControls();
+}
+
+function resolvePeriod(period, mode) {
+  if (period?.from) return [period.from, period.to];
+  const finance = ["net-sales", "returns", "finance", "cogs"].includes(mode) ? data.finance : null;
+  const low = finance?.from || first;
+  const high = finance?.to || last;
+  if (period?.scope === "day") return [high, high];
+  if (period?.scope === "week") {
+    const dow = new Date(high + "T00:00:00Z").getUTCDay();
+    return [offsetDay(high, -((dow + 6) % 7)), high];
+  }
+  if (period?.scope === "month") return [high.slice(0, 7) + "-01", high];
+  if (period?.scope === "all" || ["finance", "cogs", "services", "categories", "doctor"].includes(mode)) return [low, high];
+  return [high, high];
+}
+
+function renderSales(filter, mode) {
+  const finance = data.finance;
+  if (!finance?.daily || !data.vet_finance) {
+    return notice("Daily finance unavailable", "This portal export has no verified daily sales and returns series.");
+  }
+  const issue = rangeProblem(filter.start, filter.end);
+  if (issue) return notice("Sales coverage", issue);
+  if (filter.start < finance.from || filter.end > finance.to) {
+    return notice("GoFrugal coverage", "GoFrugal sales and returns cover " + periodLabel(finance.from, finance.to) + ".");
+  }
+  const units = filter.unit === "both" ? data.units : [filter.unit];
+  const totals = source => Object.fromEntries(units.map(unit => {
+    const rows = source.filter(([day, site]) => day >= filter.start && day <= filter.end && site === unit);
+    return [unit, rows.reduce(([gross, returns], [, , value, returned]) =>
+      [gross + Math.round(Number(value) * 100), returns + Math.round(Number(returned) * 100)], [0, 0])];
+  }));
+  const vet = totals(data.vet_finance);
+  const retail = totals(finance.daily);
+  const net = ([gross, returns]) => gross - returns;
+  const cells = fn => units.map(unit => money(fn(unit) / 100));
+  const total = cells(unit => mode === "returns" ? vet[unit][1] + retail[unit][1] : net(vet[unit]) + net(retail[unit]));
+  heading(mode === "returns" ? "Sales returns" : "Net sales", periodLabel(filter.start, filter.end));
+  byId("results").append(element("p", units.map((unit, i) => unit + " · " + total[i]).join("  |  ")));
+  const rows = mode === "returns" ? [
+    ["Total returns", ...total], ["VetBuddy returns", ...cells(unit => vet[unit][1])],
+    ["GoFrugal returns", ...cells(unit => retail[unit][1])],
+  ] : [
+    ["Total net sales", ...total], ["VetBuddy net sales", ...cells(unit => net(vet[unit]))],
+    ["GoFrugal net sales", ...cells(unit => net(retail[unit]))],
+    ["VetBuddy returns", ...cells(unit => vet[unit][1])], ["GoFrugal returns", ...cells(unit => retail[unit][1])],
+  ];
+  table(["Before GST", ...units], rows, units.map((_, i) => i + 1),
+    "VetBuddy Detailed Goods & Services Usage and GoFrugal 3123 sales less 3126 returns on their return dates. Unit figures exclude Vet on Wheels under the existing billing rules.");
+}
+
+let costLimit = 10;
+
+function apply(query = "") {
   const mode = byId("metric").value;
   const filter = { unit: byId("unit").value, start: byId("start").value, end: byId("end").value };
   if (mode === "finance") return renderFinance(filter);
+  if (mode === "net-sales" || mode === "returns") return renderSales(filter, mode);
+  const units = filter.unit === "both" ? data.units : [filter.unit];
+  const period = {from: filter.start, to: filter.end};
+  if (mode === "cogs") return showCogs(filter, costLimit);
+  if (mode === "runo" || mode === "no-show") return renderOperations(mode, units, period);
+  if (["groom-leaders", "doctor-leaders"].includes(mode)) return answerLeaders(mode, units, period, query);
+  if (["groomers", "review", "sales"].includes(mode)) return answerReport(mode, units, period, query);
+  if (mode === "lab") return notice("Outsourced lab COGS", "The approved unit-specific test and vendor rate masters are required.");
+  if (mode === "forecast") return notice("Forecast and profit", "The forecast and remaining expenses are required for a verified projection.");
+  if (mode === "delivery") return notice("Report delivery", "Daily Reports links to the workflows for preparation and Green API acceptance. Handset delivery status is outside this snapshot.");
   const error = rangeProblem(filter.start, filter.end);
   if (error) return notice("Archive coverage", error);
   if (mode === "doctor") return renderDoctors(filter);
@@ -271,8 +377,11 @@ function questionPeriod(query) {
     return {from: day, to: day, scope: "day"};
   }
   if (/\b(today|intraday|so far today)\b/.test(query)) return {from: today, to: today, scope: "day"};
-  if (/\byesterday\b/.test(query)) {
-    const day = offsetDay(today, -1);
+  const daysAgo = query.match(/\b(\d{1,3}|two|three) days? ago\b/)?.[1];
+  if (daysAgo || /\byesterday\b/.test(query)) {
+    const offset = daysAgo ? ({two: 2, three: 3}[daysAgo] || Number(daysAgo))
+      : /\b(?:day before yesterday|yesterday before)\b/.test(query) ? 2 : 1;
+    const day = offsetDay(today, -offset);
     return {from: day, to: day, scope: "day"};
   }
   if (/\b(full|all) (?:loaded |available )?(?:dates|period|time)\b/.test(query)) return {scope: "all"};
@@ -305,8 +414,9 @@ function questionIntent(query) {
   if (/\b(?:profit\w*|margins?|forecast\w*|projections?|p\s*l)\b|\b(?:close|land|finish) (?:this|the) month\b/.test(query)) return "forecast";
   if (/\b(?:wastage|supplies)\b|\b(?:sales|returns)\b.*\bcogs\b/.test(query)) return "finance";
   if (/\b(?:cogs|cost(?: of goods sold| wot)?|product costs?|costliest|most expensive (?:items|products)|cost(?:s|ing)|(?:spend|spent|spending) on (?:products|inventory|items))\b/.test(query)) return "cogs";
+  if (/\b(?:appointment\w*|no[ -]?shows?)\b/.test(query)
+      || /\b(?:didnt (?:turn up|show)|did not (?:turn up|show))\b/.test(query)) return "no-show";
   if (/\b(?:runo|callbacks?|call backs?|call waiting|call volume|calls?|callers?|phone enquiries)\b/.test(query)) return "runo";
-  if (/\b(?:no[ -]shows?|(?:missed|unattended|skipped) appointments?|appointments? (?:were missed|didnt (?:show|turn up))|(?:didnt (?:turn up|show)|did not (?:turn up|show)).*appointments?)\b/.test(query)) return "no-show";
   if (/\bgroomers? (?:dashboard|workbook|spreadsheet)\b/.test(query)) return "groomers";
   if (/\bgroom\w*\b/.test(query) && /\b(?:combo|convert\w*|conversion\w*)\b/.test(query)) return "groom-leaders";
   if (/\bdoctors?\b/.test(query) && /\b(?:cases?|caseload|busiest|most patients|most pets|highest|best|better|who led|which doctor)\b/.test(query)
@@ -318,7 +428,9 @@ function questionIntent(query) {
   if (/\b(?:categories|category|service mix|revenue breakdown|split by service)\b/.test(query)) return "categories";
   if (/\bservices?\b/.test(query) || /\b(?:biggest|top) revenue drivers\b/.test(query)) return "services";
   if (/\b(?:target|previous weekday|walk[ -]?ins?|daily sales report|sales image|same weekday)\b/.test(query)) return "sales";
-  if (/\b(?:sales|sell|sold|turnover|revenue|returns?|gofrugal|vetbuddy|vow|vet on wheels|takings|bring in|brought in)\b/.test(query)) return "finance";
+  if (/\b(?:returns?|refunds?|returned)\b/.test(query)) return "returns";
+  if (/\b(?:vow|vet on wheels)\b/.test(query)) return "finance";
+  if (/\b(?:sale|sales|sell|sold|turnover|revenue|gofrugal|vetbuddy|takings|bring in|brought in)\b/.test(query)) return "net-sales";
   return "";
 }
 
@@ -406,9 +518,11 @@ function ask(raw) {
   if (/\b(?:adyar|chennai|trichy|velachery|annanagar|anna nagar|neelankarai|valasaravakkam)\b/.test(query)) {
     return notice("Unit unavailable", "This export contains Madurai and Coimbatore.");
   }
-  const explicitIntent = questionIntent(query);
+  const explicitIntent = questionIntent(query) || (parsedPeriod && explicitUnits.length && /\bhow much\b/.test(query) ? "net-sales" : "");
+  const filterFollowUp = /^(?:(?:and|what about|how about|same|instead|now|only|just)\b)|^(?:coimbatore|cbe|kovai|madurai|both)(?: units)?$/.test(query)
+    || /^(?:(?:for|on|last|this|yesterday|today|the day|\d)\b)/.test(query);
   const followUp = Boolean(previousQuestion && (/^(?:and|what about|how about|same|instead|now|only|just)\b/.test(query)
-    || (!explicitIntent && (explicitUnits.length || named.length || parsedPeriod || /\bboth(?: units)?\b/.test(query)))));
+    || (!explicitIntent && filterFollowUp)));
   let intent = explicitIntent || (followUp ? previousQuestion.intent : "");
   if (!intent && named.length) intent = "doctor";
   if (!intent) return notice("What would you like to check?",
@@ -428,28 +542,10 @@ function ask(raw) {
   const unit = units.length > 1 ? "both" : units[0];
   byId("unit").value = unit;
 
-  if (intent === "groom-leaders" || intent === "doctor-leaders") return answerLeaders(intent, units, period, query);
-  if (intent === "cogs") {
-    const limit = Math.min(10, Number(query.match(/\b(?:top|highest|largest)\s+([1-9]\d?)\b/)?.[1]) || 10);
-    return showCogs(period?.scope || "all", period?.from, unit, limit, period);
-  }
-  if (intent === "lab") return notice("Outsourced lab COGS", "The approved unit-specific test and vendor rate masters are required.");
-  if (intent === "forecast") return notice("Forecast and profit", "The verified snapshot contains sales and product COGS. Forecasts and full profit require the approved forecast and remaining expenses.");
-  if (intent === "delivery") return notice("Report delivery", "Open the workflow in Daily Reports to check preparation, Green API acceptance and duplicate attempts. The snapshot has no handset delivery status.");
-  if (["runo", "no-show", "groomers", "review", "sales"].includes(intent)) return answerReport(intent, units, period, query);
-
-  if (intent === "finance" && data.finance && period?.from
-      && (period.from !== data.finance.from || period.to !== data.finance.to)) {
-    if (period.from === period.to && /\b(?:sales|sell|sold|revenue|turnover|takings|bring in)\b/.test(query)) {
-      return answerReport("sales", units, period, query);
-    }
-    return notice("Sales and COGS coverage", "The verified GoFrugal totals are for " + periodLabel(data.finance.from, data.finance.to) + ".");
-  }
-  byId("metric").value = intent;
-  let start = period?.from;
-  let end = period?.to;
-  if (!start && intent === "finance" && data.finance) ({from: start, to: end} = data.finance);
-  fillPeriod(start || first, end || last);
+  setAnalysis(intent);
+  const [start, end] = resolvePeriod(period, intent);
+  fillPeriod(start, end);
+  if (intent === "cogs") costLimit = Math.min(10, Number(query.match(/\b(?:top|highest|largest)\s+([1-9]\d?)\b/)?.[1]) || 10);
   if (intent === "doctor") {
     const [a, b] = doctors.filter(doctor => units.includes(doctor.unit))
       .sort((left, right) => units.indexOf(left.unit) - units.indexOf(right.unit));
@@ -461,7 +557,7 @@ function ask(raw) {
     byId("startB").value = period?.dates?.[2] || start || first;
     byId("endB").value = period?.dates?.[3] || end || last;
   } else syncDoctorControls();
-  apply();
+  apply(query);
 }
 
 const last = data.coverage.at(-1);
@@ -480,16 +576,19 @@ byId("unitB").value = data.units[1] || data.units[0];
 fillPeriod(first, last);
 byId("startB").value = first;
 byId("endB").value = last;
-byId("metric").addEventListener("change", () => {
-  if (byId("metric").value === "finance" && data.finance) fillPeriod(data.finance.from, data.finance.to);
+for (const [id, [label]] of Object.entries(analysisGroups)) option(byId("category"), id, label);
+function chooseDefault(mode) {
+  previousQuestion = undefined;
+  costLimit = 10;
+  setAnalysis(mode);
+  fillPeriod(...resolvePeriod(null, mode));
+}
+byId("category").addEventListener("change", () => chooseDefault(analysisGroups[byId("category").value][1][0][0]));
+byId("metric").addEventListener("change", () => chooseDefault(byId("metric").value));
+for (const name of ["unit", "unitB"]) byId(name).addEventListener("change", () => {
+  previousQuestion = undefined;
   syncDoctorControls();
 });
-for (const name of ["unit", "unitB"]) byId(name).addEventListener("change", syncDoctorControls);
 byId("filterForm").addEventListener("submit", event => { event.preventDefault(); apply(); });
 byId("questionForm").addEventListener("submit", event => { event.preventDefault(); ask(byId("question").value); });
-for (const button of document.querySelectorAll("[data-question]")) {
-  button.addEventListener("click", () => { byId("question").value = button.dataset.question; ask(button.dataset.question); });
-}
-syncDoctorControls();
-apply();
-
+chooseDefault("net-sales");
