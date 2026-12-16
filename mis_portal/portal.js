@@ -238,7 +238,7 @@ const monthNames = "january february march april may june july august september 
 const weekdays = "sunday monday tuesday wednesday thursday friday saturday".split(" ");
 
 function questionText(value) {
-  return value.toLowerCase().replace(/[’']/g, "").replace(/[^\p{L}\d\s-]/gu, " ").replace(/\s+/g, " ").trim();
+  return value.toLowerCase().replace(/[’']s\b/g, " ").replace(/[’']/g, "").replace(/[^\p{L}\d\s-]/gu, " ").replace(/\s+/g, " ").trim();
 }
 
 function isoDay(year, month, day) {
