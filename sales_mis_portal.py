@@ -44,7 +44,11 @@ def aggregate(indexes, first, last, covered, finance=None):
     categories = defaultdict(Decimal)
     first_key, last_key = first.isoformat(), last.isoformat()
     invoices = defaultdict(set)
+    grooming = {}
     for data in indexes:
+        for day, unit, rows in data.get("grooming_days", []):
+            if first_key <= day <= last_key and unit in UNITS:
+                grooming[day, unit] = rows
         for day, unit, doctor, revenue, pets in data["doctor_days"]:
             if first_key <= day <= last_key and unit in UNITS:
                 row = doctors[day, unit, doctor]
@@ -82,6 +86,7 @@ def aggregate(indexes, first, last, covered, finance=None):
         "services": [[*key, str(amount), str(qty)] for key, (amount, qty) in sorted(services.items())],
         "categories": [[*key, str(amount)] for key, amount in sorted(categories.items())],
         "finance": finance,
+        "grooming": [[day, unit, rows] for (day, unit), rows in sorted(grooming.items())],
         "vow_reviews": [[day, unit, vaccine, unexpected, sorted(names)]
                         for (day, unit), (vaccine, unexpected, names) in sorted(reviews.items())],
     }
@@ -103,7 +108,7 @@ def verified_snapshot(root, first, last, *, include_costs=False):
     while start <= last:
         end = min(start + 27 * DAY, last)
         files = vet_exports(root / start.isoformat(), start, end)
-        indexes.append(vet_index(files, start, end, roles))
+        indexes.append(vet_index(files, start, end, roles, include_grooming=True))
         source_exports.append((files, start, end))
         madurai_vet.append(files["VetBuddy_Madurai.xls"])
         start = end + DAY
@@ -197,3 +202,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

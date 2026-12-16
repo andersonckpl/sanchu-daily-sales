@@ -257,10 +257,35 @@ def retail_exports(root, first, last, *, vet_files=None, include_costs=True, rev
     return files, summary
 
 
-def vet_index(files, first, last, roles):
+def grooming_days(records, unit, first, last):
+    from daily_review_scorecard import GROOMERS, grooming_identity, summarize
+
+    daily = defaultdict(list)
+    roster = {} if unit == "Coimbatore" else None
+    for row in records:
+        if row["category"] != "Saloon" or row["qty"] <= 0:
+            continue
+        match = re.fullmatch(r"(\d+)\s*\((\d+)\)", row["raw_client"])
+        normalized = {**row, "patient_id": match[2] if match else ""}
+        daily[row["date"]].append(normalized)
+        if roster is not None and (code := grooming_identity(normalized)):
+            roster.setdefault(code, row["doctor"])
+    labels = GROOMERS if roster is None else roster
+    for day in days(first, last):
+        rows = daily[day]
+        if any(not row["patient_id"] or not row["bill"] for row in rows):
+            continue
+        _, _, totals, _, _, _ = summarize(rows, day, day, roster=None if roster is None else ({}, roster, ()))
+        yield [day.isoformat(), unit, [[labels[code], visits, converted]
+               for code, (visits, converted) in totals.items() if visits]]
+
+
+def vet_index(files, first, last, roles, *, include_grooming=False):
     import daily_sales_rules as rules
 
     indexed = {"doctor_days": [], "service_lines": []}
+    if include_grooming:
+        indexed["grooming_days"] = []
     key = hmac.digest(os.environ["SANCHU_CLOUD_MASTER_KEY"].strip().encode(),
                       b"sales-mis-pseudonyms-v1", "sha256")
 
@@ -294,7 +319,7 @@ def vet_index(files, first, last, roles):
                 "raw_client": rules.text(source["Client ID"]), "patient": rules.text(source["Patient"]),
                 "name": rules.text(source["Services and Goods"]), "visit": rules.amount(source["Qty"]) > 0,
                 "qty": rules.amount(source["Qty"]), "subcategory": rules.text(source["Plan SubCategory"]),
-                "doctor": display, "role": role, "sales": sales,
+                "doctor": display, "raw_doctor": name, "role": role, "sales": sales,
                 "returns": returns, "revenue": sales - returns,
                 "category": rules.service_group(source["Plan Category"], source["Plan SubCategory"],
                                                 source["Services and Goods"]),
@@ -304,6 +329,9 @@ def vet_index(files, first, last, roles):
             rules.exclude_vow_invoices(records, [], excluded_bills=vow)
         else:
             vow = {(row["date"], row["bill"]) for row in records if rules.is_vow_service(row["name"])}
+        if include_grooming:
+            regular = (row for row in records if (row["date"], row["bill"]) not in vow)
+            indexed["grooming_days"].extend(grooming_days(regular, unit, first, last))
         groups = defaultdict(list)
         for row in records:
             row["appointment_eligible"] = rules.appointment_rule(row)[0]
@@ -513,3 +541,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
