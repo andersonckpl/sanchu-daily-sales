@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from urllib.error import HTTPError
 from zipfile import BadZipFile, ZipFile
 
-from github_scorecard import IST, REPO, image_filename, request, validate_bundle
+from github_scorecard import IST, REPO, WORKFLOW_ID, image_filename, request, validate_bundle
 
 ROOT = f"https://github.com/{REPO}/actions"
 REPORTS = (
@@ -36,6 +36,16 @@ def candidates(workflow, day, token):
                 and (run.get("path") or "").split("@", 1)[0] == f".github/workflows/{workflow}"
                 and created == day + timedelta(days=1)):
             yield run
+
+
+def madurai_artifacts(name, token):
+    # Repository artifacts include outputs uploaded by retried runs even when
+    # the workflow runs listing does not surface the successful attempt.
+    path = f"/actions/artifacts?name={name}&per_page=30"
+    for artifact in request(path, token)["artifacts"]:
+        run = artifact.get("workflow_run") or {}
+        if artifact["name"] == name and not artifact.get("expired") and run.get("id"):
+            yield artifact, run["id"]
 
 
 def zip_file(payload, name):
@@ -132,6 +142,22 @@ def collect_reports(day, token):
     def archive(artifact_id):
         return request(f"/actions/artifacts/{artifact_id}/zip", token, binary=True)
 
+    @lru_cache(maxsize=12)
+    def is_madurai_preparation(run_id):
+        run = request(f"/actions/runs/{run_id}", token)
+        return (run.get("workflow_id") == WORKFLOW_ID and run.get("head_branch") in ("main", "refs/heads/main")
+                and run.get("event") in ("schedule", "workflow_dispatch"))
+
+    def embed(item, kind, options):
+        for artifact, run_id in options:
+            try:
+                name, body = report_file(kind, archive(artifact["id"]), day)
+                item.update(document(name, body), run=f"{ROOT}/runs/{run_id}#artifacts")
+            except (HTTPError, ValueError, KeyError, OSError, BadZipFile):
+                continue
+            return True
+        return False
+
     reports = []
     for kind, label, workflow, template in REPORTS:
         item = {"id": kind, "label": label, "date": str(day), "workflow": f"{ROOT}/workflows/{workflow}"}
@@ -140,15 +166,18 @@ def collect_reports(day, token):
         try:
             for run in workflow_runs(workflow):
                 options = [a for a in artifacts(run["id"]) if not a.get("expired") and a["name"] == artifact_name]
-                for artifact in sorted(options, key=lambda a: (a["created_at"], a["id"]), reverse=True):
-                    try:
-                        name, body = report_file(kind, archive(artifact["id"]), day)
-                        item.update(document(name, body), run=f"{ROOT}/runs/{run['id']}#artifacts")
-                    except (HTTPError, ValueError, KeyError, OSError, BadZipFile):
-                        continue
-                    break
-                if "filename" in item:
+                ordered = sorted(options, key=lambda a: (a["created_at"], a["id"]), reverse=True)
+                if embed(item, kind, ((a, run["id"]) for a in ordered)):
                     break
         except (HTTPError, ValueError, KeyError, OSError, BadZipFile):
             pass
+        if "filename" not in item and kind in ("madurai-sales", "madurai-review"):
+            try:
+                sources = sorted(madurai_artifacts(artifact_name, token),
+                                 key=lambda source: (source[0]["created_at"], source[0]["id"]), reverse=True)
+                valid = ((artifact, run_id) for artifact, run_id in sources
+                         if is_madurai_preparation(run_id))
+                embed(item, kind, valid)
+            except (HTTPError, ValueError, KeyError, OSError, BadZipFile):
+                pass
     return reports
