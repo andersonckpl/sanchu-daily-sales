@@ -91,6 +91,7 @@ def reconcile(sales_path, returns, wastage, master, first, last, *, vow_phones=N
 
     by_outlet = {canonical(outlet): unit for unit, outlet in UNITS.items()}
     totals = {unit: defaultdict(Decimal) for unit in UNITS}
+    daily = defaultdict(lambda: [Decimal(0), Decimal(0)])
     flags = {unit: Counter() for unit in UNITS}
     bills = {}
     sales = []
@@ -136,6 +137,7 @@ def reconcile(sales_path, returns, wastage, master, first, last, *, vow_phones=N
             totals[unit]["vow_sales_before_gst"] += value
         else:
             totals[unit]["sales_before_gst"] += value
+            daily[day, unit][0] += value
             if include_costs:
                 cost = number(row[pos["cost"]], "3123 Cost WOT")
                 totals[unit]["product_cost_wot_as_exported"] += cost
@@ -149,7 +151,7 @@ def reconcile(sales_path, returns, wastage, master, first, last, *, vow_phones=N
         unit = by_outlet.get(canonical(row[c["Outlet Name"]]))
         if not unit:
             continue
-        transaction_date(row[c["Return Date"]], returns[4])
+        return_day = transaction_date(row[c["Return Date"]], returns[4])
         amount = number(row[c["Return value(WOT)"]], "3126 Return Value(WOT)")
         if amount < 0:
             raise ValueError("3126 contains a negative return value. Review the source sign convention.")
@@ -163,6 +165,8 @@ def reconcile(sales_path, returns, wastage, master, first, last, *, vow_phones=N
             flags[unit]["return_lines_without_original_bill"] += 1
         is_vow = original or (sold_day, sold_bill) in violations[unit]
         totals[unit]["vow_returns_wot" if is_vow else "returns_wot"] += amount
+        if not is_vow:
+            daily[return_day, unit][1] += amount
 
     if include_costs:
         c = columns(master, ("Item Code", "KOM"))
@@ -207,10 +211,13 @@ def reconcile(sales_path, returns, wastage, master, first, last, *, vow_phones=N
         if vow_phones is not None:
             summary[unit]["vow_violation_bills"] = len(violations[unit])
         summary[unit]["review"] = dict(flags[unit])
-    return {"from": first.isoformat(), "to": last.isoformat(), "units": summary}
+    return {"from": first.isoformat(), "to": last.isoformat(), "units": summary,
+            "daily": [[str(day), unit, format(sold, "f"), format(returned, "f")]
+                      for (day, unit), (sold, returned) in sorted(daily.items())]}
 
 
 def write_summary(root: Path, summary):
     path = root / "GoFrugal_finance_summary.json"
     path.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return path
+
