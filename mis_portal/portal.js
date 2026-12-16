@@ -344,7 +344,7 @@ const monthNames = "january february march april may june july august september 
 const weekdays = "sunday monday tuesday wednesday thursday friday saturday".split(" ");
 
 function questionText(value) {
-  return value.toLowerCase().replace(/[’']s\b/g, " ").replace(/[’']/g, "").replace(/[^\p{L}\d\s-]/gu, " ").replace(/\s+/g, " ").trim();
+  return value.toLowerCase().replace(/[’']s\b/g, " ").replace(/[’']/g, "").replace(/[^\p{L}\d\s/-]/gu, " ").replace(/\s+/g, " ").trim();
 }
 
 function isoDay(year, month, day) {
@@ -362,7 +362,9 @@ function offsetDay(value, days) {
 function questionPeriod(query) {
   const today = new Intl.DateTimeFormat("en-CA", {timeZone: "Asia/Kolkata", year: "numeric",
     month: "2-digit", day: "2-digit"}).format(new Date());
-  const dates = [...query.matchAll(/\b(?:(\d{4})-(\d{2})-(\d{2})|(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]{3,9})(?:\s+(\d{4}))?)\b/g)]
+  const numeric = query.replace(/\b(\d{1,2})[/-](\d{1,2})[/-](\d{4})\b/g,
+    (_, day, month, year) => [year, month.padStart(2, "0"), day.padStart(2, "0")].join("-"));
+  const dates = [...numeric.matchAll(/\b(?:(\d{4})-(\d{2})-(\d{2})|(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]{3,9})(?:\s+(\d{4}))?)\b/g)]
     .flatMap(([, year, month, day, namedDay, namedMonth, namedYear]) => {
       if (year) return [isoDay(year, month, day)];
       const index = monthNames.findIndex(name => name === namedMonth || name.slice(0, 3) === namedMonth);
@@ -523,7 +525,8 @@ function ask(raw) {
     || /^(?:(?:for|on|last|this|yesterday|today|the day|\d)\b)/.test(query);
   const followUp = Boolean(previousQuestion && (/^(?:and|what about|how about|same|instead|now|only|just)\b/.test(query)
     || (!explicitIntent && filterFollowUp)));
-  let intent = explicitIntent || (followUp ? previousQuestion.intent : "");
+  let intent = explicitIntent || (followUp ? previousQuestion.intent : "")
+    || (filterFollowUp && parsedPeriod ? byId("metric").value : "");
   if (!intent && named.length) intent = "doctor";
   if (!intent) return notice("What would you like to check?",
     "Ask about unit sales, product COGS, services, doctor ABV, Runo or No Show. You can include a branch and period, then say “And Coimbatore?”");
