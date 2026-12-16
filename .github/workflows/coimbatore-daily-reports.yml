@@ -68,7 +68,7 @@ jobs:
         run: python cloud_delivery_policy.py python coimbatore_daily_reports.py prepare
       - name: Keep the validated images in the private run
         if: steps.check.outputs.prepare == 'true'
-        uses: actions/upload-artifact@ea165f8d65e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: coimbatore-daily-images-${{ steps.check.outputs.day }}
           path: ${{ runner.temp }}/coimbatore-reports/*.png
