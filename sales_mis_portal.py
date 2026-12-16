@@ -42,6 +42,7 @@ def aggregate(indexes, first, last, covered, finance=None):
     doctors = defaultdict(lambda: [Decimal(0), 0])
     services = defaultdict(lambda: [Decimal(0), Decimal(0)])
     categories = defaultdict(Decimal)
+    vet_finance = defaultdict(lambda: [Decimal(0), Decimal(0)])
     first_key, last_key = first.isoformat(), last.isoformat()
     invoices = defaultdict(set)
     grooming = {}
@@ -60,7 +61,10 @@ def aggregate(indexes, first, last, covered, finance=None):
             invoices[day, unit, invoice, vow].add(service)
             if vow:
                 continue
-            revenue = decimal(sold) - decimal(returned)
+            gross, returns = decimal(sold), decimal(returned)
+            vet_finance[day, unit][0] += gross
+            vet_finance[day, unit][1] += returns
+            revenue = gross - returns
             categories[day, unit, category or "Unclassified"] += revenue
             if service:
                 row = services[day, unit, service]
@@ -86,6 +90,7 @@ def aggregate(indexes, first, last, covered, finance=None):
         "services": [[*key, str(amount), str(qty)] for key, (amount, qty) in sorted(services.items())],
         "categories": [[*key, str(amount)] for key, amount in sorted(categories.items())],
         "finance": finance,
+        "vet_finance": [[*key, str(sold), str(returned)] for key, (sold, returned) in sorted(vet_finance.items())],
         "grooming": [[day, unit, rows] for (day, unit), rows in sorted(grooming.items())],
         "vow_reviews": [[day, unit, vaccine, unexpected, sorted(names)]
                         for (day, unit), (vaccine, unexpected, names) in sorted(reviews.items())],
@@ -131,7 +136,17 @@ def verified_snapshot(root, first, last, *, include_costs=False):
         )
     data = aggregate(indexes, first, last, set(days(first, last)), finance)
     madurai = finance["units"]["Madurai"]
-    adjustment = sum((decimal(row["revenue"]) for row in records if row.get("manual_adjustment")), Decimal(0))
+    adjustments = defaultdict(Decimal)
+    for row in records:
+        if row.get("manual_adjustment") and first <= row["date"] <= last:
+            adjustments[row["date"].isoformat()] += decimal(row["revenue"])
+    adjustment = sum(adjustments.values(), Decimal(0))
+    if adjustments and "daily" in finance:
+        daily = {(day, unit): [decimal(sold), decimal(returned)]
+                 for day, unit, sold, returned in finance["daily"]}
+        for day, amount in adjustments.items():
+            daily.setdefault((day, "Madurai"), [Decimal(0), Decimal(0)])[0] += amount
+        finance["daily"] = [[*key, str(sold), str(returned)] for key, (sold, returned) in sorted(daily.items())]
     for field in ("sales_before_gst", "net_retail_before_gst"):
         madurai[field] = str(decimal(madurai[field]) + adjustment)
 
@@ -202,4 +217,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 
