@@ -1,0 +1,98 @@
+name: Priority report Cron-job backup
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Run the backup or verify target workflows without dispatching
+        type: choice
+        options: [deliver, verify]
+        default: deliver
+      source_run:
+        description: Reserved for compatibility with the existing Cron-job request
+        type: string
+        default: ''
+
+permissions:
+  actions: write
+
+jobs:
+  backup:
+    if: github.ref == 'refs/heads/main' && github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Route the independent trigger to the existing report workflows
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          OPERATION: ${{ inputs.operation }}
+        run: |
+          python3 - <<'PY'
+          from datetime import datetime, time
+          import json
+          import os
+          import subprocess
+          from zoneinfo import ZoneInfo
+
+          prep = "cloud-image-test.yml"
+          deliveries = (
+              "daily-review-whatsapp.yml",
+              "green-api-daily-sales.yml",
+              "coimbatore-daily-reports.yml",
+          )
+
+          def routes(local_time):
+              if local_time < time(3):
+                  return ()
+              if local_time < time(7, 44):
+                  return (prep,)
+              if local_time < time(8, 40):
+                  return (deliveries[0],)
+              if local_time < time(9, 25):
+                  return deliveries
+              return (prep, *deliveries)
+
+          assert routes(time(6, 42)) == (prep,)
+          assert routes(time(8, 42)) == deliveries
+          assert routes(time(9, 42)) == (prep, *deliveries)
+          repo = os.environ["GH_REPO"]
+          endpoint = f"repos/{repo}/actions"
+          verify = os.environ["OPERATION"] == "verify"
+          zone = ZoneInfo("Asia/Kolkata")
+          now = datetime.now(zone)
+          if verify:
+              targets = (prep, *deliveries)
+          else:
+              metadata = subprocess.check_output([
+                  "gh", "api", f"{endpoint}/runs/{os.environ['GITHUB_RUN_ID']}", "--jq", ".created_at"
+              ], text=True)
+              created = datetime.fromisoformat(metadata.strip().replace("Z", "+00:00")).astimezone(zone)
+              if created.date() != now.date():
+                  raise SystemExit("Backup arrived on a different IST date. No reports were triggered.")
+              targets = routes(now.time())
+
+          failures = []
+          for workflow in targets:
+              target = f"{endpoint}/workflows/{workflow}"
+              if verify:
+                  result = subprocess.run(["gh", "api", target, "--jq", ".state"],
+                                          capture_output=True, text=True, timeout=30, check=False)
+                  ok = result.returncode == 0 and result.stdout.strip() == "active"
+              else:
+                  options = {"skip_ready": "true"} if workflow == prep else {}
+                  # Each target enforces report readiness, its send time, and duplicate claims.
+                  result = subprocess.run(
+                      ["gh", "api", "--method", "POST", f"{target}/dispatches", "--input", "-"],
+                      input=json.dumps({"ref": "main", "inputs": options}),
+                      capture_output=True, text=True, timeout=30, check=False,
+                  )
+                  ok = result.returncode == 0
+              print(f"{workflow}: {'active' if verify else 'dispatch accepted'}" if ok else f"{workflow}: failed", flush=True)
+              if not ok:
+                  failures.append(workflow)
+          if failures:
+              raise SystemExit("One or more priority workflow requests failed.")
+          if verify:
+              print("Verified all target workflows without dispatching or sending.", flush=True)
+          PY
