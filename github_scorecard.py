@@ -6,7 +6,7 @@ import json
 import os
 from urllib.parse import urlsplit
 from urllib.request import Request, build_opener, HTTPRedirectHandler
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
 from zoneinfo import ZoneInfo
 
 from PIL import Image
@@ -56,7 +56,7 @@ def token_from_keychain():
     return read()
 
 
-def latest_run(runs, today):
+def same_day_runs(runs, today):
     matches = []
     for run in runs:
         if (run.get('conclusion') != 'success' or run.get('head_branch') not in ('main', 'refs/heads/main')
@@ -66,7 +66,11 @@ def latest_run(runs, today):
         created = datetime.fromisoformat(run['created_at'].replace('Z', '+00:00'))
         if created.astimezone(IST).date() == today:
             matches.append(run)
-    return max(matches, key=lambda r: r['id']) if matches else None
+    return sorted(matches, key=lambda r: r['id'], reverse=True)
+
+
+def latest_run(runs, today):
+    return next(iter(same_day_runs(runs, today)), None)
 
 
 def validate_bundle(payload, report_day, *, review=False):
@@ -106,22 +110,31 @@ def download(today, token, *, review=False):
         if candidate.get('workflow_id') != WORKFLOW_ID:
             raise ValueError('The selected run is not a scorecard preparation workflow.')
         run = latest_run([candidate], today)
+        eligible = [run] if run is not None else []
     else:
         runs = request('/actions/workflows/' + WORKFLOW + '/runs?status=success&per_page=50', token)['workflow_runs']
-        run = latest_run(runs, today)
-    if run is None:
-        return None
-    artifacts = request('/actions/runs/' + str(run['id']) + '/artifacts', token)['artifacts']
+        eligible = same_day_runs(runs, today)
     artifact_name = REVIEW_ARTIFACT if review else SALES_ARTIFACT
-    artifacts = [a for a in artifacts if a.get('name') == artifact_name and not a.get('expired')]
-    if not artifacts:
-        return None
-    # A re-run can leave the previous attempt's diagnostic artifact alongside the
-    # new scorecard. Use the newest artifact from this successful run and still
-    # require the exact report date, manifest and image checksum below.
-    artifact = max(artifacts, key=lambda a: (a['created_at'], a['id']))
-    if artifact['size_in_bytes'] > MAX_BYTES:
-        raise ValueError('Cloud artifact is too large.')
-    payload = request('/actions/artifacts/' + str(artifact['id']) + '/zip', token, binary=True)
-    image, data = validate_bundle(payload, today - timedelta(days=1), review=review)
-    return image, data, {'github_run_id': run['id'], 'github_artifact_id': artifact['id']}
+    last_error = None
+    for run in eligible:
+        artifacts = request('/actions/runs/' + str(run['id']) + '/artifacts', token)['artifacts']
+        artifacts = [a for a in artifacts if a.get('name') == artifact_name and not a.get('expired')]
+        if not artifacts:
+            continue
+        # Keep the newest artifact from each run. Older same-day runs can have
+        # the report that a later successful run did not publish correctly.
+        artifact = max(artifacts, key=lambda a: (a['created_at'], a['id']))
+        try:
+            if artifact['size_in_bytes'] > MAX_BYTES:
+                raise ValueError('Cloud artifact is too large.')
+            payload = request('/actions/artifacts/' + str(artifact['id']) + '/zip', token, binary=True)
+            image, data = validate_bundle(payload, today - timedelta(days=1), review=review)
+        except (ValueError, KeyError, OSError, BadZipFile) as error:
+            if source:
+                raise
+            last_error = error
+            continue
+        return image, data, {'github_run_id': run['id'], 'github_artifact_id': artifact['id']}
+    if last_error is not None:
+        raise last_error
+    return None
