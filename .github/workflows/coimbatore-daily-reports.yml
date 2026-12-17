@@ -3,7 +3,7 @@ name: Coimbatore Daily Sales and Review WhatsApp
 on:
   schedule:
     - cron: '35 2 * * *' # 08:05 IST preparation for the 09:05 send.
-    - cron: '0 4 * * *' # 09:30 IST fallback when either image has no attempt.
+    - cron: '3 4 * * *' # 09:33 IST fallback, away from the top of the UTC hour.
   workflow_dispatch:
     inputs:
       operation:
@@ -23,7 +23,7 @@ jobs:
   reports:
     if: github.ref == 'refs/heads/main' && github.event.repository.private
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -55,6 +55,7 @@ jobs:
               print(f"review_only={str(needed == ['review'] and not verify).lower()}", file=output)
           PY
       - name: Prepare and validate the two Coimbatore images
+        timeout-minutes: 25
         if: steps.check.outputs.prepare == 'true'
         env:
           COIMBATORE_DELIVERY_DAY: ${{ steps.check.outputs.day }}
@@ -86,3 +87,4 @@ jobs:
           GREEN_API_TOKEN: ${{ secrets.GREEN_API_TOKEN }}
           GREEN_API_RUNO_COIMBATORE_NUMBER: ${{ secrets.GREEN_API_RUNO_COIMBATORE_NUMBER }}
         run: python cloud_delivery_policy.py python coimbatore_daily_reports.py "$OPERATION"
+
