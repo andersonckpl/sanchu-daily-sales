@@ -48,13 +48,11 @@ jobs:
               if local_time < time(7, 44):
                   return (prep,)
               if local_time < time(8, 40):
-                  return (deliveries[0],)
-              if local_time < time(9, 25):
-                  return deliveries
+                  return (prep, deliveries[0])
               return (prep, *deliveries)
 
           assert routes(time(6, 42)) == (prep,)
-          assert routes(time(8, 42)) == deliveries
+          assert routes(time(8, 42)) == (prep, *deliveries)
           assert routes(time(9, 42)) == (prep, *deliveries)
           repo = os.environ["GH_REPO"]
           endpoint = f"repos/{repo}/actions"
@@ -66,7 +64,7 @@ jobs:
           else:
               metadata = subprocess.check_output([
                   "gh", "api", f"{endpoint}/runs/{os.environ['GITHUB_RUN_ID']}", "--jq", ".created_at"
-              ], text=True)
+              ], text=True, timeout=30)
               created = datetime.fromisoformat(metadata.strip().replace("Z", "+00:00")).astimezone(zone)
               if created.date() != now.date():
                   raise SystemExit("Backup arrived on a different IST date. No reports were triggered.")
@@ -75,19 +73,22 @@ jobs:
           failures = []
           for workflow in targets:
               target = f"{endpoint}/workflows/{workflow}"
-              if verify:
-                  result = subprocess.run(["gh", "api", target, "--jq", ".state"],
-                                          capture_output=True, text=True, timeout=30, check=False)
-                  ok = result.returncode == 0 and result.stdout.strip() == "active"
-              else:
-                  options = {"skip_ready": "true"} if workflow == prep else {}
-                  # Each target enforces report readiness, its send time, and duplicate claims.
-                  result = subprocess.run(
-                      ["gh", "api", "--method", "POST", f"{target}/dispatches", "--input", "-"],
-                      input=json.dumps({"ref": "main", "inputs": options}),
-                      capture_output=True, text=True, timeout=30, check=False,
-                  )
-                  ok = result.returncode == 0
+              try:
+                  if verify:
+                      result = subprocess.run(["gh", "api", target, "--jq", ".state"],
+                                              capture_output=True, text=True, timeout=30, check=False)
+                      ok = result.returncode == 0 and result.stdout.strip() == "active"
+                  else:
+                      options = {"skip_ready": True} if workflow == prep else {}
+                      # Each target enforces report readiness, its send time, and duplicate claims.
+                      result = subprocess.run(
+                          ["gh", "api", "--method", "POST", f"{target}/dispatches", "--input", "-"],
+                          input=json.dumps({"ref": "main", "inputs": options}),
+                          capture_output=True, text=True, timeout=30, check=False,
+                      )
+                      ok = result.returncode == 0
+              except (OSError, subprocess.TimeoutExpired):
+                  ok = False
               print(f"{workflow}: {'active' if verify else 'dispatch accepted'}" if ok else f"{workflow}: failed", flush=True)
               if not ok:
                   failures.append(workflow)
