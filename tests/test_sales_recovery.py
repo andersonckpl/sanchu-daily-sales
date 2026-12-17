@@ -119,6 +119,24 @@ class ScorecardRetryTests(unittest.TestCase):
         self.assertEqual(image, expected)
         self.assertEqual(provenance, {"github_run_id": 15, "github_artifact_id": 101})
 
+    def test_newest_run_without_an_image_falls_back_to_earlier_same_day_run(self):
+        payload, expected = self.bundle()
+        request = self.request(payload)
+
+        def with_empty_backup(path, token, binary=False):
+            if '/workflows/' in path:
+                result = request(path, token, binary)
+                result["workflow_runs"].append(dict(result["workflow_runs"][-1], id=17))
+                return result
+            if path == "/actions/runs/17/artifacts":
+                return {"artifacts": []}
+            return request(path, token, binary)
+
+        with patch.object(scorecard, "request", side_effect=with_empty_backup):
+            image, _, provenance = scorecard.download(self.today, "local-test")
+        self.assertEqual(image, expected)
+        self.assertEqual(provenance["github_run_id"], 15)
+
     def test_explicit_source_run_still_uses_validated_bundle(self):
         payload, expected = self.bundle()
         with patch.dict(os.environ, {"SCORECARD_SOURCE_RUN": "15"}), \
@@ -134,5 +152,51 @@ class ScorecardRetryTests(unittest.TestCase):
                 scorecard.download(self.today, "local-test")
 
 
+class GreenAPIRecoveryTests(unittest.TestCase):
+    def test_health_check_retries_transient_failures_and_upload_does_not(self):
+        import green_api_daily_sales as green
+
+        bad = Mock(returncode=22, stdout=b"\n503")
+        good = Mock(returncode=0, stdout=b'{"stateInstance":"authorized"}\n200')
+        with patch.object(green.subprocess, "run", side_effect=(bad, good)) as curl, patch.object(green, "sleep"):
+            self.assertEqual(green.green_request("https://example.invalid/getStateInstance/key")["stateInstance"], "authorized")
+            self.assertEqual(curl.call_count, 2)
+        with patch.object(green.subprocess, "run", return_value=bad) as curl:
+            with self.assertRaisesRegex(green.DeliveryHold, "HTTP 503"):
+                green.green_request("https://example.invalid/upload/key", ["--form", "file=sample"])
+            curl.assert_called_once()
+
+
+    def test_failed_coimbatore_sales_upload_does_not_block_review(self):
+        from datetime import datetime
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        import coimbatore_daily_reports as reports
+        from cloud_delivery_policy import IST
+        from green_api_daily_sales import DeliveryHold
+
+        today = datetime(2026, 12, 17, 11, tzinfo=IST)
+        report_day = date(2026, 12, 16)
+        with TemporaryDirectory() as tmp, patch.object(reports, "india_now", return_value=today), \
+             patch.object(reports, "outstanding", return_value=["sales", "review"]), \
+             patch.object(reports, "wait_for_send"), \
+             patch("green_api_daily_sales.setting", side_effect=lambda name, pattern: name), \
+             patch("green_api_daily_sales.endpoint", return_value="https://example.invalid"), \
+             patch("green_api_daily_sales.create_tag", return_value=True) as claim, \
+             patch("green_api_daily_sales.green_request", side_effect=[
+                 {"stateInstance": "authorized"}, DeliveryHold("uncertain upload"), {"idMessage": "review"}
+             ]) as api:
+            folder = Path(tmp)
+            for name in ("sales", "review"):
+                Image.new("RGB", (1, 1)).save(reports.image_path(folder, name, report_day))
+            with self.assertRaisesRegex(ValueError, "need review: sales"):
+                reports.send_reports(folder, today.date())
+            self.assertEqual(api.call_count, 3)
+            self.assertEqual([call.args[2] for call in claim.call_args_list],
+                             [reports.attempt_tag(name, report_day) for name in ("sales", "review")])
+
+
 if __name__ == "__main__":
     unittest.main()
+

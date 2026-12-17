@@ -111,36 +111,52 @@ def send_reports(folder, delivery_day, *, check_only=False):
         raise ValueError("Green API instance is not authorized.")
     if not check_only:
         wait_for_send(delivery_day, SEND_TIME)
-    missing = False
+    failures = []
     for report in reports:
         path = image_path(folder, report, day)
         if not path.is_file():
             print(f"Coimbatore {report} image is unavailable.", flush=True)
-            missing = True
+            failures.append(report)
             continue
-        with Image.open(path) as image:
-            if image.format != "PNG":
-                raise ValueError("Expected a verified PNG.")
-            image.verify()
+        try:
+            with Image.open(path) as image:
+                if image.format != "PNG":
+                    raise ValueError("Expected a verified PNG.")
+                image.verify()
+        except (ValueError, OSError):
+            print(f"Coimbatore {report} image did not pass validation.", flush=True)
+            failures.append(report)
+            continue
         if check_only:
             print(f"Verified Coimbatore {report} PNG and configured Runo chat.")
             continue
         if india_now().date() != delivery_day:
             raise ValueError("The IST delivery date has changed.")
-        if not create_tag(token, commit, attempt_tag(report, day)):
+        try:
+            claimed = create_tag(token, commit, attempt_tag(report, day))
+        except Exception:
+            print(f"Could not record the Coimbatore {report} delivery attempt.", flush=True)
+            failures.append(report)
+            continue
+        if not claimed:
             print(f"Coimbatore {report} delivery attempt is already recorded.")
             continue
         if india_now().date() != delivery_day:
             raise ValueError("The IST delivery date has changed.")
-        result = green_request(
-            f"{media}/waInstance{instance}/sendFileByUpload/{credential}",
-            ["--form-string", f"chatId={number}@c.us", "--form", f"file=@{path};type=image/png"],
-        )
-        if not result.get("idMessage"):
-            raise ValueError(f"Green API acceptance is unconfirmed for Coimbatore {report}.")
+        try:
+            result = green_request(
+                f"{media}/waInstance{instance}/sendFileByUpload/{credential}",
+                ["--form-string", f"chatId={number}@c.us", "--form", f"file=@{path};type=image/png"],
+            )
+            if not result.get("idMessage"):
+                raise ValueError("Green API acceptance is unconfirmed.")
+        except Exception:
+            print(f"Green API acceptance is unconfirmed for Coimbatore {report}; its claim was retained.", flush=True)
+            failures.append(report)
+            continue
         print(f"Green API accepted Coimbatore {report} for {day} in the configured Runo chat.", flush=True)
-    if missing:
-        raise ValueError("One or more Coimbatore reports could not be prepared.")
+    if failures:
+        raise ValueError("Coimbatore report(s) need review: " + ", ".join(failures))
 
 
 def main():
@@ -165,4 +181,5 @@ if __name__ == "__main__":
     except Exception as error:
         print(f"Coimbatore reports stopped ({type(error).__name__}).", flush=True)
         raise SystemExit(1) from None
+
 

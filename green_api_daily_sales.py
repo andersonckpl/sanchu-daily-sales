@@ -50,17 +50,32 @@ def endpoint(name):
 
 
 def green_request(url, fields=(), timeout=60):
-    result = subprocess.run(
-        ['curl', '--disable', '--silent', '--fail', '--connect-timeout', '15',
-         '--max-time', str(timeout), '--proto', '=https', *fields, '--url', url],
-        capture_output=True, check=False,
-    )
-    if result.returncode:
-        raise DeliveryHold('Green API request failed.')
-    data = json.loads(result.stdout)
-    if not isinstance(data, dict):
-        raise DeliveryHold('Unexpected Green API response.')
-    return data
+    # Only the read-only instance check is retried. A timed-out upload could have
+    # reached the provider, so its caller retains the claim and sends it once.
+    health_check = not fields and '/getStateInstance/' in url
+    for attempt in range(3 if health_check else 1):
+        result = subprocess.run(
+            ['curl', '--disable', '--silent', '--fail', '--connect-timeout', '15',
+             '--max-time', str(min(timeout, 12) if health_check else timeout),
+             '--proto', '=https', '--write-out', '\n%{http_code}', *fields, '--url', url],
+            capture_output=True, check=False,
+        )
+        body, _, status = result.stdout.rpartition(b'\n')
+        if not result.returncode:
+            data = json.loads(body)
+            if not isinstance(data, dict):
+                raise DeliveryHold('Unexpected Green API response.')
+            return data
+        http = status.decode('ascii', errors='replace')
+        http = http if re.fullmatch(r'[1-5][0-9]{2}', http) else 'unavailable'
+        transient = (http in {'408', '425', '429', '500', '502', '503', '504'}
+                     or result.returncode in {6, 7, 28, 35, 52, 55, 56})
+        operation = 'instance check' if health_check else 'request'
+        reason = f'Green API {operation} failed (HTTP {http}, curl exit {result.returncode}).'
+        if not health_check or not transient or attempt == 2:
+            raise DeliveryHold(reason)
+        print(reason + ' Retrying the read-only check.', flush=True)
+        sleep(5 * (attempt + 1))
 
 
 def recipients():
@@ -248,3 +263,4 @@ if __name__ == '__main__':
         # Never print the URL, command line, response body or credential-bearing exception.
         print('Delivery stopped (' + type(error).__name__ + '). Check the workflow and WhatsApp before any manual action.')
         raise SystemExit(1) from None
+

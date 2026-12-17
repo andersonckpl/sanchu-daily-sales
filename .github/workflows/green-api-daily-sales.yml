@@ -4,6 +4,7 @@ on:
   schedule:
     - cron: '13 3 * * *' # 08:43 IST: get a runner and load the validated image.
     - cron: '34 3 * * *' # 09:04 IST: backup if the first run could not send.
+    - cron: '54 3 * * *' # 09:24 IST late fallback.
   workflow_dispatch:
     inputs:
       source_run:
@@ -109,3 +110,4 @@ jobs:
           _, _, provenance = bundle
           print(f"Ready: report for {today - timedelta(days=1)} from Actions run {provenance['github_run_id']}.")
           PY
+

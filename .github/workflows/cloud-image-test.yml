@@ -1,15 +1,27 @@
 name: Daily cloud scorecard (no WhatsApp)
 
 on:
+  pull_request:
+    paths:
+      - '.github/workflows/cloud-image-test.yml'
+      - '.github/workflows/coimbatore-daily-reports.yml'
+      - '.github/workflows/daily-review-whatsapp.yml'
+      - '.github/workflows/green-api-daily-sales.yml'
+      - 'green_api_daily_sales.py'
+      - 'coimbatore_daily_reports.py'
+      - 'github_scorecard.py'
+      - 'tests/test_sales_recovery.py'
   workflow_dispatch:
   schedule:
-    - cron: '41 0 * * *' # 06:11 IST: leave time to build and validate the prior-day report.
+    - cron: '41 0 * * *' # 06:11 IST preparation.
+    - cron: '5 1 * * *' # 06:35 IST backup preparation.
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
-  group: cloud-sales-image-test
+  group: cloud-sales-image-test-${{ github.event_name == 'pull_request' && github.ref || 'production' }}
   cancel-in-progress: false
 
 jobs:
@@ -44,7 +56,7 @@ jobs:
           PY
   checks:
     needs: window
-    if: needs.window.outputs.active == 'true'
+    if: always() && (github.event_name == 'pull_request' || needs.window.outputs.active == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -60,7 +72,7 @@ jobs:
         run: python -m unittest discover -s tests -v
   image:
     needs: [window, checks]
-    if: needs.window.outputs.active == 'true'
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.window.outputs.active == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -92,9 +104,32 @@ jobs:
         run: python -m pip install --disable-pip-version-check -r requirements-cloud.txt
       - name: Check business safeguards and encrypted configuration
         run: python -m unittest discover -s tests -v
+      - name: Check whether both dated images are already ready
+        id: existing
+        if: github.event_name == 'schedule' && github.event.schedule == '5 1 * * *'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python - <<'PY'
+          import os
+          from cloud_delivery_policy import india_now
+          from github_scorecard import download
+          try:
+              today = india_now().date()
+              saved = all(download(today, os.environ["GH_TOKEN"], review=review) is not None
+                          for review in (False, True))
+          except (OSError, ValueError, KeyError):
+              saved = False
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print("ready=" + str(saved).lower(), file=output)
+          if saved:
+              print("Both current report images already passed validation.")
+          PY
       - name: Install Chrome
+        if: steps.existing.outputs.ready != 'true'
         run: python -m playwright install --with-deps chrome
       - name: Download fresh sources and build validated image
+        if: steps.existing.outputs.ready != 'true'
         env:
           SANCHU_CLOUD_DOWNLOAD_TEST: '1'
           SANCHU_CLOUD_PILOT_VERIFIED: ${{ needs.window.outputs.pilot_delivered }}
@@ -109,7 +144,7 @@ jobs:
         if: always()
         run: python cloud_delivery_policy.py
       - name: Retain image and small validation summary for one day
-        if: always() && steps.publish_window.outcome == 'success'
+        if: always() && steps.existing.outputs.ready != 'true' && steps.publish_window.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: cloud-sales-scorecard
@@ -119,6 +154,7 @@ jobs:
           retention-days: 1
           if-no-files-found: ignore
       - name: Retain the Daily Review scorecard for WhatsApp delivery
+        if: steps.existing.outputs.ready != 'true'
         continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -126,3 +162,4 @@ jobs:
           path: cloud-review-output/
           retention-days: 1
           if-no-files-found: warn
+
