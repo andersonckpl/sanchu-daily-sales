@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/cloud-image-test.yml'
+      - '.github/workflows/priority-report-backup.yml'
       - '.github/workflows/coimbatore-daily-reports.yml'
       - '.github/workflows/daily-review-whatsapp.yml'
       - '.github/workflows/green-api-daily-sales.yml'
@@ -12,6 +13,11 @@ on:
       - 'github_scorecard.py'
       - 'tests/test_sales_recovery.py'
   workflow_dispatch:
+    inputs:
+      skip_ready:
+        description: Skip the build when both same-day images already validate
+        type: boolean
+        default: false
   schedule:
     - cron: '41 0 * * *' # 06:11 IST preparation.
     - cron: '5 1 * * *' # 06:35 IST backup preparation.
@@ -106,7 +112,7 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: Check whether both dated images are already ready
         id: existing
-        if: github.event_name == 'schedule' && github.event.schedule == '5 1 * * *'
+        if: inputs.skip_ready || github.event.schedule == '5 1 * * *'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
