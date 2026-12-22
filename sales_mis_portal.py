@@ -338,6 +338,18 @@ def attach_close(current, token):
     return current
 
 
+def refresh_with_retry(first, last, costs, *, retry=True):
+    from time import sleep
+    try:
+        return rebuild(first, last, costs)
+    except Exception as exc:
+        # Playwright has a separate TimeoutError class. Do not retry verification failures.
+        if not retry or type(exc).__name__ != "TimeoutError":
+            raise
+    sleep(60)
+    return rebuild(first, last, costs)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
@@ -358,7 +370,7 @@ def main():
     with open(os.devnull, "w") as quiet:
         try:
             with redirect_stdout(quiet):
-                data = rebuild(first, last, args.finance)
+                data = refresh_with_retry(first, last, args.finance, retry=not args.fiscal_close)
         except Exception as exc:
             raise SystemExit(f"Portal verification stopped ({type(exc).__name__}).") from None
     token = os.environ.get("PORTAL_ACTIONS_TOKEN")

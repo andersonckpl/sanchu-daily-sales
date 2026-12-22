@@ -233,3 +233,17 @@ class HostedFeedTests(TestCase):
                                ("Saloon","Bath"),("Boarding","IP boarding"),("Vaccination","")]]
         records = traffic([{"service_lines":lines}],"2026-12-02","2026-12-02")["okr_events"]
         self.assertEqual([r[3:] for r in records], [["18",1],["9",1],["0",0],["0",1],["0",1]])
+
+
+class PortalSourceRetryTests(TestCase):
+    def test_timeout_restarts_once_without_retrying_bad_data(self):
+        from sales_mis_portal import refresh_with_retry
+        args = date(2026,12,1),date(2026,12,21),True
+        with patch("time.sleep") as pause, patch("sales_mis_portal.rebuild", side_effect=[TimeoutError(), "ok"]) as run:
+            self.assertEqual(refresh_with_retry(*args), "ok")
+            pause.assert_called_once_with(60)
+            self.assertEqual(run.call_count, 2)
+        with patch("sales_mis_portal.rebuild", side_effect=ValueError()) as run:
+            with self.assertRaises(ValueError):
+                refresh_with_retry(*args)
+            run.assert_called_once_with(*args)
