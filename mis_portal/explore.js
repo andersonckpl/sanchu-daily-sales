@@ -62,7 +62,8 @@
   function period(preset) {
     const prev = offsetDay(startMonth, -1);
     const yesterday = questionPeriod("yesterday").from;
-    const dates = {all:[first,last], latest:[last,last], yesterday:[yesterday,yesterday],
+    const fiscalStart=(Number(last.slice(0,4))-(last.slice(5,7)<"04"?1:0))+"-04-01";
+    const dates = {fy:[fiscalStart,last],all:[first,last], latest:[last,last], yesterday:[yesterday,yesterday],
       mtd:[startMonth,last], week:[offsetDay(last,-6),last], month:[prev.slice(0,7)+"-01",prev]};
     const [from,to] = dates[preset] || [state.from,state.to];
     return {preset,from,to};
@@ -477,6 +478,7 @@
     byId("freshness").textContent="Data through "+dayLabel(last);
     byId("sites").replaceChildren(...[...data.units,"Both"].map(site=>button(site,()=>update({site}),site===s.site)));
     byId("sections").replaceChildren(...Object.keys(sections).filter(k=>!["Grooming","Everyone"].includes(k)).map(section=>button(section,()=>update({section}),s.section===section || (section==="ABV" && ["Grooming","Everyone"].includes(s.section)))),button("More",()=>advanced()));
+    byId("period").querySelector('[value="fy"]').disabled=period("fy").from<first;
     byId("period").value=s.preset;
     byId("fromDate").value=s.from;
     byId("toDate").value=s.to;
@@ -561,7 +563,9 @@
     else if (sites.length) patch.site=sites[0];
     else if (plan?.unit) patch.site=plan.unit==="both"?"Both":plan.unit;
     const comparing=/\b(vs|versus|compare|against|comparison|growth)\b/.test(q);
-    const dates=questionPeriod(q);
+    const fiscal=/\b(fytd|ytd|fy to date|financial year to date)\b/.test(q);
+    if(fiscal) Object.assign(patch,period("fy"));
+    const dates=fiscal ? null : questionPeriod(q);
     if (dates?.error) return warn(dates.error);
     if (dates?.dates?.length===4) {
       Object.assign(patch,{from:dates.from,to:dates.to,preset:"custom",compare:"Custom",baseFrom:dates.dates[2],baseTo:dates.dates[3]});
@@ -571,7 +575,7 @@
     } else if (dates?.from) Object.assign(patch,{from:dates.from,to:dates.to,preset:"custom"});
     else if (dates?.scope==="all") Object.assign(patch,period("all"));
     else if (/latest day/.test(q)) Object.assign(patch,period("latest"));
-    else if (plan?.from && plan?.to) Object.assign(patch,{from:plan.from,to:plan.to,preset:"custom"});
+    else if (!fiscal && plan?.from && plan?.to) Object.assign(patch,{from:plan.from,to:plan.to,preset:"custom"});
     const intent=plan?.intent || questionIntent(q);
     if (["returns","cogs","finance","no-show","lab","delivery","forecast"].includes(intent) || (["sales","review"].includes(intent) && /image|scorecard|report|daily review|unassigned/.test(q))) {
       update(patch);

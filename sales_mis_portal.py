@@ -292,6 +292,47 @@ def rebuild(first, last, costs):
     return combine_snapshots(batches())
 
 
+def attach_close(current, token):
+    """Read only the matching scheduled close produced on private main."""
+    from io import BytesIO
+    from zipfile import ZipFile
+    from github_scorecard import request
+
+    first = date.fromisoformat(current["window"][0])
+    if first.day != 1 or first.month == 4:
+        return current
+    expected = list(map(str, close_range(first)))
+    name = "Sales-MIS-Fiscal-Close"
+    artifacts = request(f"/actions/artifacts?name={name}&per_page=12", token)["artifacts"]
+    for item in artifacts:
+        if item["name"] != name or item["expired"]:
+            continue
+        ref = item["workflow_run"]
+        if ref["head_branch"] != "main" or ref["head_repository_id"] != ref["repository_id"]:
+            continue
+        run = request(f"/actions/runs/{ref['id']}", token)
+        if (run["event"] != "schedule" or run["conclusion"] != "success"
+                or run["path"].split("@")[0] != ".github/workflows/sales-mis-portal.yml"
+                or datetime.fromisoformat(run["created_at"]).astimezone(IST).date() != first):
+            continue
+        archive = request(f"/actions/artifacts/{item['id']}/zip", token, binary=True)
+        with ZipFile(BytesIO(archive)) as z:
+            entry = z.getinfo("Sales-MIS-Portal.html")
+            if entry.file_size > 150_000_000:
+                raise ValueError("Close exceeds portal size limit")
+            raw = z.read(entry).split(b'id="portal-data">', 1)[1].split(b'</script>', 1)[0]
+        history = json.loads(raw)
+        if history["window"] != expected or history["units"] != current["units"]:
+            raise ValueError("Unexpected fiscal close")
+        history.pop("reports", None)
+        combined = combine_snapshots([history, current])
+        # Keep the advanced finance card on MTD. Daily sales and costs span the FY.
+        combined["finance"]["units"] = current["finance"]["units"]
+        combined["finance"]["summary_from"] = str(first)
+        return combined
+    return current
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
@@ -319,6 +360,11 @@ def main():
     if token:
         from sales_mis_portal_reports import collect_reports
 
+        if not args.fiscal_close and not args.start and not args.end and args.finance:
+            try:
+                data = attach_close(data, token)
+            except Exception as exc:
+                print(f"Prior close unavailable ({type(exc).__name__}). Keeping verified MTD only.")
         data["reports"] = collect_reports(last, token)
     staged = args.output.with_suffix(".staging")
     render(data, staged)

@@ -162,13 +162,14 @@ const financeMetrics = [
 function renderFinance(filter) {
   const finance = data.finance;
   if (!finance) return notice("Sales and COGS", "This portal export has no verified GoFrugal finance snapshot.");
-  if (filter.start !== finance.from || filter.end !== finance.to) {
-    return notice("Sales and COGS", "The verified GoFrugal totals cover " + periodLabel(finance.from, finance.to) + ". Select that exact period.");
+  const summaryFrom = finance.summary_from || finance.from;
+  if (filter.start !== summaryFrom || filter.end !== finance.to) {
+    return notice("Sales and COGS", "The verified GoFrugal totals cover " + periodLabel(summaryFrom, finance.to) + ". Select that exact period.");
   }
   const units = filter.unit === "both" ? data.units : [filter.unit];
   const vetRevenue = unit => data.categories.reduce((total, [day, site, , amount]) =>
-    site === unit && day >= finance.from && day <= finance.to ? total + Number(amount) : total, 0);
-  heading(finance.includes_costs === false ? "Net sales" : "Sales and COGS", periodLabel(finance.from, finance.to));
+    site === unit && day >= summaryFrom && day <= finance.to ? total + Number(amount) : total, 0);
+  heading(finance.includes_costs === false ? "Net sales" : "Sales and COGS", periodLabel(summaryFrom, finance.to));
   const totals = [
     ["Total unit net sales before GST", ...units.map(unit =>
       money(vetRevenue(unit) + Number(finance.units[unit].net_retail_before_gst)))],
