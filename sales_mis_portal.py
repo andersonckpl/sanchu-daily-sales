@@ -134,6 +134,40 @@ def add_clinical_abv(data, unit, rows, retail, first, last, *, audit, returns, p
                 data["doctors"].append([stamp, unit, labels[doctor], str(net), pet_days])
 
 
+def retrieve(stage, operation, attempts=3):
+    import sys, traceback, time
+    for i in range(attempts):
+        print(f"{stage} attempt {i+1}", file=sys.stderr, flush=True)
+        try:
+            return operation()
+        except Exception as exc:
+            where=traceback.extract_tb(exc.__traceback__)[-1]
+            print(f"{stage} {type(exc).__name__} at {Path(where.filename).name} line {where.lineno}",file=sys.stderr,flush=True)
+            if i+1==attempts:
+                raise
+            time.sleep(20*(i+1))
+
+
+def shared_bills(root, first, last):
+    import daily_review_retail as retail
+    from coimbatore_sales_pilot import OUTLET
+    result = ({}, {})
+    start=first
+    while start<=last:
+        end=min(start+15*DAY,last)
+        def read():
+            with TemporaryDirectory(dir=root,ignore_cleanup_errors=True) as folder:
+                path=Path(folder)
+                madurai=retail.download_doctor_report(path,start,end)
+                f=path/"3111_source.xls"
+                cbe=retail.doctor_bills_from_report(retail.read_report(f.name,f.read_bytes()),start,end,OUTLET)
+                return madurai,cbe
+        for dest,bills in zip(result,retrieve(f"3111 {start} to {end}",read)):
+            dest.update(bills)
+        start=end+DAY
+    return result
+
+
 def verified_snapshot(root, first, last, *, include_costs=False):
     import daily_sales_dashboard as dashboard
     from cloud_master_config import decrypt_bundle
@@ -141,6 +175,7 @@ def verified_snapshot(root, first, last, *, include_costs=False):
     from coimbatore_daily_reports import prepare_review_sources
     from daily_sales_rules import roles_file
 
+    historical = os.environ.get("PORTAL_BACKFILL") == "1"
     masters = root / "Masters"
     decrypt_bundle(Path(__file__).with_name("encrypted") / "cloud-masters.fernet",
                    os.environ["SANCHU_CLOUD_MASTER_KEY"], root)
@@ -149,7 +184,11 @@ def verified_snapshot(root, first, last, *, include_costs=False):
     start = first
     while start <= last:
         end = min(start + 27 * DAY, last)
-        files = vet_exports(root / start.isoformat(), start, end)
+        if historical:
+            import uuid
+            files = retrieve(f"VetBuddy {start}",lambda: vet_exports(root / uuid.uuid4().hex,start,end))
+        else:
+            files = vet_exports(root / start.isoformat(), start, end)
         indexes.append(vet_index(files, start, end, roles, include_grooming=True))
         source_exports.append((files, start, end))
         madurai_vet.append(files["VetBuddy_Madurai.xls"])
@@ -164,9 +203,17 @@ def verified_snapshot(root, first, last, *, include_costs=False):
         for unit in UNITS:
             vow_phones[unit].update(phones[unit])
     product_costs = {} if include_costs else None
-    files, finance = retail_exports(root, first, last, vow_phones=vow_phones,
-                                    include_costs=include_costs, review_returns=returns, product_costs=product_costs,
-                                    coimbatore_returns=coimbatore_returns)
+    def pull_retail():
+        returns.clear()
+        coimbatore_returns.clear()
+        if product_costs is not None:
+            product_costs.clear()
+        folder = root / uuid.uuid4().hex if historical else root
+        folder.mkdir(exist_ok=True)
+        return retail_exports(folder, first, last, vow_phones=vow_phones,
+                              include_costs=include_costs, review_returns=returns, product_costs=product_costs,
+                              coimbatore_returns=coimbatore_returns)
+    files, finance = retrieve(f"GoFrugal {first}",pull_retail) if historical else pull_retail()
     audit = {}
     with patch.object(dashboard, "MASTERS", masters):
         records, _, _, _, _ = dashboard.load_sources(
@@ -200,13 +247,14 @@ def verified_snapshot(root, first, last, *, include_costs=False):
             target = dashboard.target_data(start, unit=unit, prefer_local=False)["current_monthly"]
             if target is not None:
                 data["targets"][unit + "|" + start.strftime("%Y-%m")] = str(target)
+        mdu, cbe = shared_bills(root,start,end) if historical else (None,None)
         review_rows, retail, hidden, _, phones = prepare_clinical_inputs(
-            records, madurai_vet, audit, returns, roles, start, end
+            records, madurai_vet, audit, returns, roles, start, end, verified_bills=mdu
         )
         add_clinical_abv(data, "Madurai", review_rows, retail, start, end, hidden=hidden,
                          audit=audit, returns=returns, phones=phones)
         rows, linked, roster = prepare_review_sources(coimbatore_rows, coimbatore_audit,
-                                                       coimbatore_returns, roles, start, end, require_activity=False)
+                                                       coimbatore_returns, roles, start, end, require_activity=False, verified_bills=cbe)
         add_clinical_abv(data, "Coimbatore", rows, linked, start, end, roster=roster,
                          audit=coimbatore_audit, returns=coimbatore_returns, phones=coimbatore_audit.get("hospital_phones", {}))
         start = end + DAY
@@ -291,6 +339,12 @@ def combine_snapshots(parts):
 
 def rebuild(first, last, costs):
     def batches():
+        if os.environ.get("PORTAL_BACKFILL") == "1":
+            pivot=first+14*DAY
+            for start,end in [(first,pivot),(pivot+DAY,last)]:
+                with TemporaryDirectory(prefix="mis-portal-verified-",ignore_cleanup_errors=True) as temp:
+                    yield retrieve(f"Snapshot {start}",lambda:verified_snapshot(Path(temp),start,end,include_costs=costs),1)
+            return
         for start, end in periods(first, last):
             with TemporaryDirectory(prefix="mis-portal-verified-") as temp:
                 yield verified_snapshot(Path(temp), start, end, include_costs=costs)
