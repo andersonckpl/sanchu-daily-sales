@@ -10,6 +10,7 @@ from coimbatore_sales_pilot import OUTLET, prepare
 from prepared_whatsapp import wait_for_send
 
 SEND_TIME = time(9)
+REVIEW_TIME = time(9, 5)
 REPORTS = {
     "sales": "Coimbatore Daily Sales",
     "review": "Coimbatore Daily Review Scorecard",
@@ -102,6 +103,7 @@ def restore_images(delivery_day, token, needed):
     folder = Path(os.environ["RUNNER_TEMP"]) / "coimbatore-reports"
     folder.mkdir(mode=0o700, exist_ok=True)
     day = delivery_day - timedelta(days=1)
+    saved_sales = None
     try:
         runs = request(f"/actions/workflows/{workflow}/runs?status=success&per_page=30", token)
         for run in runs["workflow_runs"]:
@@ -129,6 +131,9 @@ def restore_images(delivery_day, token, needed):
                                     raise ValueError("Expected a PNG.")
                                 png.verify()
                             images[path] = image
+                        sales_path = image_path(folder, "sales", day)
+                        if sales_path in images and saved_sales is None:
+                            saved_sales = images[sales_path]
                         if len(images) == len(needed):
                             for path, image in images.items():
                                 path.write_bytes(image)
@@ -138,6 +143,9 @@ def restore_images(delivery_day, token, needed):
                     continue
     except (OSError, ValueError, KeyError):
         print("Coimbatore artifact lookup unavailable. Preparing fresh images.")
+    if saved_sales is not None:
+        image_path(folder, "sales", day).write_bytes(saved_sales)
+        return {"sales"}
     return set()
 
 
@@ -165,6 +173,8 @@ def send_reports(folder, delivery_day, *, check_only=False):
         wait_for_send(delivery_day, SEND_TIME)
     failures = []
     for report in reports:
+        if report == "review" and not check_only:
+            wait_for_send(delivery_day, REVIEW_TIME)
         path = image_path(folder, report, day)
         if not path.is_file():
             print(f"Coimbatore {report} image is unavailable.", flush=True)

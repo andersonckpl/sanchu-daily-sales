@@ -45,7 +45,6 @@ jobs:
           PY
       - run: |
           python -m pip install --disable-pip-version-check -r requirements-cloud.txt
-          command -v google-chrome >/dev/null || python -m playwright install --with-deps chrome
       - name: Check report date and existing attempts
         id: check
         env:
@@ -64,11 +63,15 @@ jobs:
               needed = outstanding(today - timedelta(days=1), os.environ["GH_TOKEN"])
               verify = os.environ["VERIFY"] == "true"
               restored = restore_images(today, os.environ["GH_TOKEN"], needed) if needed and not verify else set()
-              build = verify or (bool(needed) and not set(needed).issubset(restored))
+              # A ready sales image takes priority over rebuilding a missing review.
+              build = verify or (bool(needed) and not restored)
               print(f"prepare={str(build).lower()}", file=output)
               print(f"deliver={str(bool(needed) or verify).lower()}", file=output)
               print(f"review_only={str(needed == ['review'] and not verify).lower()}", file=output)
           PY
+      - name: Ensure Chrome is available only for fresh exports
+        if: steps.check.outputs.prepare == 'true'
+        run: command -v google-chrome >/dev/null || python -m playwright install --with-deps chrome
       - name: Prepare and validate the two Coimbatore images
         timeout-minutes: 25
         if: steps.check.outputs.prepare == 'true'

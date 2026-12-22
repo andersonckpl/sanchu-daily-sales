@@ -90,6 +90,7 @@ def main():
             del key
             import vetbuddy_download as vb
             import gofrugal_download as gf
+            from playwright.sync_api import TimeoutError as BrowserTimeout
             args = SimpleNamespace(headless=True, login=False, refresh=True,
                                    test_relogin=False, diagnose=False, include_returns=True)
             for module, name in ((vb, 'Vetbuddy'), (gf, 'GoFrugal')):
@@ -108,7 +109,14 @@ def main():
                 stage = 'downloading_and_validating_fresh_gofrugal_range'
                 try:
                     gf.run(args, start, day)
-                except (gf.StopRun, TimeoutError):
+                except (gf.StopRun, BrowserTimeout, TimeoutError) as error:
+                    if isinstance(error, gf.StopRun) and not any(
+                        phrase in str(error) for phrase in (
+                            'filters did not load', 'not ready after login/session recovery',
+                            '5-minute limit', '5-minute export budget', 'Could not open GoFrugal Chrome',
+                        )
+                    ):
+                        raise
                     print("Retrying the Madurai GoFrugal export in a fresh session.", flush=True)
                     gf.AUTH_SUBMITTED = False
                     gf.PRIVATE = root / 'gofrugal-retry-private'

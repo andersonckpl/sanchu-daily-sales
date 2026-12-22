@@ -16,6 +16,7 @@ from cloud_delivery_policy import IST
 class CoimbatoreDailyReportsTests(TestCase):
     def test_preload_uses_only_todays_production_images(self):
         self.assertEqual(reports.SEND_TIME, time(9))
+        self.assertEqual(reports.REVIEW_TIME, time(9, 5))
         today = date(2026, 12, 22)
         day = today - timedelta(days=1)
         run = dict(id=42, head_branch="main", event="workflow_dispatch", conclusion="success",
@@ -43,6 +44,23 @@ class CoimbatoreDailyReportsTests(TestCase):
             for report in reports.REPORTS:
                 path = reports.image_path(Path(tmp) / "coimbatore-reports", report, day)
                 self.assertEqual(path.read_bytes(), image.getvalue())
+
+    def test_saved_sales_survives_missing_review(self):
+        today = date(2026, 12, 22)
+        day = today - timedelta(days=1)
+        run = dict(id=42, head_branch="main", event="schedule", conclusion="success",
+                   path=".github/workflows/coimbatore-daily-reports.yml", created_at="2026-12-22T01:45:00Z")
+        artifact = dict(expired=False, name=f"coimbatore-daily-images-{today}", id=29)
+        image, data = BytesIO(), BytesIO()
+        Image.new("RGB", (8, 8)).save(image, format="PNG")
+        with ZipFile(data, "w") as archive:
+            archive.writestr(reports.image_path(Path("."), "sales", day).name, image.getvalue())
+        responses = [{"workflow_runs": [run]}, {"artifacts": [artifact]}, data.getvalue()]
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {"RUNNER_TEMP": tmp}), \
+                patch("github_scorecard.request", side_effect=responses):
+            self.assertEqual(reports.restore_images(today, "test", ["sales", "review"]), {"sales"})
+            path = reports.image_path(Path(tmp) / "coimbatore-reports", "sales", day)
+            self.assertEqual(path.read_bytes(), image.getvalue())
 
     def test_review_renders_multiple_doctor_panels_from_unit_data(self):
         day = date(2026, 12, 15)
