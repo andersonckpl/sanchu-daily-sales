@@ -14,8 +14,12 @@ on:
       operation:
         description: Deliver at or after 09:00 IST or verify the image without sending
         type: choice
-        options: [deliver, verify]
+        options: [deliver, verify, replacement_only]
         default: deliver
+      delivery_date:
+        description: Today's IST date (YYYY-MM-DD), required for replacement_only
+        type: string
+        default: ''
 
 permissions:
   actions: read
@@ -129,3 +133,37 @@ jobs:
           print(f"Ready: report for {today - timedelta(days=1)} from Actions run {provenance['github_run_id']}.")
           PY
 
+
+  replacement-only:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.operation == 'replacement_only'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        report: [sales, review]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install image validation dependency
+        run: python3 -m pip install --disable-pip-version-check 'Pillow==11.3.0'
+      - name: Deliver only to the configured Madurai replacement recipient
+        env:
+          REPORT: ${{ matrix.report }}
+          DELIVERY_DATE: ${{ inputs.delivery_date }}
+          SCORECARD_SOURCE_RUN: ${{ inputs.source_run }}
+          GH_TOKEN: ${{ github.token }}
+          GREEN_API_URL: ${{ secrets.GREEN_API_URL }}
+          GREEN_API_MEDIA_URL: ${{ secrets.GREEN_API_MEDIA_URL }}
+          GREEN_API_INSTANCE_ID: ${{ secrets.GREEN_API_INSTANCE_ID }}
+          GREEN_API_TOKEN: ${{ secrets.GREEN_API_TOKEN }}
+          GREEN_API_RECIPIENT_NUMBER: ${{ secrets.GREEN_API_RECIPIENT_NUMBER }}
+          GREEN_API_ADDITIONAL_NUMBERS: ${{ secrets.GREEN_API_ADDITIONAL_NUMBERS }}
+          MADURAI_PRIORITY_RECIPIENT_SWAP: ${{ secrets.MADURAI_PRIORITY_RECIPIENT_SWAP }}
+        run: |
+          args=(--replacement-only-on "$DELIVERY_DATE")
+          if [[ "$REPORT" == review ]]; then
+            args+=(--review)
+          fi
+          python3 green_api_daily_sales.py "${args[@]}"
