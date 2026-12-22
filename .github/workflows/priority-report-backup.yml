@@ -46,14 +46,14 @@ jobs:
               if local_time < time(3):
                   return ()
               if local_time < time(7, 44):
-                  return (prep,)
+                  return (prep, deliveries[2])
               if local_time < time(8, 40):
                   return (prep, deliveries[0])
-              return (prep, *deliveries)
+              return (deliveries[1], deliveries[2], prep, deliveries[0])
 
-          assert routes(time(6, 42)) == (prep,)
-          assert routes(time(8, 42)) == (prep, *deliveries)
-          assert routes(time(9, 42)) == (prep, *deliveries)
+          assert routes(time(6, 42)) == (prep, deliveries[2])
+          assert routes(time(8, 42)) == (deliveries[1], deliveries[2], prep, deliveries[0])
+          assert routes(time(9, 42)) == (deliveries[1], deliveries[2], prep, deliveries[0])
           repo = os.environ["GH_REPO"]
           endpoint = f"repos/{repo}/actions"
           verify = os.environ["OPERATION"] == "verify"
@@ -80,6 +80,8 @@ jobs:
                       ok = result.returncode == 0 and result.stdout.strip() == "active"
                   else:
                       options = {"skip_ready": True} if workflow == prep else {}
+                      if workflow == deliveries[2] and now.time() < time(7, 44):
+                          options = {"operation": "prepare"}
                       # Each target enforces report readiness, its send time, and duplicate claims.
                       result = subprocess.run(
                           ["gh", "api", "--method", "POST", f"{target}/dispatches", "--input", "-"],

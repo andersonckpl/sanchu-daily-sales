@@ -9,7 +9,7 @@ from cloud_delivery_policy import india_now
 from coimbatore_sales_pilot import OUTLET, prepare
 from prepared_whatsapp import wait_for_send
 
-SEND_TIME = time(9, 5)
+SEND_TIME = time(9)
 REPORTS = {
     "sales": "Coimbatore Daily Sales",
     "review": "Coimbatore Daily Review Scorecard",
@@ -87,6 +87,58 @@ def outstanding(day, token):
                 raise
             reports.append(report)
     return reports
+
+
+def restore_images(delivery_day, token, needed):
+    """Reuse only verified PNGs published by today's successful main-branch runs."""
+    from datetime import datetime
+    from io import BytesIO
+    from zipfile import BadZipFile, ZipFile
+    from PIL import Image
+    from cloud_delivery_policy import IST
+    from github_scorecard import MAX_BYTES, request
+
+    workflow = "coimbatore-daily-reports.yml"
+    folder = Path(os.environ["RUNNER_TEMP"]) / "coimbatore-reports"
+    folder.mkdir(mode=0o700, exist_ok=True)
+    day = delivery_day - timedelta(days=1)
+    try:
+        runs = request(f"/actions/workflows/{workflow}/runs?status=success&per_page=30", token)
+        for run in runs["workflow_runs"]:
+            if (run["head_branch"] not in ("main", "refs/heads/main")
+                    or run["event"] not in ("schedule", "workflow_dispatch")
+                    or run["path"].split("@")[0] != ".github/workflows/" + workflow
+                    or run["conclusion"] != "success"
+                    or datetime.fromisoformat(run["created_at"]).astimezone(IST).date() != delivery_day):
+                continue
+            artifacts = request(f"/actions/runs/{run['id']}/artifacts", token)
+            for item in artifacts["artifacts"]:
+                if item["expired"] or item["name"] != f"coimbatore-daily-images-{delivery_day}":
+                    continue
+                try:
+                    data = request(f"/actions/artifacts/{item['id']}/zip", token, binary=True)
+                    with ZipFile(BytesIO(data)) as archive:
+                        images = {}
+                        for report in needed:
+                            path = image_path(folder, report, day)
+                            if path.name not in archive.namelist() or archive.getinfo(path.name).file_size > MAX_BYTES:
+                                break
+                            image = archive.read(path.name)
+                            with Image.open(BytesIO(image)) as png:
+                                if png.format != "PNG":
+                                    raise ValueError("Expected a PNG.")
+                                png.verify()
+                            images[path] = image
+                        if len(images) == len(needed):
+                            for path, image in images.items():
+                                path.write_bytes(image)
+                            print(f"Restored validated Coimbatore images from run {run['id']}.")
+                            return set(needed)
+                except (BadZipFile, OSError, ValueError, KeyError):
+                    continue
+    except (OSError, ValueError, KeyError):
+        print("Coimbatore artifact lookup unavailable. Preparing fresh images.")
+    return set()
 
 
 def send_reports(folder, delivery_day, *, check_only=False):

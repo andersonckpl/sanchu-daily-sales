@@ -80,7 +80,7 @@ jobs:
     needs: [window, checks]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.window.outputs.active == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - name: Check required secret names before installing anything
         env:
@@ -112,7 +112,7 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: Check whether both dated images are already ready
         id: existing
-        if: inputs.skip_ready || github.event.schedule == '5 1 * * *'
+        if: inputs.skip_ready || github.event_name == 'schedule'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -133,7 +133,7 @@ jobs:
           PY
       - name: Install Chrome
         if: steps.existing.outputs.ready != 'true'
-        run: python -m playwright install --with-deps chrome
+        run: command -v google-chrome >/dev/null || python -m playwright install --with-deps chrome
       - name: Download fresh sources and build validated image
         if: steps.existing.outputs.ready != 'true'
         env:

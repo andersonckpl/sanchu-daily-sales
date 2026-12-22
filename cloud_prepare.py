@@ -106,7 +106,15 @@ def main():
                 vb_files = [vb.OUT / ('Vetbuddy_Madurai_' + str(a) + '_to_' + str(b) + '.xls')
                             for a, b in vb_ranges]
                 stage = 'downloading_and_validating_fresh_gofrugal_range'
-                gf.run(args, start, day)
+                try:
+                    gf.run(args, start, day)
+                except (gf.StopRun, TimeoutError):
+                    print("Retrying the Madurai GoFrugal export in a fresh session.", flush=True)
+                    gf.AUTH_SUBMITTED = False
+                    gf.PRIVATE = root / 'gofrugal-retry-private'
+                    gf.OUT = root / 'Downloads' / 'GoFrugal-retry'
+                    (gf.PRIVATE / 'chrome-profile').mkdir(parents=True, mode=0o700)
+                    gf.run(args, start, day)
                 manifest = json.loads((gf.OUT / ('GoFrugal_3123_' + str(start) + '_to_' + str(day) + '.json')).read_text())
                 filename = manifest['file_name']
                 if Path(filename).name != filename:

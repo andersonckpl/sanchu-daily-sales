@@ -3,6 +3,7 @@ name: Daily Sales WhatsApp (Green API)
 on:
   schedule:
     - cron: '13 3 * * *' # 08:43 IST: get a runner and load the validated image.
+    - cron: '23 3 * * *' # 08:53 IST independent warm standby.
     - cron: '34 3 * * *' # 09:04 IST: backup if the first run could not send.
     - cron: '54 3 * * *' # 09:24 IST late fallback.
   workflow_dispatch:
@@ -31,7 +32,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     concurrency:
-      group: green-api-daily-sales
+      group: green-api-daily-sales-${{ github.event.schedule || 'dispatch' }}
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
@@ -53,7 +54,7 @@ jobs:
           cron = os.environ['TRIGGER_CRON']
           correct_trigger = (not cron or
                              (now.date() == PILOT_DATE and cron == '40 4 20 11 *') or
-                             (now.date() > PILOT_DATE and cron in {'13 3 * * *', '34 3 * * *'}))
+                             (now.date() > PILOT_DATE and cron in {'13 3 * * *', '23 3 * * *', '34 3 * * *', '54 3 * * *'}))
           delivered = correct_trigger and now.date() > PILOT_DATE and pilot_verified(os.environ['GH_TOKEN'])
           active = correct_trigger and sales_preparation_allowed(now, delivered)
           recipient_set = bool(re.fullmatch(r'[1-9][0-9]{7,14}', os.environ['GREEN_API_RECIPIENT_NUMBER'].strip()))
