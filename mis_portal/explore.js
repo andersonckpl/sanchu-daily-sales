@@ -5,6 +5,7 @@
     Sales: ["Day", "Department", "Service", "Unit", "Weekday"],
     ABV: ["Doctor", "Department", "Day", "Unit", "Bill bands", "Conversions"],
     "Walk-ins": ["Department", "Day", "Unit", "Weekday"],
+    COGS: ["Department","Day","Category","Item","Unit"],
     Department: ["Department","Day","Unit","Weekday"],
     Everyone: ["Person"],
     Grooming: ["Groomer", "Day", "Unit", "Bath"],
@@ -83,6 +84,7 @@
   function update(patch, note = "") {
     const next = {...state,...patch};
     if (patch.section && patch.section !== state.section) {
+      next.costCategory=patch.costCategory||"";
       next.group = patch.group || sections[next.section][0];
       next.people = patch.people || [];
       next.dept = patch.dept || "";
@@ -113,7 +115,59 @@
     if (s.group === "Weekday") return new Date(day+"T00:00:00Z").toLocaleDateString("en-GB",{weekday:"long",timeZone:"UTC"});
     return detail;
   }
+  function costRows(s,pool=false) {
+    const f=data.finance;
+    if(!f?.cost_lines || s.from<startMonth || s.from<f.from || s.to>f.to) return [];
+    const detail=["Category","Item"].includes(s.group);
+    const rows=new Map();
+    function line(day,unit,dept,category,sku,net,cost) {
+      if(!inRange(s,day,unit) || (s.dept && s.dept!==dept)) return;
+      if(detail && (!category || (s.costCategory && category!==s.costCategory))) return;
+      const key=pool?"Combined":({Department:dept,Day:day,Unit:unit,Category:category,Item:sku})[s.group];
+      const r=rows.get(key)||{key,cost:0};
+      if(!detail) r.net=(r.net||0)+Math.round(net*100);
+      r.cost+=Math.round(cost*100);
+      rows.set(key,r);
+    }
+    if(!detail) {
+      for(const [day,u,k,net] of data.categories || []) if(k==="Clinical") line(day,u,k,"","",net,0);
+      for(const [day,u,gross,ret] of f.daily) line(day,u,"Product","","",gross-ret,0);
+    }
+    for(const [d,u,dept,cat,code,name,cost] of f.cost_lines)
+      line(d,u,dept,cat,name && name!==code ? name+" · "+code : code,0,cost);
+    const result=[...rows.values()];
+    const base=total(result,"cost");
+    for(const r of result) {
+      r.mix=ratio(r.cost,base);
+      r.cost/=100;
+      if(!detail) {
+        r.net/=100;
+        r.costRate=r.net>0?r.cost/r.net:null;
+        r.afterCost=r.net-r.cost;
+      }
+    }
+    return result;
+  }
+  function costSummary(s) {
+    const list=costRows({...s,group:"Department",dept:"",costCategory:""});
+    const sum=byId("summary");
+    for(const dept of ["Clinical","Product"]) {
+      const r=list.find(x=>x.key===dept);
+      const card=button("",()=>update({dept,group:"Day",costCategory:"",top:0}));
+      card.append(element("small",dept+" COGS"),element("strong",cash(r?.cost)),
+        element("span",pct(r?.costRate)+" of "+cash(r?.net)+" net sales"));
+      sum.append(card);
+    }
+    for(const group of ["Category","Item"]) {
+      const r=rankRows({...s,group,sort:"cost",reverse:true,top:1},costRows({...s,group,costCategory:""}))[0];
+      const card=button("",()=>update({group,top:10,costCategory:""}));
+      card.append(element("small",group==="Category"?"Top 10 categories":"Top 10 items"),
+        element("strong",cash(r?.cost)),element("span",r?.key||"No matching costs"));
+      sum.append(card);
+    }
+  }
   function rowsFor(s, pool = false) {
+    if(s.section==="COGS") return costRows(s,pool);
     const map = new Map();
     function add(day, unit, detail, values) {
       if (!inRange(s,day,unit)) return;
@@ -233,6 +287,7 @@
   const fields = {
     base:["Clinical pet-days",num], ip:["IP",num], ipRate:["IP %",pct],
     bills:["Clinical bills",num], linkedBills:["Linked bills",num], retailRate:["Retail %",pct],
+    cost:["COGS",cash],costRate:["COGS %",pct],afterCost:["Sales less COGS",cash],
     net:["Net revenue",cash], gross:["Gross",cash], returns:["Returns",cash], abv:["ABV",cash],
     volume:["Cases / visits",num], cases:["Cases",num], visits:["Visits",num], mix:["Share",pct], linked:["Clinical overlap",num],
     penetration:["Of clinical visits",pct], qty:["Quantity",num], combos:["Combos",num],
@@ -241,7 +296,7 @@
     calls:["Calls",num], answer:["Answer %",pct]
   };
   const primary = s => s.group==="Conversions" || s.conversionSummary ? "ipRate" : s.group==="Bill bands" ? "cases" : s.group==="Bath" ? "baths" :
-    ({Department:"net",Everyone:"abv",Sales:"net",Overview:"net",ABV:"abv","Walk-ins":"visits",Grooming:"comboRate",Runo:"calls"})[s.section];
+    ({COGS:"cost",Department:"net",Everyone:"abv",Sales:"net",Overview:"net",ABV:"abv","Walk-ins":"visits",Grooming:"comboRate",Runo:"calls"})[s.section];
   function drawBars(host, rows, key, onClick) {
     const max = Math.max(1,...rows.map(r => Math.abs(r[key] || 0)));
     for (const r of rows) {
@@ -316,6 +371,8 @@
   }
   function drill(r) {
     const s = state;
+    if(s.section==="COGS" && s.group==="Category") return update({group:"Item",costCategory:r.key,top:10});
+    if(s.section==="COGS" && s.group==="Department") return update({dept:r.key,group:"Day",costCategory:"",top:0});
     if (r.staffKey) return update({section:r.role==="Doctor"?"ABV":"Grooming",people:[r.staffKey],group:r.role==="Doctor"?"Department":"Day"});
     if (r.key==="Combined" || data.units.includes(r.key)) return update({site:r.key==="Combined"?"Both":r.key,section:s.section==="Overview"?"Sales":s.section,group:sections[s.section==="Overview"?"Sales":s.section][0]});
     if (s.group==="Day") return update({from:r.key,to:r.key,preset:"custom",group:sections[s.section][0]});
@@ -359,7 +416,7 @@
       return;
     }
     const metric = primary(s);
-    const columns = Object.keys(fields).filter(k => (rows.some(r=>r[k]!=null) || (s.section==="Department" && ["net","visits","abv"].includes(k))) &&
+    const columns = (s.section==="COGS" ? ["net","cost","costRate","afterCost","mix"] : Object.keys(fields)).filter(k => (rows.some(r=>r[k]!=null) || (k==="costRate" && s.section==="COGS" && rows.some(r=>r.net!=null)) || (s.section==="Department" && ["net","visits","abv"].includes(k))) &&
       !(k==="penetration" && s.group!=="Department"));
     if (s.people.length===2 && rows.length===2 && ["Doctor","Groomer"].includes(s.group)) {
       rows.sort((a,b)=>s.people.indexOf(a.key)-s.people.indexOf(b.key));
@@ -377,7 +434,7 @@
     const head = grid.createTHead().insertRow();
     for (const k of ["key",...columns]) {
       const th = element("th");
-      const title = k==="key" ? s.group : k==="visits" && s.section==="Department" ? "Walk-ins" : fields[k][0];
+      const title = k==="key" ? s.group : s.section==="COGS" && k==="mix"?"Cost share":k==="visits" && s.section==="Department" ? "Walk-ins" : fields[k][0];
       th.append(button(title+(s.sort===k ? (s.reverse?" ↓":" ↑"):""),()=>update({sort:k,reverse:s.sort!==k || !s.reverse})));
       head.append(th);
     }
@@ -389,7 +446,7 @@
       const tr = body.insertRow();
       const title = s.group==="Day" ? dayLabel(r.key) : label(r.key);
       const cell = tr.insertCell();
-      if (["Person","Unit","Doctor","Groomer","Day"].includes(s.group) || (s.group==="Department" && s.people.length<2)) cell.append(button(title,()=>drill(r)));
+      if (["Category","Person","Unit","Doctor","Groomer","Day"].includes(s.group) || (s.group==="Department" && s.people.length<2)) cell.append(button(title,()=>drill(r)));
       else cell.textContent = title;
       if (split) tr.insertCell().textContent=r.unit;
       if (r.unit==="Combined" || r.key==="Combined") tr.className="pooled";
@@ -436,11 +493,16 @@
   function toolbar(s) {
     const bar=byId("toolbar");
     bar.replaceChildren();
+    if (s.section==="COGS") {
+      bar.append(pick("Department",[["","Clinical + Product"],"Clinical","Product"],s.dept,dept=>update({dept,costCategory:""})));
+      if(["Category","Item"].includes(s.group))
+        bar.append(pick("Show",[["10","Top 10"],["0","All"],...(![0,10].includes(s.top)?[[String(s.top),"Top "+s.top]]:[])],String(s.top),n=>update({top:Number(n),sort:"cost",reverse:true})));
+    }
     const teams=["ABV","Grooming","Everyone"];
     if(teams.includes(s.section)) bar.append(pick("Department",[["ABV","Doctors"],["Grooming","Groomers"],["Everyone","Everyone"]],s.section,section=>update({section})));
     if(s.section!=="Overview" && s.section!=="Everyone") {
-      bar.append(pick("Group by",sections[s.section],s.group,group=>update({group,top:0,dept:["Bill bands","Conversions"].includes(group)?"":s.dept})));
-      if (["Sales","Walk-ins","ABV"].includes(s.section) && !["Bill bands","Conversions"].includes(s.group)) {
+      bar.append(pick("Group by",sections[s.section],s.group,group=>update({group,costCategory:"",top:s.section==="COGS" && ["Category","Item"].includes(group)?10:0,dept:["Bill bands","Conversions"].includes(group)?"":s.dept})));
+      if (["Sales","Walk-ins","ABV","Department"].includes(s.section) && !["Bill bands","Conversions"].includes(s.group)) {
         const choices = deptOptions(s);
         if (s.section==="Sales" && data.finance?.daily) choices.push("Retail");
         if (s.dept && !choices.includes(s.dept)) choices.push(s.dept);
@@ -470,7 +532,7 @@
       }
     }
     if (s.section!=="Overview") bar.append(pick("View",["Table","Bars","Heatmap"],s.view,view=>update({view})));
-    if (s.top || s.exclude || s.dept || s.people.length) bar.append(button("Clear filters",()=>update({people:[],top:0,dept:"",exclude:"",group:sections[s.section][0]})));
+    if (s.top || s.exclude || s.dept || s.costCategory || s.people.length) bar.append(button("Clear filters",()=>update({costCategory:"",people:[],top:0,dept:"",exclude:"",group:sections[s.section][0]})));
     if (s.view!=="Bars") bar.append(button("Export CSV",downloadTable));
   }
   function render() {
@@ -490,6 +552,11 @@
     const error=rangeProblem(s.from,s.to);
     if (error) return host.append(element("p",error+" Available range "+periodLabel(first,last)+".","notice"));
     if (s.section==="Walk-ins" && missingVisits(s)) return host.append(element("p","Pet identification is incomplete for the selected dates.","notice"));
+    if (s.section==="COGS") {
+      if (!data.finance?.cost_lines) return host.append(element("p","Cost detail unavailable for this snapshot.","notice"));
+      if (s.from<startMonth) return host.append(element("p","COGS is available for this month only. Choose Month to date or a date within it.","notice"));
+      costSummary(s);
+    }
     if (s.section==="Overview") {
       const unitView=overview(s,host);
       host.append(element("h2","Unit performance"));
@@ -498,6 +565,9 @@
     }
     const title=element("h2",({Grooming:"Groomer ABV",Everyone:"All staff ABV",ABV:"Doctor ABV"}[s.section]||s.section)+" · "+s.site);
     const desc = {
+      COGS:(s.costCategory?s.costCategory+" · ":"")+(["Category","Item"].includes(s.group)?
+        "Ranked by cost before tax. Share uses all matching costs before the ranking limit. Categories use Item Master, then KOM. Returns cannot be matched reliably by category.":
+        "Clinical uses mapped 3218 consumables against net Clinical sales. Product uses 3123 Cost WOT against retail sales less 3126 returns. Exported costs are unchanged. VOW excluded."),
       Department:"Net revenue per department walk-in. A pet can visit several departments. Retail has no pet count. Select a department for its daily ABV."+(missingVisits(s)?" Incomplete pet identification. Counts and ABV withheld.":""),
       Everyone:"Doctor ABV uses eligible clinical cases. Groomer ABV uses groomer visits. Select a name for detail.",
       Sales:"Net of returns, before GST. Service detail covers VetBuddy.",
@@ -577,7 +647,32 @@
     else if (/latest day/.test(q)) Object.assign(patch,period("latest"));
     else if (!fiscal && plan?.from && plan?.to) Object.assign(patch,{from:plan.from,to:plan.to,preset:"custom"});
     const intent=plan?.intent || questionIntent(q);
-    if (["returns","cogs","finance","no-show","lab","delivery","forecast"].includes(intent) || (["sales","review"].includes(intent) && /image|scorecard|report|daily review|unassigned/.test(q))) {
+    const costContext=state.section==="COGS";
+    if(intent!=="lab" && (/\bcogs\b|cost of goods sold/.test(q) || intent==="cogs" ||
+       (costContext && /clinical|product|retail|categor|items?|department|by day|day wise|daily trend|top \d+|by unit|clear filters|show all/.test(q) && !/abv|doctor|groomer|walk in|runo|dashboard/.test(q)))) {
+      patch.section="COGS";
+      const clinical=/clinical/.test(q), product=/products?|retail/.test(q);
+      if (clinical || product || /all departments|clear filters/.test(q)) {
+        patch.dept=clinical===product?"":clinical?"Clinical":"Product";
+        patch.costCategory="";
+      }
+      const n=q.match(/top (\d+|ten)/);
+      if(/categor/.test(q)) patch.group="Category";
+      else if(/items?|sku/.test(q) || n) patch.group="Item";
+      else if(/by day|day[ -]?wise|daily|trend/.test(q)) patch.group="Day";
+      else if(/unit[ -]?wise|by unit|compare units/.test(q)) patch.group="Unit";
+      else if(/department|clear filters/.test(q)) patch.group="Department";
+      if(patch.group) {
+        patch.top=["Category","Item"].includes(patch.group)?Math.min(100,Number(n?.[1])||10):0;
+        patch.costCategory="";
+      }
+      if(/show all|all categories|all items/.test(q)) patch.top=0;
+      if(/heat ?map/.test(q)) patch.view="Heatmap";
+      if(/chart|bars/.test(q)) patch.view="Bars";
+      if(/table/.test(q)) patch.view="Table";
+      return update(patch);
+    }
+    if (["returns","finance","no-show","lab","delivery","forecast"].includes(intent) || (["sales","review"].includes(intent) && /image|scorecard|report|daily review|unassigned/.test(q))) {
       update(patch);
       return advanced(intent,q);
     }

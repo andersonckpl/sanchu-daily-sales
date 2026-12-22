@@ -268,6 +268,10 @@ def combine_snapshots(parts):
                     "departments", "bands", "conversions", "groom_sales"):
             result[key].extend(part[key])
         result["targets"].update(part["targets"])
+        if "cost_lines" in finance or "cost_lines" in prior:
+            if "cost_lines" not in finance or "cost_lines" not in prior:
+                raise ValueError("Incompatible cost coverage")
+            prior["cost_lines"].extend(finance["cost_lines"])
         for key in ("daily", "product_costs"):
             prior[key].extend(finance[key])
         for unit in UNITS:
