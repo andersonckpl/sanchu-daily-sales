@@ -225,3 +225,11 @@ class HostedFeedTests(TestCase):
         self.assertEqual(value["reports"][0]["sheets"][0]["rows"][1][1],end+"T11:00")
         with self.assertRaises(ValueError):
             feed(src,date(2026,12,2))
+
+    def test_events_use_pet_days(self):
+        from portal_metrics import traffic
+        lines = [["2026-12-02","Madurai","","","Test",k,sub,1,10,1,False,"","pet",True]
+                 for k,sub in [("Clinical","Night Consultation"),("Clinical","Night Consultation"),
+                               ("Saloon","Bath"),("Boarding","IP boarding"),("Vaccination","")]]
+        records = traffic([{"service_lines":lines}],"2026-12-02","2026-12-02")["okr_events"]
+        self.assertEqual([r[3:] for r in records], [["18",1],["9",1],["0",0],["0",1],["0",1]])

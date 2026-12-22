@@ -27,6 +27,7 @@ def feed(data, last):
     result = {k: scoped(data[k]) for k in (
         "traffic", "missing_visits", "items", "doctors", "services", "categories", "vet_finance",
         "grooming", "vow_reviews", "unit_abv", "departments", "bands", "conversions", "groom_sales")}
+    result["okr_events"] = scoped(data.get("okr_events", []))
     for unit in data["units"]:
         if sorted(row[0] for row in result["unit_abv"] if row[1] == unit) != expected:
             raise ValueError("Incomplete unit coverage")

@@ -9,11 +9,19 @@ def traffic(indexes, first, last):
     visits = defaultdict(set)
     services = defaultdict(lambda: [Decimal(0), Decimal(0)])
     missing = set()
+    breakdown = defaultdict(lambda: Decimal(0))
+    pet_groups = defaultdict(set)
     for index in indexes:
-        for day, unit, _, _, name, category, _, qty, sold, returned, vow, _, *extra in index["service_lines"]:
+        for day, unit, _, _, name, category, subcategory, qty, sold, returned, vow, _, *extra in index["service_lines"]:
             if vow or not first <= day <= last:
                 continue
             dept = category or "Unclassified"
+            kind = {"night consultation": "Night", "ip boarding": "IP",
+                    "holiday boarding": "Holiday"}.get(" ".join(str(subcategory).lower().split()))
+            if kind:
+                breakdown[day, unit, kind] += Decimal(str(sold)) - Decimal(str(returned))
+                if len(extra) >= 2 and extra[1] and extra[0]:
+                    pet_groups[day, unit, kind].add(extra[0])
             line = services[day, unit, dept, name]
             line[0] += Decimal(str(sold)) - Decimal(str(returned))
             line[1] += Decimal(str(qty))
@@ -24,7 +32,14 @@ def traffic(indexes, first, last):
                 if category:
                     visits[day, unit, category].add(extra[0])
                 visits[day, unit, "All"].add(extra[0])
+    events = []
+    for d, u in sorted({(d, u) for d, u, k in visits} | {(d, u) for d, u, k in breakdown}):
+        for k in ("Night", "IP", "Holiday"):
+            events.append([d,u,k,str(breakdown[d,u,k]),len(pet_groups[d,u,k])])
+        for k in ("Clinical", "Vaccination"):
+            events.append([d,u,"Grooming to "+k,"0",len(visits.get((d,u,"Saloon"),set()) & visits.get((d,u,k),set()))])
     return {
+        "okr_events": events,
         "traffic": [[day, unit, dept, len(pets), len(pets & visits.get((day, unit, "Clinical"), set()))]
                     for (day, unit, dept), pets in visits.items()],
         "missing_visits": sorted(missing),
