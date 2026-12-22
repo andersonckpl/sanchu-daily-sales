@@ -205,3 +205,31 @@ class PortalRefreshTests(TestCase):
         self.assertEqual(joined["window"], ["2026-04-01", "2026-05-05"])
         self.assertEqual([r[2] for r in joined["finance"]["daily"]], [500, 80])
         self.assertEqual(joined["finance"]["units"]["Madurai"]["sales_before_gst"], "80")
+
+
+class HostedFeedTests(TestCase):
+    def test_private_feed_is_month_scoped_and_drops_workbooks(self):
+        from portal_feed import feed
+        end = "2026-12-01"
+        src = dict(version=3, window=["2026-11-30",end], coverage=["2026-11-30",end],
+                   units=["Madurai","Coimbatore"], targets={}, doctor_sources={},
+                   finance={"from":end,"to":end,"units":{},"includes_costs":True,"daily":[],"cost_lines":[],"product_costs":[]},
+                   reports=[dict(id="madurai-runo",workbook="sensitive",sheets=[dict(
+                       name="MTD Call Details",complete=True,rows=[["Call ID","Call start (IST)","Call type","Customer"],
+                       ["sensitive",end+"T11:33","incoming","sensitive"]])])])
+        for k in "traffic missing_visits items doctors services categories vet_finance grooming vow_reviews departments bands conversions groom_sales".split():
+            src[k]=[["2026-11-30","sensitive"]]
+        src["unit_abv"]=[[end,unit,0,0] for unit in src["units"]]
+        value=feed(src,date.fromisoformat(end))
+        self.assertNotIn("sensitive",json.dumps(value))
+        self.assertEqual(value["reports"][0]["sheets"][0]["rows"][1][1],end+"T11:00")
+        with self.assertRaises(ValueError):
+            feed(src,date(2026,12,2))
+
+    def test_events_use_pet_days(self):
+        from portal_metrics import traffic
+        lines = [["2026-12-02","Madurai","","","Test",k,sub,1,10,1,False,"","pet",True]
+                 for k,sub in [("Clinical","Night Consultation"),("Clinical","Night Consultation"),
+                               ("Saloon","Bath"),("Boarding","IP boarding"),("Vaccination","")]]
+        records = traffic([{"service_lines":lines}],"2026-12-02","2026-12-02")["okr_events"]
+        self.assertEqual([r[3:] for r in records], [["18",1],["9",1],["0",0],["0",1],["0",1]])

@@ -267,6 +267,7 @@ def combine_snapshots(parts):
                     "categories", "vet_finance", "grooming", "vow_reviews", "unit_abv",
                     "departments", "bands", "conversions", "groom_sales"):
             result[key].extend(part[key])
+        result.setdefault("okr_events", []).extend(part.get("okr_events", []))
         result["targets"].update(part["targets"])
         if "cost_lines" in finance or "cost_lines" in prior:
             if "cost_lines" not in finance or "cost_lines" not in prior:
