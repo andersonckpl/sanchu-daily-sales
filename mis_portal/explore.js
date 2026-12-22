@@ -3,7 +3,7 @@
   const sections = {
     Overview: ["Unit", "Day", "Department"],
     Sales: ["Day", "Department", "Service", "Unit", "Weekday"],
-    ABV: ["Doctor", "Department", "Day", "Unit", "Bill bands"],
+    ABV: ["Doctor", "Department", "Day", "Unit", "Bill bands", "Conversions"],
     "Walk-ins": ["Department", "Day", "Unit", "Weekday"],
     Grooming: ["Groomer", "Day", "Unit", "Bath"],
     Runo: ["Day", "Unit", "Employee", "Hour"]
@@ -87,7 +87,7 @@
       next.top = patch.top || 0;
       next.view = patch.view || "Table";
     }
-    if (next.site !== state.site && !patch.people) {
+    if (next.site !== state.site && !patch.people && next.people.length) {
       const options = names(next);
       next.people = next.people.filter(x => options.includes(x));
       if (next.people.length !== state.people.length) note = "Showing staff for " + next.site + ".";
@@ -147,14 +147,18 @@
         add(d,u,dept,{visits,linked});
       }
     } else if (s.section === "ABV") {
-      if (s.group === "Bill bands") {
+      if (s.group === "Conversions") {
+        for (const [d,u,name,ip,base,linked,bills] of data.conversions || []) {
+          if (staffMatch(s,u,name)) add(d,u,person(u,name),{ip,base,linkedBills:linked,bills});
+        }
+      } else if (s.group === "Bill bands") {
         for (const [d,u,name,...bands] of data.bands || []) {
-          if (staffMatch(s,u,name)) bands.forEach((cases,i) => add(d,u,["₹1–1,000","₹1,001–2,000","₹2,001–4,000","Above ₹4,000"][i],{cases}));
+          if (staffMatch(s,u,name)) bands.forEach((cases,i) => add(d,u,["Consultation only","₹0–1,000","₹1,001–2,000","₹2,001–4,000","Above ₹4,000"][i],{cases}));
         }
       } else if (s.group === "Department" || s.dept || s.exclude) {
         for (const [d,u,name,dept,net,cases] of departments) {
           if (!staffMatch(s,u,name) || dept === s.exclude || (s.dept && dept !== s.dept)) continue;
-          if (!s.dept && dept === "Hospital clinical") continue;
+          if (!s.dept && ["Hospital clinical","Without diagnostics"].includes(dept)) continue;
           const key = s.group === "Department" ? (s.people.length === 2 ? name+" · "+label(dept) : dept) : person(u,name);
           add(d,u,key,{net,cases});
         }
@@ -195,6 +199,8 @@
     const base = s.section === "Walk-ins" && s.group === "Department" ? visitBase("All") : total(rows,share);
     for (const r of rows) {
       r.abv = ratio(r.net,r.cases ?? r.visits);
+      r.ipRate = ratio(r.ip,r.base);
+      r.retailRate = ratio(r.linkedBills,r.bills);
       r.mix = ratio(r[share],base);
       r.comboRate = ratio(r.combos,r.visits);
       r.bathRate = ratio(r.baths,r.visits);
@@ -204,6 +210,8 @@
     return rows;
   }
   const fields = {
+    base:["Clinical pet-days",num], ip:["IP",num], ipRate:["IP %",pct],
+    bills:["Clinical bills",num], linkedBills:["Linked bills",num], retailRate:["Retail %",pct],
     net:["Net revenue",cash], gross:["Gross",cash], returns:["Returns",cash], abv:["ABV",cash],
     cases:["Cases",num], visits:["Visits",num], mix:["Share",pct], linked:["Clinical overlap",num],
     penetration:["Of clinical visits",pct], qty:["Quantity",num], combos:["Combos",num],
@@ -211,7 +219,7 @@
     incoming:["Answered",num], missed:["Missed",num], outgoing:["Outbound",num],
     calls:["Calls",num], answer:["Answer %",pct]
   };
-  const primary = s => s.group==="Bill bands" ? "cases" : s.group==="Bath" ? "baths" :
+  const primary = s => s.group==="Conversions" ? "ipRate" : s.group==="Bill bands" ? "cases" : s.group==="Bath" ? "baths" :
     ({Sales:"net",Overview:"net",ABV:"abv","Walk-ins":"visits",Grooming:"comboRate",Runo:"calls"})[s.section];
   function drawBars(host, rows, key, onClick) {
     const max = Math.max(1,...rows.map(r => Math.abs(r[key] || 0)));
@@ -377,8 +385,8 @@
     const bar=byId("toolbar");
     bar.replaceChildren();
     if(s.section!=="Overview") {
-      bar.append(pick("Group by",sections[s.section],s.group,group=>update({group,top:0,dept:group==="Bill bands"?"":s.dept})));
-      if (["Sales","Walk-ins","ABV"].includes(s.section) && s.group!=="Bill bands") {
+      bar.append(pick("Group by",sections[s.section],s.group,group=>update({group,top:0,dept:["Bill bands","Conversions"].includes(group)?"":s.dept})));
+      if (["Sales","Walk-ins","ABV"].includes(s.section) && !["Bill bands","Conversions"].includes(s.group)) {
         const choices = deptOptions(s);
         if (s.section==="Sales" && data.finance?.daily) choices.push("Retail");
         if (s.dept && !choices.includes(s.dept)) choices.push(s.dept);
@@ -386,7 +394,7 @@
           group:dept==="Retail" && s.group==="Service" ? "Day" : s.group})));
       }
       if (["Grooming","ABV"].includes(s.section)) {
-        const staff = names(s);
+        const staff = unique([...names(s), ...s.people]);
         const role=s.section==="Grooming"?"Groomer":"Doctor";
         bar.append(pick(role,[["","All staff"],...staff],s.people[0]||"",name=>update({people:name?[name]:[],top:0})));
         if (s.people[0]) bar.append(pick("Compare with",[["","Choose staff"],...staff.filter(x=>x!==s.people[0])],s.people[1]||"",
@@ -436,7 +444,8 @@
     const title=element("h2",s.section+" · "+s.site);
     const desc = {
       Sales:"Net of returns, before GST. Service detail covers VetBuddy.",
-      ABV:s.group==="Bill bands"?"Positive clinical invoice totals from VetBuddy, grouped by doctor.":
+      ABV:s.group==="Conversions"?"IP uses clinical pet-days. Retail conversion uses matched clinical bills. Ambiguous matches are excluded.":
+        s.group==="Bill bands"?"Clinical invoice distribution. Consultation-only bills are shown separately.":
         s.dept || s.group==="Department" || s.exclude ? "Department cases count each doctor’s distinct net pet-days. Departments can overlap." :
         "Clinical revenue including linked retail per eligible pet-day. Vaccinations excluded.",
       "Walk-ins":"Unique eligible pet-days per unit. A pet can visit multiple departments on the same day.",
@@ -448,6 +457,11 @@
     if (s.section==="Runo") {
       for (const u of units(s)) {
         const report=availableReports.find(x=>x.id===u.toLowerCase()+"-runo");
+        const calls=report?.sheets?.find(x=>x.name==="MTD Call Details");
+        if (!calls?.complete || s.from<report.date.slice(0,7)+"-01" || s.to>report.date ||
+            calls.rows.some(row=>row[0]?.startsWith("Unavailable source dates:") && (row[0].match(/\d{4}-\d\d-\d\d/g)||[]).some(d=>d>=s.from&&d<=s.to))) {
+          host.append(element("p",u+" · Partial call coverage. Only available records are shown.","notice"));
+        }
         if (report && s.from===s.to && report.date===s.to) {
           const summary=report.sheets?.find(x=>x.name==="Summary")?.rows || [];
           const cb=summaryFields(summary,"No callback found","Total");
@@ -507,14 +521,14 @@
     else if (/runo|call[s ]|missed|callback/.test(q) || intent==="runo") patch.section="Runo";
     else if (/walk[ -]?ins?|footfall|penetration/.test(q)) patch.section="Walk-ins";
     else if (/groomer|combo|bath|grooming performance|grooming abv/.test(q) || intent==="groom-leaders") patch.section="Grooming";
-    else if (/doctor|\bdr\b|bill bands|caseload/.test(q) || (/abv/.test(q) && state.section!=="Grooming") || ["doctor","doctor-leaders","unit-abv"].includes(intent)) patch.section="ABV";
+    else if (/doctor|consultation only|only consultation|invoice bands|ip conversion|retail conversion|\bdr\b|bill bands|caseload/.test(q) || (/abv/.test(q) && state.section!=="Grooming") || ["doctor","doctor-leaders","unit-abv"].includes(intent)) patch.section="ABV";
     else if (/sales|revenue|service/.test(q) || intent==="net-sales") patch.section="Sales";
     const section=patch.section || state.section;
     const base={...state,...patch,section};
     const groupNames={Day:/day[ -]?wise|daily trend|by day|date[ -]?wise|trend/,Weekday:/weekday/,
       Department:/departments?|dept\b|strength|breakdown|break it down|where.*difference/,
       Unit:/unit[ -]?wise|by unit|compare units|unit abv/,Service:/service[ -]?wise|by service|top.*services/,
-      "Bill bands":/buckets?|bill bands|invoice bands/,Bath:/bath/,Hour:/hour/,Employee:/employee|agent/,Doctor:/doctor[ -]?wise|by doctor|per doctor/,Groomer:/by groomer|groomer[ -]?wise/};
+      "Bill bands":/buckets?|bill bands|invoice bands|only consultation|consultation only/,Conversions:/conversion|ip admissions?|retail links/,Bath:/bath/,Hour:/hour/,Employee:/employee|agent/,Doctor:/doctor[ -]?wise|by doctor|per doctor/,Groomer:/by groomer|groomer[ -]?wise/};
     for (const [key,pattern] of Object.entries(groupNames)) {
       if (sections[section].includes(key) && pattern.test(q)) {patch.group=key;break;}
     }
@@ -525,7 +539,7 @@
     if (dept && !/all departments|include diagnostics/.test(q) && !(dept==="Clinical" && /clinical abv/.test(q))) {
       const excluding=/exclude|without|remove/.test(q);
       if (excluding && section==="ABV" && dept==="Diagnostic") {
-        Object.assign(patch,{dept:"Clinical",exclude:"Diagnostic"});
+        Object.assign(patch,{dept:"Without diagnostics",exclude:"Diagnostic"});
       } else Object.assign(patch,{dept:excluding?"":dept,exclude:excluding?dept:""});
     }
     if (section==="ABV" || section==="Grooming") {
@@ -543,6 +557,10 @@
       if (/cases|busiest|volume/.test(q)) patch.sort=section==="ABV"?"cases":"visits";
       if (/highest abv|best abv/.test(q)) patch.sort="abv";
     }
+    if (section==="ABV" && /compare|versus|vs/.test(q) && /units|madurai.*coimbatore|coimbatore.*madurai/.test(q) && !/doctor|dr /.test(q)) {
+      Object.assign(patch,{site:"Both",group:"Unit",people:[],top:0});
+    }
+    if (/show all|clear filters/.test(q)) Object.assign(patch,{people:[],dept:"",exclude:"",top:0});
     const top=q.match(/\btop (two|three|five|ten|\d+)\b/);
     if (top) {
       const n=({two:2,three:3,five:5,ten:10})[top[1]] || Number(top[1]);

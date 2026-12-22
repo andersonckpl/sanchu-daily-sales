@@ -117,14 +117,14 @@ def coimbatore_sources(source_exports, sales_file, masters):
     return records, audit
 
 
-def add_clinical_abv(data, unit, rows, retail, first, last, *, hidden=(), roster=None):
+def add_clinical_abv(data, unit, rows, retail, first, last, *, audit, returns, phones, hidden=(), roster=None):
     from portal_metrics import people
     from daily_review_scorecard import NIGHT_TOTAL, PAISE, summarize
 
     for day in days(first, last):
         stamp = day.isoformat()
         doctors, totals, _, _, _, labels = summarize(rows, day, day, retail=retail, roster=roster)
-        people(data, unit, rows, retail, day, labels, hidden, roster)
+        people(data, unit, rows, retail, day, labels, hidden, roster, audit, returns, phones)
         visits, abv = totals["Clinical"]
         revenue = (abv * visits).quantize(PAISE) if visits else Decimal(0)
         data["unit_abv"].append([stamp, unit, str(revenue), visits])
@@ -191,7 +191,7 @@ def verified_snapshot(root, first, last, *, include_costs=False):
     coimbatore_rows, coimbatore_audit = coimbatore_sources(source_exports, files["GoFrugal_3123_Sales.csv"], masters)
     data["doctors"] = []
     data["unit_abv"] = []
-    data.update(departments=[], bands=[], groom_sales=[], targets={})
+    data.update(departments=[], bands=[], conversions=[], groom_sales=[], targets={})
     start = first
     while start <= last:
         next_month = (start.replace(day=28) + 4 * DAY).replace(day=1)
@@ -200,13 +200,15 @@ def verified_snapshot(root, first, last, *, include_costs=False):
             target = dashboard.target_data(start, unit=unit, prefer_local=False)["current_monthly"]
             if target is not None:
                 data["targets"][unit + "|" + start.strftime("%Y-%m")] = str(target)
-        review_rows, retail, hidden, _, _ = prepare_clinical_inputs(
+        review_rows, retail, hidden, _, phones = prepare_clinical_inputs(
             records, madurai_vet, audit, returns, roles, start, end
         )
-        add_clinical_abv(data, "Madurai", review_rows, retail, start, end, hidden=hidden)
+        add_clinical_abv(data, "Madurai", review_rows, retail, start, end, hidden=hidden,
+                         audit=audit, returns=returns, phones=phones)
         rows, linked, roster = prepare_review_sources(coimbatore_rows, coimbatore_audit,
                                                        coimbatore_returns, roles, start, end, require_activity=False)
-        add_clinical_abv(data, "Coimbatore", rows, linked, start, end, roster=roster)
+        add_clinical_abv(data, "Coimbatore", rows, linked, start, end, roster=roster,
+                         audit=coimbatore_audit, returns=coimbatore_returns, phones=coimbatore_audit.get("hospital_phones", {}))
         start = end + DAY
     data["doctor_sources"] = {unit: "VetBuddy and attributed GoFrugal (3123 and 3111)" for unit in UNITS}
     finance["includes_costs"] = include_costs

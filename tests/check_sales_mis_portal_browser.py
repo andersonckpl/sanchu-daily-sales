@@ -90,6 +90,15 @@ def main():
         page.locator("#query").press("Enter")
         assert page.locator("#fromDate").input_value() == "2026-12-03"
         assert page.locator("#sites button[aria-pressed=true]").inner_text() == "Coimbatore"
+        page.get_by_role("button", name="Walk-ins", exact=True).click()
+        page.locator("#query").fill("show sales by day")
+        page.locator("#query").press("Enter")
+        assert "₹587.00" in page.locator("#insights").inner_text()
+        page.get_by_role("button", name="Runo", exact=True).click()
+        assert page.locator("#fromDate").input_value() == page.locator("#toDate").input_value() == "2026-12-03"
+        page.set_viewport_size({"width": 390, "height": 844})
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.set_viewport_size({"width": 1280, "height": 900})
         page.get_by_role("button", name="More", exact=True).click()
         result = page.locator("#results")
         question = page.locator("#question")

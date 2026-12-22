@@ -145,6 +145,9 @@ class SalesMISPortalTests(TestCase):
         ])
         self.assertEqual(sum(Decimal(row[3]) for row in madurai) / sum(row[4] for row in madurai), Decimal("162.50"))
         self.assertIn([str(last), "Madurai", "225.00", 1], data["unit_abv"])
+        self.assertIn([str(last), "Madurai", "Dr Vairavasamy K", "Without diagnostics", "225", 1],
+                      data["departments"])
+        self.assertEqual(sum(data["bands"][-1][3:]), 1)
         self.assertFalse(data["finance"]["includes_costs"])
         self.assertNotIn("private-", json.dumps(data))
 
