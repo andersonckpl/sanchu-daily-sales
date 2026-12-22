@@ -59,3 +59,53 @@ footer{padding:24px 0 33px;color:var(--muted);font-size:12px}
 .report-actions select, .report-actions input { width: auto; max-width: 100%; }
 #sheetPreview { margin-top: .75rem; }
 
+
+/* Exploration dashboard */
+#explore{padding:28px 0 18px}
+.vbar,.switch,.dateset,#sections,#queryForm,#toolbar,.bounds{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.vbar,.bounds{justify-content:space-between}
+.switch{border:1px solid var(--line);background:#fff;border-radius:12px;padding:4px;gap:2px}
+.switch button,#sections button,#insights td button,#insights th button{color:var(--muted);background:transparent}
+.switch button[aria-pressed=true],.switch button:hover{color:#fff;background:var(--green)}
+.dateset input,.dateset select,#toolbar input{width:auto;font-size:13px}
+#sections{margin:22px 0 18px;border-bottom:1px solid #cbd8d1;gap:18px}
+#sections button{padding:10px 3px;border-radius:0;border-bottom:3px solid transparent}
+#sections button[aria-pressed=true],#sections button:hover{color:var(--green);border-color:#137859}
+#sections button:last-child{margin-left:auto}
+#queryForm{background:white;padding:6px;border:1px solid #ccdcd4;box-shadow:0 3px 10px #14392c05;border-radius:13px;flex-wrap:nowrap}
+#query{flex:1;border:0;padding-left:14px}
+#queryForm button{padding:9px 24px}
+#feedback:not(:empty),#insights .notice{color:#914516;margin:12px 0}
+#summary,.panels{display:grid;gap:14px;grid-template-columns:repeat(4,minmax(0,1fr))}
+#summary:not(:empty){margin-top:20px}
+#summary button,.panels section,#insights>.gridwrap{background:#fff;border-radius:15px;border:1px solid var(--line);padding:19px;color:var(--dark);text-align:left;min-width:0}
+#summary button:first-child{background:#124836;color:white}
+#summary button:hover{border-color:#278765;box-shadow:0 3px 10px #1b483017}
+#summary span,#summary small,.bounds,.panels small,.context{font-size:13px;font-weight:450;opacity:.82}
+#summary strong{display:block;font-size:clamp(21px,2.1vw,32px);letter-spacing:-.045em;margin:6px 0;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#toolbar{margin:18px 0;align-items:end;gap:12px}
+#toolbar label{display:grid;gap:4px;font-size:12px;color:var(--muted);margin:0;max-width:min(270px,100%)}
+#toolbar select{font-weight:500;font-size:14px}
+#toolbar button,#backDashboard{font-size:13px;background:#e0ece5;color:#154d39;min-height:39px}
+#toolbar button:last-child{margin-left:auto}
+#insights h2{font-size:19px;letter-spacing:-.03em;margin:0 0 6px}
+#insights .context{margin:6px 0 15px;color:var(--muted)}
+.panels{grid-template-columns:1.15fr 1fr;margin-bottom:25px}
+.spark{height:165px;display:flex;align-items:stretch;gap:4px;margin:15px 0 8px;border-bottom:1px solid var(--line);background:repeating-linear-gradient(to bottom,#edf2ef 0 1px,transparent 1px 33.33%)}
+.spark button{flex:1;display:flex;align-items:end;padding:0;max-width:60px;background:none}
+.spark button span{display:block;width:100%;background:#33866c;border-radius:4px 4px 0 0}
+.spark button:hover span{background:#e09754}
+.barline{display:grid;grid-template-columns:minmax(88px,1fr) 1.2fr minmax(85px,auto);align-items:center;gap:10px;width:100%;background:none;color:var(--dark);font-size:13px;text-align:left;font-weight:500;padding:8px 0}
+.barline:hover{background:#e6efe9}
+.barline strong{text-align:right}
+.track{display:block;background:#edf2ee;height:9px;border-radius:4px;overflow:hidden}
+.track span{display:block;background:#36977b;height:100%}
+.gridwrap{overflow:auto}
+#insights td,#insights th{text-align:right;white-space:nowrap;vertical-align:middle;font-size:14px;padding:12px}
+#insights td:first-child,#insights th:first-child{text-align:left}
+#insights td button,#insights th button{padding:0;font-size:inherit}
+#insights td button{color:var(--green);text-decoration:underline;text-underline-offset:4px;text-decoration-color:#b5cfc3}
+#insights tbody tr:hover{background:#f2f8f3}
+#advanced{padding-top:20px}
+@media(max-width:830px){#summary{grid-template-columns:repeat(2,minmax(0,1fr))}.panels{grid-template-columns:1fr}#sections{gap:8px 13px}#sections button{font-size:13px}#sections button:last-child{margin-left:0}.dateset{gap:5px}.dateset select{width:100%}.dateset input{flex:1;min-width:0;width:118px}.switch button{font-size:13px;padding:8px 11px}#summary button,.panels section,#insights>.gridwrap{padding:12px}#summary{gap:8px}.access{font-size:10px}.brand-secondary{display:none}#toolbar label{flex:1 1 125px}#toolbar select{width:100%}#explore{padding-top:14px}}
+

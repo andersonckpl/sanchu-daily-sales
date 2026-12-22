@@ -4,17 +4,36 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
-  <title>Sanchu | MIS Q&amp;A</title>
+  <title>Sanchu | MIS V2</title>
   <style>/* PORTAL_CSS */</style>
 </head>
 <body>
   <header class="top">
     <div class="shell top-inner">
       <div class="brand"><span class="brand-mark" aria-hidden="true">S</span>Sanchu <span class="brand-secondary">Animal Hospital</span></div>
-      <span class="access">Internal MIS</span>
+      <span id="freshness" class="access"></span>
     </div>
   </header>
   <main class="shell">
+    <section id="explore" aria-label="Performance dashboard">
+      <div class="vbar"><div id="sites" class="switch" aria-label="Unit"></div>
+        <div class="dateset"><select id="period" aria-label="Period">
+          <option value="mtd">Month to date</option><option value="latest">Latest day</option>
+          <option value="yesterday">Yesterday</option><option value="week">Last 7 days</option>
+          <option value="month">Last month</option><option value="all">All loaded dates</option>
+          <option value="custom">Custom dates</option></select>
+          <input type="date" aria-label="From date" id="fromDate"><span>–</span><input type="date" aria-label="Through date" id="toDate">
+        </div>
+      </div>
+      <nav id="sections" aria-label="Analysis sections"></nav>
+      <form id="queryForm"><input id="query" aria-label="Ask about this view" maxlength="300" placeholder="Ask about this view, or follow up…"><button>Ask</button></form>
+      <div id="feedback" role="status"></div>
+      <div id="summary"></div>
+      <div id="toolbar"></div>
+      <div id="insights" aria-live="polite"></div>
+    </section>
+    <section id="advanced" hidden>
+    <button id="backDashboard">← Dashboard</button>
     <section class="intro">
       <div><h1>MIS Q&amp;A</h1><p>Explore sales, costs, clinical activity, calls, and appointments across Madurai and Coimbatore.</p></div>
       <div class="coverage"><span id="coverageHeadline"></span><small id="coverageDates"></small></div>
@@ -55,6 +74,7 @@
       <label for="reportSelect">Report</label>
       <select id="reportSelect"></select>
       <div id="reportDetail" aria-live="polite"></div>
+    </section>
     </section>
     <footer>All dates use IST. Financial and clinical data come from separate source reports.</footer>
   </main>
