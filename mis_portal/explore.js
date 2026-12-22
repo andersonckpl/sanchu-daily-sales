@@ -110,11 +110,11 @@
     if (s.group === "Weekday") return new Date(day+"T00:00:00Z").toLocaleDateString("en-GB",{weekday:"long",timeZone:"UTC"});
     return detail;
   }
-  function rowsFor(s) {
+  function rowsFor(s, pool = false) {
     const map = new Map();
     function add(day, unit, detail, values) {
       if (!inRange(s,day,unit)) return;
-      const key = groupKey(s,day,unit,detail);
+      const key = pool ? "Combined" : groupKey(s,day,unit,detail);
       const r = map.get(key) || {key};
       for (const [k,v] of Object.entries(values)) {
         if (v != null) r[k] = (r[k] || 0) + Number(v);
@@ -147,7 +147,7 @@
         add(d,u,dept,{visits,linked});
       }
     } else if (s.section === "ABV") {
-      if (s.group === "Conversions") {
+      if (s.group === "Conversions" || s.conversionSummary) {
         for (const [d,u,name,ip,base,linked,bills] of data.conversions || []) {
           if (staffMatch(s,u,name)) add(d,u,person(u,name),{ip,base,linkedBills:linked,bills});
         }
@@ -219,7 +219,7 @@
     incoming:["Answered",num], missed:["Missed",num], outgoing:["Outbound",num],
     calls:["Calls",num], answer:["Answer %",pct]
   };
-  const primary = s => s.group==="Conversions" ? "ipRate" : s.group==="Bill bands" ? "cases" : s.group==="Bath" ? "baths" :
+  const primary = s => s.group==="Conversions" || s.conversionSummary ? "ipRate" : s.group==="Bill bands" ? "cases" : s.group==="Bath" ? "baths" :
     ({Sales:"net",Overview:"net",ABV:"abv","Walk-ins":"visits",Grooming:"comboRate",Runo:"calls"})[s.section];
   function drawBars(host, rows, key, onClick) {
     const max = Math.max(1,...rows.map(r => Math.abs(r[key] || 0)));
@@ -230,7 +230,7 @@
       const fill = element("span");
       fill.style.width = Math.abs(r[key] || 0)/max*100+"%";
       track.append(fill);
-      line.append(element("span",label(r.key)),track,element("strong",fields[key][1](r[key])));
+      line.append(element("span",label(r.key)+(r.unit?" · "+r.unit:"")),track,element("strong",fields[key][1](r[key])));
       host.append(line);
     }
   }
@@ -243,19 +243,29 @@
     const target = selected.map(u => Number(data.targets?.[u+"|"+s.to.slice(0,7)]));
     const canTarget = target.every(Boolean) && s.from===s.to.slice(0,7)+"-01";
     const net = valid(sales) ? total(sales,"net") : null;
-    function tile(title, value, section, hint) {
+    function tile(title, value, section, hint, rows, format) {
       const tile = button("",()=>update({section}));
-      tile.append(element("small",title), element("strong",value),element("span",hint));
+      tile.append(element("small",title));
+      if (s.site==="Both") {
+        for (const unit of selected) {
+          const row=rows.find(r=>r.key===unit);
+          const line=element("span",unit,"unit-line");
+          line.append(element("b",row ? format(row) : "—"));
+          tile.append(line);
+        }
+        tile.append(element("small","Combined","pool-label"));
+      }
+      tile.append(element("strong",value),element("span",hint));
       sum.append(tile);
     }
-    tile("Net sales",cash(net),"Sales",canTarget && net != null ? pct(net/target.reduce((a,b)=>a+b))+" of monthly target" : "Before GST · after returns");
-    tile("Clinical ABV",cash(valid(abv) ? ratio(total(abv,"net"),total(abv,"cases")) : null),"ABV","Per eligible clinical pet-day");
-    tile("Walk-ins",num(valid(visits) && !missingVisits(s) ? total(visits,"visits") : null),"Walk-ins","Unique pets per day");
+    tile("Net sales",cash(net),"Sales",canTarget && net != null ? pct(net/target.reduce((a,b)=>a+b))+" of monthly target" : "Before GST · after returns",sales,r=>cash(r.net));
+    tile("Clinical ABV",cash(valid(abv) ? ratio(total(abv,"net"),total(abv,"cases")) : null),"ABV","Per eligible clinical pet-day",abv,r=>cash(r.abv));
+    tile("Walk-ins",num(valid(visits) && !missingVisits(s) ? total(visits,"visits") : null),"Walk-ins","Unique pets per day",visits,r=>missingVisits({...s,site:r.key})?"—":num(r.visits));
     const staff = unitsView("Grooming");
-    tile("Combo conversion",pct(valid(staff) ? ratio(total(staff,"combos"),total(staff,"visits")) : null),"Grooming","Across groomer visits");
+    tile("Combo conversion",pct(valid(staff) ? ratio(total(staff,"combos"),total(staff,"visits")) : null),"Grooming","Across groomer visits",staff,r=>pct(r.comboRate));
     const panels = element("div",undefined,"panels");
     const trend = element("section"), mix = element("section");
-    trend.append(element("h2","Daily sales"),element("small",periodLabel(s.from,s.to)));
+    trend.append(element("h2",s.site==="Both"?"Combined daily sales":"Daily sales"),element("small",periodLabel(s.from,s.to)));
     const daily = rowsFor({...s,section:"Sales",group:"Day"}).sort((a,b)=>a.key.localeCompare(b.key));
     const chart = element("div",undefined,"spark");
     const high = Math.max(1,...daily.map(r=>Math.abs(r.net)));
@@ -272,7 +282,7 @@
     const bounds = element("div",undefined,"bounds");
     bounds.append(element("span",dayLabel(s.from)),element("span",dayLabel(s.to)));
     trend.append(bounds);
-    mix.append(element("h2","Revenue by department"));
+    mix.append(element("h2",s.site==="Both"?"Combined revenue by department":"Revenue by department"));
     const byDept = rowsFor({...s,section:"Sales",group:"Department"}).sort((a,b)=>b.net-a.net);
     drawBars(mix,byDept.slice(0,6),"net",r=>update({section:"Sales",dept:r.key,group:"Day"}));
     if (!byDept.length) mix.append(element("p","Department data unavailable."));
@@ -285,7 +295,7 @@
   }
   function drill(r) {
     const s = state;
-    if (s.group==="Unit") return update({site:r.key,section:s.section==="Overview"?"Sales":s.section,group:sections[s.section==="Overview"?"Sales":s.section][0]});
+    if (r.key==="Combined" || data.units.includes(r.key)) return update({site:r.key==="Combined"?"Both":r.key,section:s.section==="Overview"?"Sales":s.section,group:sections[s.section==="Overview"?"Sales":s.section][0]});
     if (s.group==="Day") return update({from:r.key,to:r.key,preset:"custom",group:sections[s.section][0]});
     if (["Doctor","Groomer"].includes(s.group)) {
       return update({people:[r.key],top:0,group:s.section==="ABV"?"Department":"Day"});
@@ -302,8 +312,25 @@
     if (!s.reverse) rows.reverse();
     return s.top ? rows.slice(0,s.top) : rows;
   }
+  function displayRows(s) {
+    const rows=rowsFor(s);
+    if (s.site!=="Both") return rankRows(s,rows);
+    if (s.group==="Unit") {
+      const ordered=data.units.map(key=>rows.find(r=>r.key===key) || {key});
+      const combined=rows.length===data.units.length ? rowsFor(s,true)[0] : null;
+      return [...(s.sort ? rankRows({...s,top:0},ordered) : ordered),combined || {key:"Combined"}];
+    }
+    const ranked=rankRows(s,rows);
+    if (["Doctor","Groomer","Conversions"].includes(s.group) || s.people.length) return ranked;
+    const maps=data.units.map(site=>new Map(rowsFor({...s,site}).map(r=>[r.key,r])));
+    return ranked.flatMap(r=>[
+      ...data.units.map((unit,i)=>({...maps[i].get(r.key),key:r.key,unit})),
+      {...r,unit:"Combined"}
+    ]);
+  }
   function tableView(s,host) {
-    const rows = rankRows(s,rowsFor(s));
+    const rows = displayRows(s);
+    const split=!!rows[0]?.unit;
 
     if (!rows.length) {
       host.append(element("p","No verified rows for this selection. Try another date or clear the filter.","notice"));
@@ -322,7 +349,7 @@
     const prev = s.compare ? baseline(s) : null;
     const issue = prev && rangeProblem(prev.from,prev.to);
     if (prev) host.append(element("p",issue || "Compared with "+periodLabel(prev.from,prev.to)+" · "+fields[metric][0],"context"));
-    const previous = prev && !issue ? rowsFor(prev) : [];
+    const previous = prev && !issue ? displayRows({...prev,top:0}) : [];
     const compare = previous.length>0;
     const grid = element("table");
     const head = grid.createTHead().insertRow();
@@ -332,6 +359,7 @@
       th.append(button(title+(s.sort===k ? (s.reverse?" ↓":" ↑"):""),()=>update({sort:k,reverse:s.sort!==k || !s.reverse})));
       head.append(th);
     }
+    if (split) head.insertBefore(element("th","Unit"),head.children[1]);
     if (compare) for (const title of ["Previous","Change",fields[metric][1]===pct?"Δ pp":"Change %"]) head.append(element("th",title));
     const body = grid.createTBody();
     const max = Object.fromEntries(columns.map(k=>[k,Math.max(1e-8,...rows.map(r=>r[k]||0))]));
@@ -341,6 +369,8 @@
       const cell = tr.insertCell();
       if (["Unit","Doctor","Groomer","Day"].includes(s.group) || (s.group==="Department" && s.people.length<2)) cell.append(button(title,()=>drill(r)));
       else cell.textContent = title;
+      if (split) tr.insertCell().textContent=r.unit;
+      if (r.unit==="Combined" || r.key==="Combined") tr.className="pooled";
       for (const k of columns) {
         const td = tr.insertCell();
         td.textContent = fields[k][1](r[k]);
@@ -348,7 +378,7 @@
       }
       if (compare) {
         const key = s.group==="Day" ? offsetDay(r.key,(Date.parse(prev.from)-Date.parse(s.from))/86400000) : r.key;
-        const a = previous.find(x=>x.key===key)?.[metric], b=r[metric];
+        const a = previous.find(x=>x.key===key && x.unit===r.unit)?.[metric], b=r[metric];
         const diff = a==null || b==null ? null : b-a;
         tr.insertCell().textContent=fields[metric][1](a);
         tr.insertCell().textContent=fields[metric][1](diff);
@@ -453,6 +483,11 @@
       Runo:"Verified MTD call rows. Answer rate uses answered and missed inbound calls."
     };
     host.append(title,element("p",[desc[s.section],s.top?"Top "+s.top:"",s.exclude?"Excluding "+label(s.exclude):""].filter(Boolean).join(" · "),"context"));
+    if (s.site==="Both" && (["Doctor","Groomer","Conversions"].includes(s.group) || (s.people.length && s.group!=="Unit"))) {
+      host.append(element("h3","Unit performance"));
+      tableView({...s,conversionSummary:s.group==="Conversions",group:"Unit",view:"Table",sort:"",top:0},host);
+      host.append(element("h3",s.group+" detail"));
+    }
     tableView(s,host);
     if (s.section==="Runo") {
       for (const u of units(s)) {

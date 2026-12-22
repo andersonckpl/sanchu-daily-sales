@@ -109,3 +109,7 @@ footer{padding:24px 0 33px;color:var(--muted);font-size:12px}
 #advanced{padding-top:20px}
 @media(max-width:830px){#summary{grid-template-columns:repeat(2,minmax(0,1fr))}.panels{grid-template-columns:1fr}#sections{gap:8px 13px}#sections button{font-size:13px}#sections button:last-child{margin-left:0}.dateset{gap:5px}.dateset select{width:100%}.dateset input{flex:1;min-width:0;width:118px}.switch button{font-size:13px;padding:8px 11px}#summary button,.panels section,#insights>.gridwrap{padding:12px}#summary{gap:8px}.access{font-size:10px}.brand-secondary{display:none}#toolbar label{flex:1 1 125px}#toolbar select{width:100%}#explore{padding-top:14px}}
 
+
+#summary .unit-line{display:flex;justify-content:space-between;flex-wrap:wrap;gap:3px;margin-top:8px;opacity:1;font-variant-numeric:tabular-nums}
+#summary .pool-label{display:block;border-top:1px solid #899e973d;padding-top:9px;margin-top:10px}
+#insights tr.pooled td{background:#e8f5ee;font-weight:700;border-bottom:2px solid #bbdacf}
