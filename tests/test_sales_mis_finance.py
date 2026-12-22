@@ -62,3 +62,26 @@ class FinanceReconciliationTests(TestCase):
             "return_lines_without_original_bill": 1,
             "wastage_lines_with_unmapped_kom": 1,
         })
+
+    def test_cost_detail_reconciles_by_day_and_source(self):
+        first, last = date(2026, 12, 1), date(2026, 12, 3)
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "sales.csv"
+            path.write_text(
+                "S.No,Outlet Name,Bill Dt.,Bill No,Item Amt BeforeGST,Sold Qty,PO No,Cost WOT,Phone1,ItemCode,Item Name\n"
+                "1,Sanchu Madurai,01-12-2026,M1,100,1,,41,,10,Feed A\n"
+                "2,Sanchu Madurai,02-12-2026,M2,200,1,VOW,80,,10,Feed A\n")
+            returns = report(("Outlet Name", "Return Date", "Sold Billdate", "Sold Billno", "Return value(WOT)"),
+                             [("Sanchu Madurai", "03-12-2026", "01-12-2026", "M1", 10)])
+            wastage = report(("OUTLET NAME", "Tran Date", "ItemCode", "Reason", "Wastage Value(WOT)"), [
+                ("Sanchu Madurai", "02-12-2026", 20, "", 15),
+                ("Sanchu Madurai", "02-12-2026", 20, "Vet on Wheels", 30),
+                ("Sanchu Madurai", "02-12-2026", 21, "", 40)])
+            master = report(("Item Code", "Item Name", "KOM", "Category"),
+                            [(10, "Feed A", "FEED", "Food"), (20, "Medicine B", "MEDICINE", ""),
+                             (21, "Shampoo", "GROOMING", "")])
+            data = reconcile(path, returns, wastage, master, first, last, product_costs={})
+            self.assertEqual(data["cost_lines"], [
+                ["2026-12-01", "Madurai", "Product", "FOOD", "10", "Feed A", "41"],
+                ["2026-12-02", "Madurai", "Clinical", "MEDICINE", "20", "Medicine B", "15"]])
+            self.assertEqual(data["units"]["Madurai"]["net_retail_before_gst"], "90")

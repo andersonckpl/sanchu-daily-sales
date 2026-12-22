@@ -85,7 +85,7 @@ def read_sales(path, *, include_costs=True):
 
 
 def reconcile(sales_path, returns, wastage, master, first, last, *, vow_phones=None, include_costs=True, product_costs=None):
-    from closing_stock_validation import code_text, columns, field_date, number
+    from closing_stock_validation import code_text, columns, field_date, number, header
     from daily_sales_rules import RETAIL_PHONE_COLUMNS, canonical, has_vow_po, retail_phones
     from sales_mis_archive import UNITS
 
@@ -168,7 +168,12 @@ def reconcile(sales_path, returns, wastage, master, first, last, *, vow_phones=N
         if not is_vow:
             daily[return_day, unit][1] += amount
 
+    detail = defaultdict(Decimal)
     if include_costs:
+        item_names, categories = {}, {}
+        name_index = master[2].get(header("Item Name"))
+        category_index = next((master[2][header(k)] for k in ("Item Category", "Category Name", "Category")
+                               if header(k) in master[2]), None)
         c = columns(master, ("Item Code", "KOM"))
         by_code = {}
         for row in master[3]:
@@ -179,8 +184,19 @@ def reconcile(sales_path, returns, wastage, master, first, last, *, vow_phones=N
             if code in by_code and by_code[code] != kom:
                 raise ValueError("13033 contains conflicting KOM values for an item code.")
             by_code[code] = kom
+            if name_index is not None:
+                item_names[code] = str(row[name_index] or "").strip()
+            if category_index is not None:
+                categories[code] = " ".join(str(row[category_index] or "").upper().split())
         if not by_code:
             raise ValueError("13033 contains no Item Master entries.")
+
+        def group(code):
+            return categories.get(code) or by_code.get(code) or "Unmapped"
+
+        if product_costs is not None:
+            for (day, unit, code, name), amount in product_costs.items():
+                detail[day, unit, "Product", group(code), code, name] += amount
 
         c = columns(wastage, ("OUTLET NAME", "Tran Date", "ItemCode", "Reason", "Wastage Value(WOT)"))
         for row in wastage[3]:
@@ -190,7 +206,7 @@ def reconcile(sales_path, returns, wastage, master, first, last, *, vow_phones=N
                 unit = next((candidate for candidate in UNITS if canonical(candidate) in outlet), None)
             if not unit:
                 continue
-            transaction_date(row[c["Tran Date"]], wastage[4])
+            day = transaction_date(row[c["Tran Date"]], wastage[4])
             cost = number(row[c["Wastage Value(WOT)"]], "3218 Wastage Value(WOT)")
             reason = canonical(row[c["Reason"]])
             if is_vow_wastage(outlet) or is_vow_wastage(reason):
@@ -201,6 +217,9 @@ def reconcile(sales_path, returns, wastage, master, first, last, *, vow_phones=N
                 flags[unit]["wastage_lines_with_unmapped_kom"] += 1
                 category = "unmapped_wastage_wot"
             totals[unit][category] += cost
+            if category == "consultation_cogs" and product_costs is not None:
+                code = code_text(row[c["ItemCode"]])
+                detail[str(day), unit, "Clinical", group(code), code, item_names.get(code) or code] += cost
 
     sales_keys = ("sales_before_gst", "returns_wot", "vow_sales_before_gst", "vow_returns_wot")
     amount_keys = AMOUNTS if include_costs else sales_keys
@@ -211,7 +230,15 @@ def reconcile(sales_path, returns, wastage, master, first, last, *, vow_phones=N
         if vow_phones is not None:
             summary[unit]["vow_violation_bills"] = len(violations[unit])
         summary[unit]["review"] = dict(flags[unit])
-    return {"from": first.isoformat(), "to": last.isoformat(), "units": summary,
+    extra = {}
+    if include_costs and product_costs is not None:
+        for unit in UNITS:
+            for dept, field in (("Clinical", "consultation_cogs"), ("Product", "product_cost_wot_as_exported")):
+                amount = sum(value for key, value in detail.items() if key[1:3] == (unit, dept))
+                if amount != totals[unit][field]:
+                    raise ValueError("Portal COGS detail differs from verified totals.")
+        extra["cost_lines"] = [[*key, str(value)] for key, value in sorted(detail.items())]
+    return {**extra, "from": first.isoformat(), "to": last.isoformat(), "units": summary,
             "daily": [[str(day), unit, format(sold, "f"), format(returned, "f")]
                       for (day, unit), (sold, returned) in sorted(daily.items())]}
 

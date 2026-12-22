@@ -60,6 +60,11 @@ def main():
         ],
         "finance": {"from": "2026-12-01", "to": "2026-12-03", "daily": [
             ["2026-12-03", "Madurai", "66", "6"], ["2026-12-03", "Coimbatore", "150", "13"],
+        ], "cost_lines": [
+            ["2026-12-03", "Madurai", "Product", "FOOD", "101", "Food A", "30"],
+            ["2026-12-03", "Coimbatore", "Product", "FOOD", "102", "Food B", "10"],
+            ["2026-12-03", "Coimbatore", "Clinical", "MEDICINE", "103", "Medicine C", "45"],
+            *[["2026-12-01", "Coimbatore", "Product", f"Group {i}", str(i), f"Item {i}", str(i)] for i in range(1,13)],
         ], "product_costs": [
             ["2026-12-01", "Coimbatore", "A", "Earlier item", "500"],
             ["2026-12-03", "Coimbatore", "B", "Latest item", "137"],
@@ -88,6 +93,26 @@ def main():
         assert page.locator("#insights tbody tr td:nth-child(2)").all_inner_texts() == ["Madurai", "Coimbatore", "Combined"]
         assert "₹1,027.00" in page.locator("#insights tr.pooled").inner_text()
         nav = page.locator("#sections")
+        nav.get_by_role("button", name="COGS", exact=True).click()
+        table = page.locator("#insights tbody")
+        assert "₹197.00" in table.inner_text() and "20.3%" in table.inner_text()
+        assert "₹450.00" in table.inner_text() and "10.0%" in table.inner_text()
+        page.locator("#query").fill("Top 10 product COGS categories")
+        page.locator("#query").press("Enter")
+        assert "FOOD" in table.inner_text() and "MEDICINE" not in table.inner_text()
+        assert "₹40.00" in table.inner_text()
+        table.get_by_role("button", name="FOOD", exact=True).first.click()
+        assert "Food A" in table.inner_text() and "Food B" in table.inner_text()
+        page.locator("#query").fill("clinical COGS day wise")
+        page.locator("#query").press("Enter")
+        assert "₹45.00" in table.inner_text() and "Food A" not in table.inner_text()
+        assert page.locator("#fromDate").input_value() == "2026-12-03"
+        page.select_option("#period", "mtd")
+        page.locator("#query").fill("Top 10 product categories")
+        page.locator("#query").press("Enter")
+        assert table.locator("tr.pooled").count() == 10
+        assert "Group 12" in table.inner_text() and "Group 3" not in table.inner_text()
+        page.select_option("#period", "latest")
         assert "Grooming" not in nav.inner_text()
         nav.get_by_role("button", name="Department", exact=True).click()
         assert "Walk-ins" in page.locator("#insights thead").inner_text()
