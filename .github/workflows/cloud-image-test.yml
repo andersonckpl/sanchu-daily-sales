@@ -21,6 +21,8 @@ on:
   schedule:
     - cron: '41 0 * * *' # 06:11 IST preparation.
     - cron: '5 1 * * *' # 06:35 IST backup preparation.
+    - cron: '17 2 * * *' # 07:47 IST retry if a dated image is missing.
+    - cron: '31 3 * * *' # 09:01 IST recovery after the sales buffer.
 
 permissions:
   contents: read

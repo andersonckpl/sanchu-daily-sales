@@ -238,7 +238,7 @@ def build_scorecard(day, regular, excluded, covered, provenance, masters, *, ret
     return data
 
 
-def prepare(folder, delivery_day, *, review=False, review_only=False):
+def prepare(folder, delivery_day, *, review=False, review_only=False, sales_only=False):
     from PIL import Image
     from cloud_master_config import decrypt_bundle
     from daily_sales_image import render
@@ -288,7 +288,7 @@ def prepare(folder, delivery_day, *, review=False, review_only=False):
                 png.verify()
             print(f"Coimbatore scorecard for {report_day} passed export and image checks. "
                   f"Review notes on the image: {len(data['issues'])}.", flush=True)
-        if review:
+        if review and not sales_only:
             from coimbatore_daily_reports import render_review
 
             try:

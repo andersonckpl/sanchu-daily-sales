@@ -184,8 +184,7 @@ def main(*, review=False, replacement_only_on=None):
         current = india_now()
         return current.date() == delivery_day and sales_preparation_allowed(current, delivered)
 
-    preparation_allowed = review_allowed if review else sales_preparation_allowed
-    if not preparation_allowed(now, delivered):
+    if (review and delivery_day <= PILOT_DATE) or not sales_preparation_allowed(now, delivered):
         print('Outside the authorized delivery window.')
         return
     commit = setting('GITHUB_SHA', r'[a-f0-9]{40}')
@@ -206,13 +205,13 @@ def main(*, review=False, replacement_only_on=None):
 
     due = now.replace(hour=SALES_DELIVERY_TIME.hour, minute=SALES_DELIVERY_TIME.minute,
                       second=0, microsecond=0)
-    preparation_seconds = 0 if review else max(0, (due - now).total_seconds())
+    preparation_seconds = max(0, (due - now).total_seconds())
     deadline = monotonic() + preparation_seconds + 8 * 60
     while True:
         bundle = scorecard.download(delivery_day, token, review=review)
         if bundle is not None:
             break
-        if monotonic() >= deadline or not (can_deliver() if review else can_prepare()):
+        if monotonic() >= deadline or not can_prepare():
             raise DeliveryHold('The validated scorecard did not become available.')
         print('Waiting for the validated scorecard.', flush=True)
         sleep(30)
@@ -221,7 +220,7 @@ def main(*, review=False, replacement_only_on=None):
     state = green_request(f'{api}/waInstance{instance}/getStateInstance/{credential}')
     if state.get('stateInstance') != 'authorized':
         raise DeliveryHold('Green API instance is not authorized.')
-    if not review and preparation_seconds:
+    if preparation_seconds:
         print('Scorecard ready. Holding for the 09:00 IST send.', flush=True)
         while (remaining := (due - india_now()).total_seconds()) > 0:
             sleep(remaining)

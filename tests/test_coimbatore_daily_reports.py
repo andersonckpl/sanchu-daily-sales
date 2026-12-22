@@ -16,7 +16,6 @@ from cloud_delivery_policy import IST
 class CoimbatoreDailyReportsTests(TestCase):
     def test_preload_uses_only_todays_production_images(self):
         self.assertEqual(reports.SEND_TIME, time(9))
-        self.assertEqual(reports.REVIEW_TIME, time(9, 5))
         today = date(2026, 12, 22)
         day = today - timedelta(days=1)
         run = dict(id=42, head_branch="main", event="workflow_dispatch", conclusion="success",
@@ -44,6 +43,15 @@ class CoimbatoreDailyReportsTests(TestCase):
             for report in reports.REPORTS:
                 path = reports.image_path(Path(tmp) / "coimbatore-reports", report, day)
                 self.assertEqual(path.read_bytes(), image.getvalue())
+
+    def test_review_job_recovers_independently_of_saved_sales(self):
+        today = date(2026, 12, 22)
+        with patch.dict(os.environ, {"COIMBATORE_REPORT": "review"}), \
+                patch.object(reports, "outstanding", return_value=["sales", "review"]):
+            self.assertEqual(reports.pending_reports(today - timedelta(days=1), "test"), ["review"])
+        with patch.dict(os.environ, {"COIMBATORE_REPORT": "sales"}), \
+                patch.object(reports, "outstanding", return_value=["review"]):
+            self.assertEqual(reports.pending_reports(today - timedelta(days=1), "test"), [])
 
     def test_saved_sales_survives_missing_review(self):
         today = date(2026, 12, 22)

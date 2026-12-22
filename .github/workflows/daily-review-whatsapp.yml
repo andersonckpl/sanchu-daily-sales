@@ -2,9 +2,10 @@ name: Madurai Daily Review WhatsApp
 
 on:
   schedule:
-    - cron: '33 1 * * *' # 07:03 IST runner request; delivery opens at 07:44.
-    - cron: '7 2 * * *' # 07:37 IST backup runner request.
-    - cron: '21 2 * * *' # 07:51 IST late fallback.
+    - cron: '14 3 * * *' # 08:44 IST preload.
+    - cron: '24 3 * * *' # 08:54 IST standby.
+    - cron: '35 3 * * *' # 09:05 IST recovery.
+    - cron: '55 3 * * *' # 09:25 IST recovery.
   workflow_dispatch:
     inputs:
       source_run:
@@ -21,7 +22,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: madurai-daily-review-whatsapp
+  group: madurai-daily-review-whatsapp-${{ github.event.schedule || 'dispatch' }}
   cancel-in-progress: false
 
 jobs:
@@ -54,19 +55,6 @@ jobs:
           if [[ -n "$REPORT_RECOVERY_DATE" && "$REPORT_RECOVERY_DATE" != "$(TZ=Asia/Kolkata date +%F)" ]]; then
             echo 'The requested delivery date is not today in IST.'
             exit 1
-          fi
-          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
-            python cloud_delivery_policy.py python - <<'PY'
-          from time import sleep
-          from cloud_delivery_policy import REVIEW_DELIVERY_TIME, india_now
-          now = india_now()
-          opens = now.replace(
-              hour=REVIEW_DELIVERY_TIME.hour, minute=REVIEW_DELIVERY_TIME.minute,
-              second=0, microsecond=0,
-          )
-          if now < opens:
-              sleep((opens - now).total_seconds())
-          PY
           fi
           python cloud_delivery_policy.py python green_api_daily_sales.py --review
 
