@@ -167,9 +167,11 @@ def verify_pilot_receipts(url, outgoing):
         raise DeliveryHold(f'Pilot receipt unconfirmed for {len(pending)} chat(s). Recurring delivery remains paused.')
 
 
-def main(*, review=False):
+def main(*, review=False, replacement_only_on=None):
     now = india_now()
     delivery_day = now.date()
+    if replacement_only_on is not None and replacement_only_on != delivery_day.isoformat():
+        raise DeliveryHold('The targeted send date must match today in IST.')
     token = setting('GH_TOKEN', GITHUB_TOKEN_PATTERN)
     delivered = delivery_day > PILOT_DATE and pilot_verified(token)
     policy = review_allowed if review else send_allowed
@@ -193,6 +195,13 @@ def main(*, review=False):
     credential = setting('GREEN_API_TOKEN', r'[A-Za-z0-9_-]+')
     is_pilot = delivery_day == PILOT_DATE
     numbers = madurai_priority_recipients(is_pilot=is_pilot)
+    if replacement_only_on is not None:
+        _, new_number = setting(
+            'MADURAI_PRIORITY_RECIPIENT_SWAP', f'{PHONE_PATTERN}:{PHONE_PATTERN}'
+        ).split(':')
+        if is_pilot or new_number not in numbers:
+            raise DeliveryHold('The replacement recipient is not on the Madurai priority roster.')
+        numbers = [new_number]
     report_day = delivery_day - timedelta(days=1)
 
     due = now.replace(hour=SALES_DELIVERY_TIME.hour, minute=SALES_DELIVERY_TIME.minute,
@@ -268,9 +277,11 @@ def main(*, review=False):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--review', action='store_true', help='Send the Madurai Daily Review scorecard')
+    parser.add_argument('--replacement-only-on', metavar='YYYY-MM-DD',
+                        help='Send only to the configured replacement recipient on this IST date')
     args = parser.parse_args()
     try:
-        main(review=args.review)
+        main(review=args.review, replacement_only_on=args.replacement_only_on)
     except DeliveryHold as error:
         print('Delivery stopped. ' + str(error))
         raise SystemExit(1) from None
