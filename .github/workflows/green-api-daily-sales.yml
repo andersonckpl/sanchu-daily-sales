@@ -92,6 +92,8 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Install verification dependency
+        run: python3 -m pip install --disable-pip-version-check 'Pillow==11.3.0'
       - name: Verify the Madurai WhatsApp recipient swap without sending
         env:
           GREEN_API_RECIPIENT_NUMBER: ${{ secrets.GREEN_API_RECIPIENT_NUMBER }}
@@ -112,7 +114,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 -m pip install --disable-pip-version-check 'Pillow==11.3.0'
           python3 - <<'PY'
           import os
           from datetime import timedelta
