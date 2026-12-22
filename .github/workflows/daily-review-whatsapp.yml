@@ -49,6 +49,7 @@ jobs:
           GREEN_API_TOKEN: ${{ secrets.GREEN_API_TOKEN }}
           GREEN_API_RECIPIENT_NUMBER: ${{ secrets.GREEN_API_RECIPIENT_NUMBER }}
           GREEN_API_ADDITIONAL_NUMBERS: ${{ secrets.GREEN_API_ADDITIONAL_NUMBERS }}
+          MADURAI_PRIORITY_RECIPIENT_SWAP: ${{ secrets.MADURAI_PRIORITY_RECIPIENT_SWAP }}
         run: |
           if [[ -n "$REPORT_RECOVERY_DATE" && "$REPORT_RECOVERY_DATE" != "$(TZ=Asia/Kolkata date +%F)" ]]; then
             echo 'The requested delivery date is not today in IST.'
