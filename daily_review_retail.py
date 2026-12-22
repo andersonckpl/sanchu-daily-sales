@@ -55,6 +55,10 @@ def download_doctor_report(folder, first, report_day, *, outlet=OUTLET):
             report = read_report(target.name, target.read_bytes())
         finally:
             context.close()
+    return doctor_bills_from_report(report, first, report_day, outlet)
+
+
+def doctor_bills_from_report(report, first, report_day, outlet):
     period = rf'\bfrom\s+{first:%d-%m-%Y}\s+(?:to\s+)?{report_day:%d-%m-%Y}\b'
     if 'All Shop Name' not in report[1] or not re.search(period, report[1], re.I):
         raise ValueError('3111 did not verify the required dates and outlet scope.')
@@ -325,13 +329,13 @@ def verified_doctor_bills(first, report_day, timeout, *, outlet=OUTLET):
             for day, bill, lines in payload}
 
 
-def prepare_clinical_inputs(records, vet_files, audit, returns, roles, first, report_day, *, timeout=150):
+def prepare_clinical_inputs(records, vet_files, audit, returns, roles, first, report_day, *, timeout=150, verified_bills=None):
     # P00190 was confirmed as a wrong-unit entry in the Madurai Daily Review.
     rows = [row for row in records if first <= row['date'] <= report_day and not (
         row['source'] == 'Vetbuddy' and row['role'] == 'Doctor'
         and doctor_id(row['doctor']) == 'P00190')]
     source_phones = vet_phone_index(vet_files, first, report_day)
-    doctors = verified_doctor_bills(first, report_day, timeout)
+    doctors = verified_bills if verified_bills is not None else verified_doctor_bills(first, report_day, timeout)
     eligible = set()
     baseline = summarize(rows, first, report_day, eligible_clinical=eligible)
     hidden = {'P00182'} if not baseline[0]['Clinical'].get('P00182', (0, None))[0] else set()

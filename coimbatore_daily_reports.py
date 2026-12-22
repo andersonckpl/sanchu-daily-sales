@@ -20,7 +20,7 @@ def image_path(folder, report, day):
     return folder / f"{REPORTS[report]} {day}.png"
 
 
-def prepare_review_sources(records, audit, returns, roles, first, report_day, *, require_activity=True):
+def prepare_review_sources(records, audit, returns, roles, first, report_day, *, require_activity=True, verified_bills=None):
     from daily_review_retail import (doctor_id, eligible_phone_links,
                                      link_retail, verified_doctor_bills)
     from daily_review_scorecard import grooming_identity, summarize
@@ -49,7 +49,7 @@ def prepare_review_sources(records, audit, returns, roles, first, report_day, *,
             raise ValueError("No verified Coimbatore clinical pet-days were available.")
         return rows, {}, roster
     aliases, phones = eligible_phone_links(audit["hospital_phones"], rows, eligible, roles, doctors=doctors)
-    doctor_bills = verified_doctor_bills(first, report_day, 420, outlet=OUTLET)
+    doctor_bills = verified_bills if verified_bills is not None else verified_doctor_bills(first, report_day, 420, outlet=OUTLET)
     if not doctor_bills:
         raise ValueError("3111 contained no verified Coimbatore bills.")
     linked, _ = link_retail(rows, audit, doctor_bills, returns, aliases, phones, report_day)
@@ -251,5 +251,3 @@ if __name__ == "__main__":
     except Exception as error:
         print(f"Coimbatore reports stopped ({type(error).__name__}).", flush=True)
         raise SystemExit(1) from None
-
-

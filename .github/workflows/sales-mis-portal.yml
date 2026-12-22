@@ -1,6 +1,9 @@
 name: Build private Sales MIS Q&A portal
 
 on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/sales-mis-portal.yml']
   schedule:
     - cron: '47 5 * * *'  # 11:17 IST after daily dispatch
     - cron: '17 8 1 * *'  # 13:47 IST on the first, close the prior month
@@ -115,9 +118,9 @@ jobs:
           python -I portal_feed.py "$RUNNER_TEMP/portal/Sales-MIS-Portal.html"
 
   historical:
-    if: github.event_name == 'workflow_dispatch' && inputs.backfill && github.ref == 'refs/heads/main' && github.event.repository.private
+    if: (((github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Resume verified FY26-27 historical import'))) || (github.event_name == 'workflow_dispatch' && inputs.backfill)) && github.ref == 'refs/heads/main' && github.event.repository.private
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       max-parallel: 3
@@ -137,6 +140,7 @@ jobs:
       - name: Build the offline portal from verified summaries
         env:
           PORTAL_ACTIONS_TOKEN: ${{ github.token }}
+          PORTAL_BACKFILL: "1"
           PERIOD: ${{ matrix.period }}
           SANCHU_CLOUD_MASTER_KEY: ${{ secrets.SANCHU_CLOUD_MASTER_KEY }}
           SANCHU_CLOUD_DOWNLOAD_TEST: '1'
@@ -160,7 +164,7 @@ jobs:
     needs: [historical, build]
     if: >-
       always() && !cancelled() && github.event.repository.private && github.ref == 'refs/heads/main' &&
-      ((inputs.backfill && needs.historical.result == 'success') ||
+      (((inputs.backfill || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Resume verified FY26-27 historical import'))) && needs.historical.result == 'success') ||
        (github.event.schedule == '17 8 1 * *' && needs.build.result == 'success'))
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -173,7 +177,7 @@ jobs:
           persist-credentials: false
       - env:
           GH_TOKEN: ${{ github.token }}
-          BACKFILL: ${{ inputs.backfill }}
+          BACKFILL: ${{ inputs.backfill || github.event_name == 'push' }}
         run: |
           set -euo pipefail
           if [[ "$BACKFILL" == true ]]; then
@@ -204,5 +208,3 @@ jobs:
           python -m unittest discover -s tests -p 'test_sales_mis_portal.py' -v
           python -m unittest discover -s tests -p 'test_sales_mis_finance.py' -v
           PYTHONPATH=. python tests/check_sales_mis_portal_browser.py
-
-
