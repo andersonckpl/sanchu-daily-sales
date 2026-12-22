@@ -294,7 +294,13 @@ def rebuild(first, last, costs):
         for start, end in periods(first, last):
             with TemporaryDirectory(prefix="mis-portal-verified-") as temp:
                 yield verified_snapshot(Path(temp), start, end, include_costs=costs)
-    return combine_snapshots(batches())
+    if first.month == last.month and first.year == last.year:
+        return combine_snapshots(batches())
+    from itertools import groupby
+    months = [combine_snapshots(group) for _, group in groupby(batches(),key=lambda x:x["window"][0][:7])]
+    combined = combine_snapshots(months)
+    combined["month_totals"] = {m["window"][0][:7]:m["finance"]["units"] for m in months}
+    return combined
 
 
 def attach_close(current, token):

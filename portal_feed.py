@@ -73,11 +73,11 @@ def api(path, payload=None, method=None):
         return json.load(r)
 
 
-def publish(data):
+def publish(data, branch=BRANCH):
     if os.environ["GITHUB_REPOSITORY"] != REPO or not api("")["private"]:
         raise ValueError("Private portal repository required")
     try:
-        parent = api("/git/ref/heads/"+BRANCH)["object"]["sha"]
+        parent = api("/git/ref/heads/"+branch)["object"]["sha"]
     except HTTPError as exc:
         if exc.code != 404:
             raise
@@ -98,13 +98,33 @@ def publish(data):
     commit = api("/git/commits", {"message":"Verified MTD "+meta["through"],"tree":tree["sha"],
                                   "parents":[parent] if parent else []})
     if parent:
-        api("/git/refs/heads/"+BRANCH, {"sha":commit["sha"], "force":False}, "PATCH")
+        api("/git/refs/heads/"+branch, {"sha":commit["sha"], "force":False}, "PATCH")
     else:
-        api("/git/refs", {"ref":"refs/heads/"+BRANCH, "sha":commit["sha"]})
+        api("/git/refs", {"ref":"refs/heads/"+branch, "sha":commit["sha"]})
     print("Verified MTD published through", meta["through"], "parts", len(chunks))
 
 
 if __name__ == "__main__":
     html = Path(sys.argv[1]).read_text(encoding="utf8")
     data = json.loads(html.split('id="portal-data">',1)[1].split("</script>",1)[0])
-    publish(feed(data, datetime.now(IST).date()-timedelta(days=1)))
+    from datetime import date
+    if len(sys.argv) == 2:
+        publish(feed(data, datetime.now(IST).date()-timedelta(days=1)))
+    elif sys.argv[2] == "--closed-months":
+        start, last = map(date.fromisoformat, data["window"])
+        if start.day != 1 or (last+timedelta(days=1)).day != 1 or last >= datetime.now(IST).date():
+            raise ValueError("Only complete months may be archived")
+        while start <= last:
+            end = (start.replace(day=28)+timedelta(days=4)).replace(day=1)-timedelta(days=1)
+            key = start.strftime("%Y-%m")
+            if start.isoformat() == data["window"][0] and end == last:
+                month = data
+            else:
+                month = dict(data, window=[str(start), str(end)],
+                             coverage=[d for d in data["coverage"] if str(start)<=d<=str(end)],
+                             reports=[],finance=dict(data["finance"], **{"from":str(start),"to":str(end),
+                                 "units":data["month_totals"][key]}))
+            publish(feed(month,end), "portal-history-"+key)
+            start=end+timedelta(days=1)
+    else:
+        raise ValueError("Invalid publication mode")
