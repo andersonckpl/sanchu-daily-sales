@@ -1,9 +1,6 @@
 name: Build private Sales MIS Q&A portal
 
 on:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/sales-mis-portal.yml']
   schedule:
     - cron: '47 5 * * *'  # 11:17 IST after daily dispatch
     - cron: '17 8 1 * *'  # 13:47 IST on the first, close the prior month
@@ -118,7 +115,7 @@ jobs:
           python -I portal_feed.py "$RUNNER_TEMP/portal/Sales-MIS-Portal.html"
 
   historical:
-    if: (((github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Start approved FY26-27 backfill once'))) || (github.event_name == 'workflow_dispatch' && inputs.backfill)) && github.ref == 'refs/heads/main' && github.event.repository.private
+    if: github.event_name == 'workflow_dispatch' && inputs.backfill && github.ref == 'refs/heads/main' && github.event.repository.private
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -163,7 +160,7 @@ jobs:
     needs: [historical, build]
     if: >-
       always() && !cancelled() && github.event.repository.private && github.ref == 'refs/heads/main' &&
-      (((inputs.backfill || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Start approved FY26-27 backfill once'))) && needs.historical.result == 'success') ||
+      ((inputs.backfill && needs.historical.result == 'success') ||
        (github.event.schedule == '17 8 1 * *' && needs.build.result == 'success'))
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -176,7 +173,7 @@ jobs:
           persist-credentials: false
       - env:
           GH_TOKEN: ${{ github.token }}
-          BACKFILL: ${{ inputs.backfill || github.event_name == 'push' }}
+          BACKFILL: ${{ inputs.backfill }}
         run: |
           set -euo pipefail
           if [[ "$BACKFILL" == true ]]; then
