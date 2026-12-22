@@ -114,10 +114,11 @@ class DailyReviewTests(unittest.TestCase):
                 github_scorecard.validate_bundle(archive.getvalue(), DAY)
 
     def test_schedule_gate_and_review_delivery_use_the_same_roster_once(self):
-        before = datetime(2026, 11, 25, 7, 43, tzinfo=IST)
-        due = datetime(2026, 11, 25, 7, 44, tzinfo=IST)
+        before = datetime(2026, 11, 25, 8, 59, tzinfo=IST)
+        due = datetime(2026, 11, 25, 9, 0, tzinfo=IST)
         self.assertFalse(sender.review_allowed(before, True))
         self.assertFalse(sender.review_allowed(due, False))
+        self.assertTrue(sender.review_allowed(due, True))
         self.assertTrue(sender.review_allowed(due.replace(hour=23, minute=59), True))
         self.assertTrue(sender.review_allowed(due.replace(hour=9, minute=59), True))
         self.assertFalse(sender.send_allowed(due.replace(hour=8, minute=59), True))
@@ -142,6 +143,12 @@ class DailyReviewTests(unittest.TestCase):
 
 
     def test_sales_preloads_verified_image_and_waits_before_claiming_delivery(self):
+        self.check_preload(review=False)
+
+    def test_review_preloads_and_waits_before_claiming_delivery(self):
+        self.check_preload(review=True)
+
+    def check_preload(self, *, review):
         early = datetime(2026, 12, 11, 8, 45, tzinfo=IST)
         due = early.replace(hour=9, minute=0)
         self.assertFalse(sender.sales_preparation_allowed(early.replace(minute=39), True))
@@ -170,7 +177,8 @@ class DailyReviewTests(unittest.TestCase):
              patch.object(sender, 'green_request', side_effect=[
                  {'stateInstance': 'authorized'}, {'idMessage': '1'}, {'idMessage': '2'}
              ]) as request:
-            sender.main()
+            sender.main(review=review)
+        download.assert_called_once_with(due.date(), 'test', review=review)
         wait.assert_called_once_with(900)
         self.assertEqual([call.args[3] for call in claim.call_args_list],
                          ['10000000000', '10000004392'])

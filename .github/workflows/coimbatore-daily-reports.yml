@@ -25,6 +25,12 @@ concurrency:
 jobs:
   reports:
     if: github.ref == 'refs/heads/main' && github.event.repository.private
+    strategy:
+      fail-fast: false
+      matrix:
+        report: ${{ fromJSON((inputs.operation == 'prepare' || inputs.operation == 'verify') && '["both"]' || '["sales","review"]') }}
+    env:
+      COIMBATORE_REPORT: ${{ matrix.report }}
     runs-on: ubuntu-24.04
     timeout-minutes: 85
     steps:
@@ -55,24 +61,24 @@ jobs:
           import os
           from datetime import timedelta
           from cloud_delivery_policy import india_now
-          from coimbatore_daily_reports import outstanding, restore_images
+          from coimbatore_daily_reports import pending_reports, restore_images
 
           today = india_now().date()
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
               print(f"day={today}", file=output)
-              needed = outstanding(today - timedelta(days=1), os.environ["GH_TOKEN"])
+              needed = pending_reports(today - timedelta(days=1), os.environ["GH_TOKEN"])
               verify = os.environ["VERIFY"] == "true"
               restored = restore_images(today, os.environ["GH_TOKEN"], needed) if needed and not verify else set()
-              # A ready sales image takes priority over rebuilding a missing review.
-              build = verify or (bool(needed) and not restored)
+              missing = [report for report in needed if report not in restored]
+              build = verify or bool(missing)
               print(f"prepare={str(build).lower()}", file=output)
               print(f"deliver={str(bool(needed) or verify).lower()}", file=output)
-              print(f"review_only={str(needed == ['review'] and not verify).lower()}", file=output)
+              print(f"review_only={str(missing == ['review'] and not verify).lower()}", file=output)
           PY
       - name: Ensure Chrome is available only for fresh exports
         if: steps.check.outputs.prepare == 'true'
         run: command -v google-chrome >/dev/null || python -m playwright install --with-deps chrome
-      - name: Prepare and validate the two Coimbatore images
+      - name: Prepare and validate missing Coimbatore images
         timeout-minutes: 25
         if: steps.check.outputs.prepare == 'true'
         env:
@@ -90,7 +96,7 @@ jobs:
         continue-on-error: ${{ inputs.operation != 'prepare' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: coimbatore-daily-images-${{ steps.check.outputs.day }}
+          name: coimbatore-daily-images-${{ steps.check.outputs.day }}-${{ matrix.report }}
           path: ${{ runner.temp }}/coimbatore-reports/*.png
           retention-days: 1
           if-no-files-found: error

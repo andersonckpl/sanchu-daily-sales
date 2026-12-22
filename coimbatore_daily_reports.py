@@ -10,7 +10,6 @@ from coimbatore_sales_pilot import OUTLET, prepare
 from prepared_whatsapp import wait_for_send
 
 SEND_TIME = time(9)
-REVIEW_TIME = time(9, 5)
 REPORTS = {
     "sales": "Coimbatore Daily Sales",
     "review": "Coimbatore Daily Review Scorecard",
@@ -90,6 +89,14 @@ def outstanding(day, token):
     return reports
 
 
+def pending_reports(day, token):
+    selected = os.environ.get("COIMBATORE_REPORT", "both")
+    if selected != "both" and selected not in REPORTS:
+        raise ValueError("Invalid Coimbatore report selection.")
+    pending = outstanding(day, token)
+    return [report for report in pending if selected in ("both", report)]
+
+
 def restore_images(delivery_day, token, needed):
     """Reuse only verified PNGs published by today's successful main-branch runs."""
     from datetime import datetime
@@ -103,6 +110,8 @@ def restore_images(delivery_day, token, needed):
     folder = Path(os.environ["RUNNER_TEMP"]) / "coimbatore-reports"
     folder.mkdir(mode=0o700, exist_ok=True)
     day = delivery_day - timedelta(days=1)
+    prefix = f"coimbatore-daily-images-{delivery_day}"
+    names = {prefix, f"{prefix}-both", *(f"{prefix}-{report}" for report in needed)}
     saved_sales = None
     try:
         runs = request(f"/actions/workflows/{workflow}/runs?status=success&per_page=30", token)
@@ -115,7 +124,7 @@ def restore_images(delivery_day, token, needed):
                 continue
             artifacts = request(f"/actions/runs/{run['id']}/artifacts", token)
             for item in artifacts["artifacts"]:
-                if item["expired"] or item["name"] != f"coimbatore-daily-images-{delivery_day}":
+                if item["expired"] or item["name"] not in names:
                     continue
                 try:
                     data = request(f"/actions/artifacts/{item['id']}/zip", token, binary=True)
@@ -159,7 +168,7 @@ def send_reports(folder, delivery_day, *, check_only=False):
     day = delivery_day - timedelta(days=1)
     token = setting("GH_TOKEN", GITHUB_TOKEN_PATTERN)
     commit = setting("GITHUB_SHA", r"[a-f0-9]{40}")
-    reports = tuple(REPORTS) if check_only else outstanding(day, token)
+    reports = tuple(REPORTS) if check_only else pending_reports(day, token)
     if not reports:
         print("Both Coimbatore delivery attempts are already recorded for this report date.")
         return
@@ -173,8 +182,6 @@ def send_reports(folder, delivery_day, *, check_only=False):
         wait_for_send(delivery_day, SEND_TIME)
     failures = []
     for report in reports:
-        if report == "review" and not check_only:
-            wait_for_send(delivery_day, REVIEW_TIME)
         path = image_path(folder, report, day)
         if not path.is_file():
             print(f"Coimbatore {report} image is unavailable.", flush=True)
@@ -230,7 +237,8 @@ def main():
     folder = Path(os.environ["RUNNER_TEMP"]) / "coimbatore-reports"
     folder.mkdir(mode=0o700, exist_ok=True)
     if operation == "prepare":
-        prepare(folder, delivery_day, review=True, review_only=os.environ.get("REVIEW_ONLY") == "true")
+        prepare(folder, delivery_day, review=True, review_only=os.environ.get("REVIEW_ONLY") == "true",
+                sales_only=os.environ.get("COIMBATORE_REPORT") == "sales")
     elif operation in ("deliver", "verify"):
         send_reports(folder, delivery_day, check_only=operation == "verify")
     else:
