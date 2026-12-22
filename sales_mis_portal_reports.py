@@ -163,9 +163,12 @@ def collect_reports(day, token):
         item = {"id": kind, "label": label, "date": str(day), "workflow": f"{ROOT}/workflows/{workflow}"}
         reports.append(item)
         artifact_name = template.format(day=day, delivery=day + timedelta(days=1))
+        names = {artifact_name}
+        if kind in ("coimbatore-sales", "coimbatore-review"):
+            names.update((artifact_name + "-both", artifact_name + "-" + kind.split("-")[-1]))
         try:
             for run in workflow_runs(workflow):
-                options = [a for a in artifacts(run["id"]) if not a.get("expired") and a["name"] == artifact_name]
+                options = [a for a in artifacts(run["id"]) if not a.get("expired") and a["name"] in names]
                 ordered = sorted(options, key=lambda a: (a["created_at"], a["id"]), reverse=True)
                 if embed(item, kind, ((a, run["id"]) for a in ordered)):
                     break
