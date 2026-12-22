@@ -151,3 +151,57 @@ class SalesMISPortalTests(TestCase):
         self.assertFalse(data["finance"]["includes_costs"])
         self.assertNotIn("private-", json.dumps(data))
 
+
+
+class PortalRefreshTests(TestCase):
+    def test_refresh_windows(self):
+        from sales_mis_portal import close_range, periods
+        self.assertEqual(close_range(date(2027, 4, 1)), (date(2026, 4, 1), date(2027, 3, 31)))
+        self.assertEqual(close_range(date(2027, 1, 1)), (date(2026, 4, 1), date(2026, 12, 31)))
+        self.assertEqual(list(periods(date(2026, 12, 1), date(2026, 12, 31))), [
+            (date(2026, 12, 1), date(2026, 12, 28)), (date(2026, 12, 29), date(2026, 12, 31))])
+
+    def test_replacement_and_overlap(self):
+        from sales_mis_portal import combine_snapshots, UNITS
+        def part(day, amount):
+            p = dict(window=[day, day], coverage=[day], targets={}, finance={
+                "from": day, "to": day, "includes_costs": True, "daily": [], "product_costs": [],
+                "units": {u: {"sales_before_gst": str(amount), "review": {}} for u in UNITS}})
+            for key in "traffic missing_visits items doctors services categories vet_finance grooming vow_reviews unit_abv departments bands conversions groom_sales".split():
+                p[key] = []
+            return p
+        old = part("2026-12-01", 100)
+        revised = part("2026-12-01", 75)
+        fresh = combine_snapshots([revised, part("2026-12-02", 10)])
+        self.assertEqual(fresh["finance"]["units"]["Madurai"]["sales_before_gst"], "85")
+        with self.assertRaises(ValueError):
+            combine_snapshots([old, revised])
+
+    def test_only_current_month_replaced(self):
+        from io import BytesIO
+        from zipfile import ZipFile
+        from sales_mis_portal import attach_close, UNITS, days
+        def make(start, end, amount):
+            snapshot = dict(window=[str(start), str(end)], units=list(UNITS), targets={},
+                            coverage=[str(day) for day in days(start, end)],
+                            finance={"from": str(start), "to": str(end), "includes_costs": True,
+                                     "daily": [[str(start), "Madurai", amount, 0]], "product_costs": [],
+                                     "units": {u: {"sales_before_gst": str(amount)} for u in UNITS}})
+            for key in "traffic missing_visits items doctors services categories vet_finance grooming vow_reviews unit_abv departments bands conversions groom_sales".split():
+                snapshot[key] = []
+            return snapshot
+        current = make(date(2026, 5, 1), date(2026, 5, 5), 80)
+        old = make(date(2026, 4, 1), date(2026, 4, 30), 500)
+        buf = BytesIO()
+        with ZipFile(buf, "w") as z:
+            z.writestr("Sales-MIS-Portal.html", '<script id="portal-data">'+json.dumps(old)+'</script>')
+        listing = {"artifacts": [{"name": "Sales-MIS-Fiscal-Close", "id": 1, "expired": False,
+                                  "workflow_run": {"head_branch": "main", "head_repository_id": 1,
+                                                   "repository_id": 1, "id": 2}}]}
+        run = {"event": "schedule", "conclusion": "success", "path": ".github/workflows/sales-mis-portal.yml",
+               "created_at": "2026-05-01T08:17:00+00:00"}
+        with patch("github_scorecard.request", side_effect=[listing, run, buf.getvalue()]):
+            joined = attach_close(current, "test")
+        self.assertEqual(joined["window"], ["2026-04-01", "2026-05-05"])
+        self.assertEqual([r[2] for r in joined["finance"]["daily"]], [500, 80])
+        self.assertEqual(joined["finance"]["units"]["Madurai"]["sales_before_gst"], "80")

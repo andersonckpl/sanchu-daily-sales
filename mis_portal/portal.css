@@ -113,3 +113,40 @@ footer{padding:24px 0 33px;color:var(--muted);font-size:12px}
 #summary .unit-line{display:flex;justify-content:space-between;flex-wrap:wrap;gap:3px;margin-top:8px;opacity:1;font-variant-numeric:tabular-nums}
 #summary .pool-label{display:block;border-top:1px solid #899e973d;padding-top:9px;margin-top:10px}
 #insights tr.pooled td{background:#e8f5ee;font-weight:700;border-bottom:2px solid #bbdacf}
+
+/* Daylight palette. Keep the numbers dark, with colour tied to each measure. */
+:root{--ink:#24314b;--dark:#24314b;--muted:#56617b;--paper:#f7f8fc;--line:#dce1ed;--green:#494588;--wash:#ebeaff;--orange:#914323}
+body{font-family:"SF Pro Text",-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;background:radial-gradient(ellipse at 0 0,#e6f6f2,transparent 48%),radial-gradient(ellipse at 95% 6%,#f2e8fb,transparent 52%),linear-gradient(145deg,#f9fafc,#f4f6fc 68%,#fff3ec);background-attachment:fixed;min-height:100vh;letter-spacing:-.012em}
+.top{color:var(--ink);background:#ffffff87;border-bottom:1px solid #fff}
+.brand{letter-spacing:-.035em;font-size:18px}
+.brand-mark{background:#494588;color:white;border-radius:11px;box-shadow:0 4px 12px #473b8321}
+.brand-secondary{color:var(--muted);letter-spacing:0}
+.access{color:#275e54;background:#e2f6ed;border:1px solid #c3e5d9}
+.access:before{content:"";display:inline-block;width:6px;height:6px;margin:0 7px 2px 0;border-radius:50%;background:#3f8c7b}
+#sections button{font-weight:600;letter-spacing:-.02em}
+#sections{border-color:#d8ddeb}
+#sections button[aria-pressed=true],#sections button:hover{border-color:#6c64ae}
+#queryForm,.switch,#insights>.gridwrap,.panels section{border-color:#ffffffdc;background:#ffffffdf;box-shadow:0 6px 24px #40436609,0 1px 3px #40436608}
+#queryForm{border-radius:17px;padding:7px 8px 7px 13px}
+#queryForm input{background:transparent}
+#queryForm button{background:#494588;border-radius:11px}
+#summary button{border:1px solid #ffffffba;border-radius:19px;box-shadow:0 4px 14px #2c416309;transition:transform .16s ease}
+#summary button:nth-child(1){background:linear-gradient(115deg,#d4f0e7,#e4f6ed);color:#194c45}
+#summary button:nth-child(2){background:linear-gradient(115deg,#e4dffa,#f1edff);color:#493c7b}
+#summary button:nth-child(3){background:linear-gradient(115deg,#ffe5d4,#fff0df);color:#733e29}
+#summary button:nth-child(4){background:linear-gradient(115deg,#d8e9ff,#e8f3ff);color:#244a76}
+#summary button:hover{transform:translateY(-2px);box-shadow:0 7px 16px #353f6310}
+#summary small:first-child{font-size:14px;font-weight:650;opacity:1}
+#summary strong{letter-spacing:-.047em;font-weight:650}
+#insights h2{letter-spacing:-.035em;font-weight:650}
+.spark button span{background:linear-gradient(#84bdae,#addbcb);border-radius:6px 6px 2px 2px}
+.spark button:hover span{background:#675ba2}
+.track{background:#efedf9}
+.track span{background:#a69bdf;border-radius:8px}
+#insights th{background:#f2f3fa;color:var(--ink)}
+#insights td{font-variant-numeric:tabular-nums}
+#insights tr.pooled td{background:#eeecfc;border-color:#d8d4ef}
+#insights td button{color:#494588}
+#insights tbody tr:hover td{background:#f0faf7}
+#explore :focus-visible{outline:3px solid #695fa1;outline-offset:2px}
+@media(max-width:650px){#summary button{padding:13px}#summary .unit-line{display:grid;gap:0}#summary strong{font-size:19px}.brand{font-size:15px}.access{font-size:11px}}

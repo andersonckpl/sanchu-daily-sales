@@ -5,6 +5,8 @@
     Sales: ["Day", "Department", "Service", "Unit", "Weekday"],
     ABV: ["Doctor", "Department", "Day", "Unit", "Bill bands", "Conversions"],
     "Walk-ins": ["Department", "Day", "Unit", "Weekday"],
+    Department: ["Department","Day","Unit","Weekday"],
+    Everyone: ["Person"],
     Grooming: ["Groomer", "Day", "Unit", "Bath"],
     Runo: ["Day", "Unit", "Employee", "Hour"]
   };
@@ -35,7 +37,7 @@
   const label = x => ({Saloon:"Grooming", Diagnostic:"Diagnostics", Clinical:"Clinical", "Hospital clinical":"Clinical without retail"}[x] || x);
   const names = s => unique((s.section === "Grooming" ? groom : doctors.concat(departments))
     .filter(([day, unit]) => inRange(s, day, unit)).map(([, unit, name]) => person(unit, name)));
-  const deptOptions = s => unique((s.section === "ABV" ? departments : s.section === "Walk-ins" ? traffic : data.categories || [])
+  const deptOptions = s => s.section==="Department" ? unique([...data.categories,...traffic].filter(([d,u,k])=>inRange(s,d,u)&&k!=="All").map(r=>r[2]).concat(data.finance?.daily?["Retail"]:[])) : unique((s.section === "ABV" ? departments : s.section === "Walk-ins" ? traffic : data.categories || [])
     .filter(([day, unit]) => inRange(s, day, unit)).map(r => r[s.section === "ABV" ? 3 : 2]).filter(x => x !== "All"));
   function button(text, action, on) {
     const b = element("button", text);
@@ -60,7 +62,8 @@
   function period(preset) {
     const prev = offsetDay(startMonth, -1);
     const yesterday = questionPeriod("yesterday").from;
-    const dates = {all:[first,last], latest:[last,last], yesterday:[yesterday,yesterday],
+    const fiscalStart=(Number(last.slice(0,4))-(last.slice(5,7)<"04"?1:0))+"-04-01";
+    const dates = {fy:[fiscalStart,last],all:[first,last], latest:[last,last], yesterday:[yesterday,yesterday],
       mtd:[startMonth,last], week:[offsetDay(last,-6),last], month:[prev.slice(0,7)+"-01",prev]};
     const [from,to] = dates[preset] || [state.from,state.to];
     return {preset,from,to};
@@ -121,7 +124,23 @@
       }
       map.set(key,r);
     }
-    if (s.section === "Sales" || s.section === "Overview") {
+    if (s.section === "Everyone") {
+      const staff=[];
+      for (const [section,group,role] of [["ABV","Doctor","Doctor"],["Grooming","Groomer","Groomer"]]) {
+        for (const row of rowsFor({...s,section,group,people:[],dept:"",exclude:""})) {
+          staff.push({key:role+" · "+row.key,net:row.net,volume:row.cases??row.visits,abv:row.abv,role,staffKey:row.key});
+        }
+      }
+      return staff;
+    } else if (s.section === "Department") {
+      const matches=k=>(!s.dept || s.dept===k) && k!==s.exclude;
+      for (const [d,u,k,net] of data.categories || []) if(matches(k)) add(d,u,k,{net});
+      if(matches("Retail")) for(const [d,u,g,r] of data.finance?.daily || []) add(d,u,"Retail",{net:g-r});
+      for (const [d,u,k,visits] of traffic) {
+        if (s.dept ? k===s.dept : s.group==="Department" ? k!=="All" && matches(k) : k==="All")
+          add(d,u,k,{visits});
+      }
+    } else if (s.section === "Sales" || s.section === "Overview") {
       if (s.group === "Service") {
         for (const [d,u,dept,name,net,qty] of data.items || []) {
           if (!s.dept || s.dept === dept) add(d,u,name,{net,qty});
@@ -198,7 +217,9 @@
     const visitBase = dept => total(traffic.filter(([d,u,k]) => k===dept && inRange(s,d,u)),3);
     const base = s.section === "Walk-ins" && s.group === "Department" ? visitBase("All") : total(rows,share);
     for (const r of rows) {
+      if (s.section==="Department" && (missingVisits(s) || (!s.dept && s.group!=="Department" && s.exclude))) r.visits=null;
       r.abv = ratio(r.net,r.cases ?? r.visits);
+      if (s.section==="Department" && s.group!=="Department" && !s.dept && !s.exclude) r.abv=null;
       r.ipRate = ratio(r.ip,r.base);
       r.retailRate = ratio(r.linkedBills,r.bills);
       r.mix = ratio(r[share],base);
@@ -213,14 +234,14 @@
     base:["Clinical pet-days",num], ip:["IP",num], ipRate:["IP %",pct],
     bills:["Clinical bills",num], linkedBills:["Linked bills",num], retailRate:["Retail %",pct],
     net:["Net revenue",cash], gross:["Gross",cash], returns:["Returns",cash], abv:["ABV",cash],
-    cases:["Cases",num], visits:["Visits",num], mix:["Share",pct], linked:["Clinical overlap",num],
+    volume:["Cases / visits",num], cases:["Cases",num], visits:["Visits",num], mix:["Share",pct], linked:["Clinical overlap",num],
     penetration:["Of clinical visits",pct], qty:["Quantity",num], combos:["Combos",num],
     comboRate:["Combo %",pct], baths:["Special baths",num], bathRate:["Bath %",pct],
     incoming:["Answered",num], missed:["Missed",num], outgoing:["Outbound",num],
     calls:["Calls",num], answer:["Answer %",pct]
   };
   const primary = s => s.group==="Conversions" || s.conversionSummary ? "ipRate" : s.group==="Bill bands" ? "cases" : s.group==="Bath" ? "baths" :
-    ({Sales:"net",Overview:"net",ABV:"abv","Walk-ins":"visits",Grooming:"comboRate",Runo:"calls"})[s.section];
+    ({Department:"net",Everyone:"abv",Sales:"net",Overview:"net",ABV:"abv","Walk-ins":"visits",Grooming:"comboRate",Runo:"calls"})[s.section];
   function drawBars(host, rows, key, onClick) {
     const max = Math.max(1,...rows.map(r => Math.abs(r[key] || 0)));
     for (const r of rows) {
@@ -295,6 +316,7 @@
   }
   function drill(r) {
     const s = state;
+    if (r.staffKey) return update({section:r.role==="Doctor"?"ABV":"Grooming",people:[r.staffKey],group:r.role==="Doctor"?"Department":"Day"});
     if (r.key==="Combined" || data.units.includes(r.key)) return update({site:r.key==="Combined"?"Both":r.key,section:s.section==="Overview"?"Sales":s.section,group:sections[s.section==="Overview"?"Sales":s.section][0]});
     if (s.group==="Day") return update({from:r.key,to:r.key,preset:"custom",group:sections[s.section][0]});
     if (["Doctor","Groomer"].includes(s.group)) {
@@ -314,7 +336,7 @@
   }
   function displayRows(s) {
     const rows=rowsFor(s);
-    if (s.site!=="Both") return rankRows(s,rows);
+    if (s.site!=="Both" || s.section==="Everyone") return rankRows(s,rows);
     if (s.group==="Unit") {
       const ordered=data.units.map(key=>rows.find(r=>r.key===key) || {key});
       const combined=rows.length===data.units.length ? rowsFor(s,true)[0] : null;
@@ -337,7 +359,7 @@
       return;
     }
     const metric = primary(s);
-    const columns = Object.keys(fields).filter(k => rows.some(r=>r[k]!=null) &&
+    const columns = Object.keys(fields).filter(k => (rows.some(r=>r[k]!=null) || (s.section==="Department" && ["net","visits","abv"].includes(k))) &&
       !(k==="penetration" && s.group!=="Department"));
     if (s.people.length===2 && rows.length===2 && ["Doctor","Groomer"].includes(s.group)) {
       rows.sort((a,b)=>s.people.indexOf(a.key)-s.people.indexOf(b.key));
@@ -355,7 +377,7 @@
     const head = grid.createTHead().insertRow();
     for (const k of ["key",...columns]) {
       const th = element("th");
-      const title = k==="key" ? s.group : fields[k][0];
+      const title = k==="key" ? s.group : k==="visits" && s.section==="Department" ? "Walk-ins" : fields[k][0];
       th.append(button(title+(s.sort===k ? (s.reverse?" ↓":" ↑"):""),()=>update({sort:k,reverse:s.sort!==k || !s.reverse})));
       head.append(th);
     }
@@ -367,7 +389,7 @@
       const tr = body.insertRow();
       const title = s.group==="Day" ? dayLabel(r.key) : label(r.key);
       const cell = tr.insertCell();
-      if (["Unit","Doctor","Groomer","Day"].includes(s.group) || (s.group==="Department" && s.people.length<2)) cell.append(button(title,()=>drill(r)));
+      if (["Person","Unit","Doctor","Groomer","Day"].includes(s.group) || (s.group==="Department" && s.people.length<2)) cell.append(button(title,()=>drill(r)));
       else cell.textContent = title;
       if (split) tr.insertCell().textContent=r.unit;
       if (r.unit==="Combined" || r.key==="Combined") tr.className="pooled";
@@ -414,14 +436,16 @@
   function toolbar(s) {
     const bar=byId("toolbar");
     bar.replaceChildren();
-    if(s.section!=="Overview") {
+    const teams=["ABV","Grooming","Everyone"];
+    if(teams.includes(s.section)) bar.append(pick("Department",[["ABV","Doctors"],["Grooming","Groomers"],["Everyone","Everyone"]],s.section,section=>update({section})));
+    if(s.section!=="Overview" && s.section!=="Everyone") {
       bar.append(pick("Group by",sections[s.section],s.group,group=>update({group,top:0,dept:["Bill bands","Conversions"].includes(group)?"":s.dept})));
       if (["Sales","Walk-ins","ABV"].includes(s.section) && !["Bill bands","Conversions"].includes(s.group)) {
         const choices = deptOptions(s);
         if (s.section==="Sales" && data.finance?.daily) choices.push("Retail");
         if (s.dept && !choices.includes(s.dept)) choices.push(s.dept);
-        bar.append(pick("Department",[["","All departments"],...choices],s.dept,dept=>update({dept,exclude:"",top:0,
-          group:dept==="Retail" && s.group==="Service" ? "Day" : s.group})));
+        bar.append(pick(s.section==="ABV"?"Clinical breakdown":"Department",[["","All departments"],...choices],s.dept,dept=>update({dept,exclude:"",top:0,
+          group:s.section==="Department" ? (dept?"Day":"Department") : dept==="Retail" && s.group==="Service" ? "Day" : s.group})));
       }
       if (["Grooming","ABV"].includes(s.section)) {
         const staff = unique([...names(s), ...s.people]);
@@ -453,7 +477,8 @@
     const s=state;
     byId("freshness").textContent="Data through "+dayLabel(last);
     byId("sites").replaceChildren(...[...data.units,"Both"].map(site=>button(site,()=>update({site}),site===s.site)));
-    byId("sections").replaceChildren(...Object.keys(sections).map(section=>button(section,()=>update({section}),s.section===section)),button("More",()=>advanced()));
+    byId("sections").replaceChildren(...Object.keys(sections).filter(k=>!["Grooming","Everyone"].includes(k)).map(section=>button(section,()=>update({section}),s.section===section || (section==="ABV" && ["Grooming","Everyone"].includes(s.section)))),button("More",()=>advanced()));
+    byId("period").querySelector('[value="fy"]').disabled=period("fy").from<first;
     byId("period").value=s.preset;
     byId("fromDate").value=s.from;
     byId("toDate").value=s.to;
@@ -471,8 +496,10 @@
       tableView(unitView,host);
       return;
     }
-    const title=element("h2",s.section+" · "+s.site);
+    const title=element("h2",({Grooming:"Groomer ABV",Everyone:"All staff ABV",ABV:"Doctor ABV"}[s.section]||s.section)+" · "+s.site);
     const desc = {
+      Department:"Net revenue per department walk-in. A pet can visit several departments. Retail has no pet count. Select a department for its daily ABV."+(missingVisits(s)?" Incomplete pet identification. Counts and ABV withheld.":""),
+      Everyone:"Doctor ABV uses eligible clinical cases. Groomer ABV uses groomer visits. Select a name for detail.",
       Sales:"Net of returns, before GST. Service detail covers VetBuddy.",
       ABV:s.group==="Conversions"?"IP uses clinical pet-days. Retail conversion uses matched clinical bills. Ambiguous matches are excluded.":
         s.group==="Bill bands"?"Clinical invoice distribution. Consultation-only bills are shown separately.":
@@ -536,7 +563,9 @@
     else if (sites.length) patch.site=sites[0];
     else if (plan?.unit) patch.site=plan.unit==="both"?"Both":plan.unit;
     const comparing=/\b(vs|versus|compare|against|comparison|growth)\b/.test(q);
-    const dates=questionPeriod(q);
+    const fiscal=/\b(fytd|ytd|fy to date|financial year to date)\b/.test(q);
+    if(fiscal) Object.assign(patch,period("fy"));
+    const dates=fiscal ? null : questionPeriod(q);
     if (dates?.error) return warn(dates.error);
     if (dates?.dates?.length===4) {
       Object.assign(patch,{from:dates.from,to:dates.to,preset:"custom",compare:"Custom",baseFrom:dates.dates[2],baseTo:dates.dates[3]});
@@ -546,13 +575,18 @@
     } else if (dates?.from) Object.assign(patch,{from:dates.from,to:dates.to,preset:"custom"});
     else if (dates?.scope==="all") Object.assign(patch,period("all"));
     else if (/latest day/.test(q)) Object.assign(patch,period("latest"));
-    else if (plan?.from && plan?.to) Object.assign(patch,{from:plan.from,to:plan.to,preset:"custom"});
+    else if (!fiscal && plan?.from && plan?.to) Object.assign(patch,{from:plan.from,to:plan.to,preset:"custom"});
     const intent=plan?.intent || questionIntent(q);
-    if (["returns","cogs","finance","no-show","lab","delivery","forecast","groomers"].includes(intent) || (["sales","review"].includes(intent) && /image|scorecard|report|daily review|unassigned/.test(q))) {
+    if (["returns","cogs","finance","no-show","lab","delivery","forecast"].includes(intent) || (["sales","review"].includes(intent) && /image|scorecard|report|daily review|unassigned/.test(q))) {
       update(patch);
       return advanced(intent,q);
     }
     if (/overview|dashboard/.test(q)) patch.section="Overview";
+    else if (/everyone|all staff|doctors?.*and groomers?|groomers?.*and doctors?/.test(q)) patch.section="Everyone";
+    else if (/groomers?|combo|bath/.test(q)) patch.section="Grooming";
+    else if ((!/doctor|clinical breakdown/.test(q) && /all departments|department report|department overview/.test(q)) ||
+      (state.section==="Department" && !/doctor|runo|groomer|sales by|daily sales/.test(q)) ||
+      (/department/.test(q) && !/doctor/.test(q) && state.section!=="ABV")) patch.section="Department";
     else if (/runo|call[s ]|missed|callback/.test(q) || intent==="runo") patch.section="Runo";
     else if (/walk[ -]?ins?|footfall|penetration/.test(q)) patch.section="Walk-ins";
     else if (/groomer|combo|bath|grooming performance|grooming abv/.test(q) || intent==="groom-leaders") patch.section="Grooming";
@@ -577,6 +611,8 @@
         Object.assign(patch,{dept:"Without diagnostics",exclude:"Diagnostic"});
       } else Object.assign(patch,{dept:excluding?"":dept,exclude:excluding?dept:""});
     }
+    if(section==="Department" && patch.dept && !patch.group) patch.group="Day";
+    if(section==="Department" && /all departments/.test(q)) patch.group="Department";
     if (section==="ABV" || section==="Grooming") {
       const candidates=names(base);
       const mentions=candidates.filter(x=>{
