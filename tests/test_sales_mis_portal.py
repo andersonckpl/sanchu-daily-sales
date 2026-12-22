@@ -151,3 +151,28 @@ class SalesMISPortalTests(TestCase):
         self.assertFalse(data["finance"]["includes_costs"])
         self.assertNotIn("private-", json.dumps(data))
 
+
+
+class PortalRefreshTests(TestCase):
+    def test_refresh_windows(self):
+        from sales_mis_portal import close_range, periods
+        self.assertEqual(close_range(date(2027, 4, 1)), (date(2026, 4, 1), date(2027, 3, 31)))
+        self.assertEqual(close_range(date(2027, 1, 1)), (date(2026, 4, 1), date(2026, 12, 31)))
+        self.assertEqual(list(periods(date(2026, 12, 1), date(2026, 12, 31))), [
+            (date(2026, 12, 1), date(2026, 12, 28)), (date(2026, 12, 29), date(2026, 12, 31))])
+
+    def test_replacement_and_overlap(self):
+        from sales_mis_portal import combine_snapshots, UNITS
+        def part(day, amount):
+            p = dict(window=[day, day], coverage=[day], targets={}, finance={
+                "from": day, "to": day, "includes_costs": True, "daily": [], "product_costs": [],
+                "units": {u: {"sales_before_gst": str(amount), "review": {}} for u in UNITS}})
+            for key in "traffic missing_visits items doctors services categories vet_finance grooming vow_reviews unit_abv departments bands conversions groom_sales".split():
+                p[key] = []
+            return p
+        old = part("2026-12-01", 100)
+        revised = part("2026-12-01", 75)
+        fresh = combine_snapshots([revised, part("2026-12-02", 10)])
+        self.assertEqual(fresh["finance"]["units"]["Madurai"]["sales_before_gst"], "85")
+        with self.assertRaises(ValueError):
+            combine_snapshots([old, revised])

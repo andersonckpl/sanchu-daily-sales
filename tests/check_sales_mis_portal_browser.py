@@ -25,6 +25,8 @@ def main():
             ["2026-12-03", "Coimbatore", "Dr Example", "600", 3],
         ],
         "services": [["2026-12-03", "Coimbatore", "Test consultation", "450", "3"]],
+        "traffic": [["2026-12-03", "Coimbatore", "Clinical", 3, 3], ["2026-12-03", "Coimbatore", "All", 3, 3]],
+        "groom_sales": [["2026-12-03", "Madurai", "Test Groomer", 800, 1, 1, 0, 0, 0]],
         "categories": [["2026-12-03", "Coimbatore", "Clinical", "450"]],
         "grooming": [["2026-12-03", "Madurai", [["Test Groomer", 8, 3], ["Other Groomer", 2, 2]]]],
         "vet_finance": [["2026-12-03", "Madurai", "400", "20"],
@@ -85,6 +87,19 @@ def main():
         page.locator("#sections").get_by_role("button", name="Sales", exact=True).click()
         assert page.locator("#insights tbody tr td:nth-child(2)").all_inner_texts() == ["Madurai", "Coimbatore", "Combined"]
         assert "₹1,027.00" in page.locator("#insights tr.pooled").inner_text()
+        nav = page.locator("#sections")
+        assert "Grooming" not in nav.inner_text()
+        nav.get_by_role("button", name="Department", exact=True).click()
+        assert "Walk-ins" in page.locator("#insights thead").inner_text()
+        assert "₹150.00" in page.locator("#insights").inner_text()
+        nav.get_by_role("button", name="ABV", exact=True).click()
+        team = page.locator("#toolbar").get_by_role("combobox", name="Department", exact=True)
+        team.select_option(label="Groomers")
+        assert "₹100.00" in page.locator("#insights").inner_text()
+        assert "Dr Example" not in page.locator("#insights").inner_text()
+        team.select_option(label="Everyone")
+        assert all(name in page.locator("#insights").inner_text() for name in ["Dr Example", "Test Groomer"])
+        assert page.locator("#fromDate").input_value() == "2026-12-03"
         page.locator("#query").fill("doctor wise ABV")
         page.locator("#query").press("Enter")
         assert "Dr Example" in page.locator("#insights").inner_text()

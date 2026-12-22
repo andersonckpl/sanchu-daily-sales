@@ -1,6 +1,9 @@
 name: Build private Sales MIS Q&A portal
 
 on:
+  schedule:
+    - cron: '47 5 * * *'  # 11:17 IST after daily dispatch
+    - cron: '17 8 1 * *'  # 13:47 IST on the first, close the prior month
   pull_request:
     paths:
       - '.github/workflows/sales-mis-portal.yml'
@@ -24,7 +27,7 @@ on:
         description: Last completed report date YYYY-MM-DD, defaults to yesterday in IST
         type: string
       include_finance:
-        description: Include GoFrugal COGS and wastage for the selected range (maximum 28 days)
+        description: Include GoFrugal COGS and wastage for the selected range (batched in 28-day extracts)
         type: boolean
         default: true
 
@@ -34,9 +37,12 @@ permissions:
 
 jobs:
   build:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.event.repository.private
+    if: (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && github.ref == 'refs/heads/main' && github.event.repository.private
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: ${{ github.event.schedule == '17 8 1 * *' && 330 || 60 }}
+    concurrency:
+      group: private-portal-rebuild
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -53,7 +59,8 @@ jobs:
           PORTAL_ACTIONS_TOKEN: ${{ github.token }}
           START: ${{ inputs.start }}
           END: ${{ inputs.end }}
-          INCLUDE_FINANCE: ${{ inputs.include_finance }}
+          INCLUDE_FINANCE: ${{ github.event_name == 'schedule' || inputs.include_finance }}
+          FISCAL_CLOSE: ${{ github.event.schedule == '17 8 1 * *' }}
           SANCHU_CLOUD_MASTER_KEY: ${{ secrets.SANCHU_CLOUD_MASTER_KEY }}
           SANCHU_CLOUD_DOWNLOAD_TEST: '1'
           VETBUDDY_USERNAME: ${{ secrets.VETBUDDY_USERNAME }}
@@ -66,16 +73,17 @@ jobs:
           if [[ -n "$START" ]]; then args+=(--start "$START"); fi
           if [[ -n "$END" ]]; then args+=(--end "$END"); fi
           if [[ "$INCLUDE_FINANCE" == true ]]; then args+=(--finance); fi
+          if [[ "$FISCAL_CLOSE" == true ]]; then args+=(--fiscal-close); fi
           xvfb-run -a python sales_mis_portal.py "$RUNNER_TEMP/Sales-MIS-Portal.html" "${args[@]}"
       - run: cp portal_ai.py "$RUNNER_TEMP/portal_ai.py"
       - name: Keep the browser portal in the private Actions run
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: Sales-MIS-Portal
+          name: ${{ github.event.schedule == '17 8 1 * *' && 'Sales-MIS-Fiscal-Close' || 'Sales-MIS-Portal' }}
           path: |
             ${{ runner.temp }}/Sales-MIS-Portal.html
             ${{ runner.temp }}/portal_ai.py
-          retention-days: 7
+          retention-days: ${{ github.event.schedule == '17 8 1 * *' && 40 || 7 }}
           if-no-files-found: error
 
   check:
@@ -96,4 +104,5 @@ jobs:
           python -m unittest discover -s tests -p 'test_sales_mis_portal.py' -v
           python -m unittest discover -s tests -p 'test_sales_mis_finance.py' -v
           PYTHONPATH=. python tests/check_sales_mis_portal_browser.py
+
 

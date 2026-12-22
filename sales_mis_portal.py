@@ -229,24 +229,90 @@ def render(data, output):
     output.write_text(html.replace("PORTAL_DATA", payload), encoding="utf-8")
 
 
+def close_range(today):
+    last = today - DAY
+    return date(last.year - int(last.month < 4), 4, 1), last
+
+
+def periods(first, last):
+    while first <= last:
+        following = (first.replace(day=28) + 4 * DAY).replace(day=1)
+        end = min(last, following - DAY, first + 27 * DAY)
+        yield first, end
+        first = end + DAY
+
+
+def combine_snapshots(parts):
+    """Combine contiguous disjoint extracts only. Never append a stale MTD."""
+    from collections import Counter
+    from copy import deepcopy
+
+    result = None
+    for part in parts:
+        start, end = map(date.fromisoformat, part["window"])
+        finance = part["finance"]
+        if (set(part["coverage"]) != {str(d) for d in days(start, end)}
+                or [finance["from"], finance["to"]] != part["window"]
+                or set(finance["units"]) != set(UNITS)):
+            raise ValueError("Incomplete report coverage")
+        if result is None:
+            result = deepcopy(part)
+            continue
+        prior = result["finance"]
+        if (date.fromisoformat(result["window"][1]) + DAY != start
+                or prior["includes_costs"] != finance["includes_costs"]):
+            raise ValueError("Overlapping or incompatible snapshots")
+        result["window"][1] = prior["to"] = str(end)
+        for key in ("coverage", "traffic", "missing_visits", "items", "doctors", "services",
+                    "categories", "vet_finance", "grooming", "vow_reviews", "unit_abv",
+                    "departments", "bands", "conversions", "groom_sales"):
+            result[key].extend(part[key])
+        result["targets"].update(part["targets"])
+        for key in ("daily", "product_costs"):
+            prior[key].extend(finance[key])
+        for unit in UNITS:
+            dest = prior["units"][unit]
+            for key, value in finance["units"][unit].items():
+                if key == "review":
+                    dest[key] = dict(Counter(dest[key]) + Counter(value))
+                elif key == "vow_violation_bills":
+                    dest[key] += value
+                else:
+                    dest[key] = str(decimal(dest[key]) + decimal(value))
+    if result is None:
+        raise ValueError("Empty refresh")
+    return result
+
+
+def rebuild(first, last, costs):
+    def batches():
+        for start, end in periods(first, last):
+            with TemporaryDirectory(prefix="mis-portal-verified-") as temp:
+                yield verified_snapshot(Path(temp), start, end, include_costs=costs)
+    return combine_snapshots(batches())
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--start", type=date.fromisoformat)
     parser.add_argument("--end", type=date.fromisoformat)
     parser.add_argument("--finance", action="store_true")
+    parser.add_argument("--fiscal-close", action="store_true")
     args = parser.parse_args()
     last = args.end or datetime.now(IST).date() - DAY
     first = args.start or last.replace(day=1)
+    if args.fiscal_close:
+        if args.start or args.end or datetime.now(IST).day != 1:
+            parser.error("Fiscal refresh runs after the last day of a month.")
+        first, last = close_range(datetime.now(IST).date())
     if first > last or last >= datetime.now(IST).date():
         parser.error("Use an ordered range containing completed IST report dates.")
     os.umask(0o077)
-    if args.finance and (last - first).days >= 28:
-        parser.error("GoFrugal COGS verification supports up to 28 completed days per export.")
-    with TemporaryDirectory(prefix="mis-portal-verified-") as temp, open(os.devnull, "w") as quiet:
+    with open(os.devnull, "w") as quiet:
         try:
             with redirect_stdout(quiet):
-                data = verified_snapshot(Path(temp), first, last, include_costs=args.finance)
+                data = rebuild(first, last, args.finance)
         except Exception as exc:
             raise SystemExit(f"Portal verification stopped ({type(exc).__name__}).") from None
     token = os.environ.get("PORTAL_ACTIONS_TOKEN")
@@ -254,8 +320,10 @@ def main():
         from sales_mis_portal_reports import collect_reports
 
         data["reports"] = collect_reports(last, token)
-    render(data, args.output)
-    print(f"Private portal created for {first} through {last} with verified sales and Madurai clinical ABV.")
+    staged = args.output.with_suffix(".staging")
+    render(data, staged)
+    staged.replace(args.output)
+    print(f"Private portal created for {first} through {last} with verified sales and clinical ABV.")
     if args.finance:
         print("GoFrugal COGS was verified for the selected range.")
 
