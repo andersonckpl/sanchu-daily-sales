@@ -125,8 +125,8 @@
       if(detail && (!category || (s.costCategory && category!==s.costCategory))) return;
       const key=pool?"Combined":({Department:dept,Day:day,Unit:unit,Category:category,Item:sku})[s.group];
       const r=rows.get(key)||{key,cost:0};
-      if(!detail) r.net=(r.net||0)+Math.round(net*100);
-      r.cost+=Math.round(cost*100);
+      if(!detail) r.net=(r.net||0)+Number(net);
+      r.cost+=Number(cost);
       rows.set(key,r);
     }
     if(!detail) {
@@ -139,9 +139,7 @@
     const base=total(result,"cost");
     for(const r of result) {
       r.mix=ratio(r.cost,base);
-      r.cost/=100;
       if(!detail) {
-        r.net/=100;
         r.costRate=r.net>0?r.cost/r.net:null;
         r.afterCost=r.net-r.cost;
       }
@@ -159,10 +157,10 @@
       sum.append(card);
     }
     for(const group of ["Category","Item"]) {
-      const r=rankRows({...s,group,sort:"cost",reverse:true,top:1},costRows({...s,group,costCategory:""}))[0];
+      const leaders=rankRows({...s,group,sort:"cost",reverse:true,top:10},costRows({...s,group,costCategory:""}));
       const card=button("",()=>update({group,top:10,costCategory:""}));
       card.append(element("small",group==="Category"?"Top 10 categories":"Top 10 items"),
-        element("strong",cash(r?.cost)),element("span",r?.key||"No matching costs"));
+        element("strong",cash(leaders.length?total(leaders,"cost"):null)),element("span",leaders.length?pct(total(leaders,"mix"))+" of selected costs":"No matching costs"));
       sum.append(card);
     }
   }
@@ -426,7 +424,7 @@
       return;
     }
     const prev = s.compare ? baseline(s) : null;
-    const issue = prev && rangeProblem(prev.from,prev.to);
+    const issue = prev && (s.section==="COGS" && prev.from<startMonth ? "Choose a comparison within this month for COGS." : rangeProblem(prev.from,prev.to));
     if (prev) host.append(element("p",issue || "Compared with "+periodLabel(prev.from,prev.to)+" · "+fields[metric][0],"context"));
     const previous = prev && !issue ? displayRows({...prev,top:0}) : [];
     const compare = previous.length>0;
@@ -649,7 +647,7 @@
     const intent=plan?.intent || questionIntent(q);
     const costContext=state.section==="COGS";
     if(intent!=="lab" && (/\bcogs\b|cost of goods sold/.test(q) || intent==="cogs" ||
-       (costContext && /clinical|product|retail|categor|items?|department|by day|day wise|daily trend|top \d+|by unit|clear filters|show all/.test(q) && !/abv|doctor|groomer|walk in|runo|dashboard/.test(q)))) {
+       (costContext && /clinical|product|retail|categor|items?|department|by day|day[ -]?wise|daily|trend|top \d+|by unit|clear filters|show all/.test(q) && !/abv|doctor|groomer|walk in|runo|dashboard/.test(q)))) {
       patch.section="COGS";
       const clinical=/clinical/.test(q), product=/products?|retail/.test(q);
       if (clinical || product || /all departments|clear filters/.test(q)) {
