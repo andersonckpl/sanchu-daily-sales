@@ -15,6 +15,7 @@ on:
       - 'coimbatore_daily_reports.py'
       - 'coimbatore_sales_pilot.py'
       - 'portal_ai.py'
+      - 'portal_feed.py'
       - 'tests/test_sales_mis_finance.py'
       - 'mis_portal/**'
       - 'tests/*sales_mis_portal*.py'
@@ -85,6 +86,29 @@ jobs:
             ${{ runner.temp }}/portal_ai.py
           retention-days: ${{ github.event.schedule == '17 8 1 * *' && 40 || 7 }}
           if-no-files-found: error
+
+  publish-mtd:
+    needs: build
+    if: >-
+      github.repository == 'andersonckpl/sanchu-daily-sales' && github.event.repository.private &&
+      github.ref == 'refs/heads/main' && (github.event.schedule == '47 5 * * *' ||
+      (github.event_name == 'workflow_dispatch' && !inputs.start && !inputs.end && inputs.include_finance))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Publish only verified monthly portal data
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download "$GITHUB_RUN_ID" -n Sales-MIS-Portal -D "$RUNNER_TEMP/portal"
+          python -I portal_feed.py "$RUNNER_TEMP/portal/Sales-MIS-Portal.html"
 
   check:
     if: github.event_name == 'pull_request'
