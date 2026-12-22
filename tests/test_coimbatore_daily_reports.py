@@ -1,4 +1,7 @@
-from datetime import date, datetime
+from datetime import date, datetime, time, timedelta
+from io import BytesIO
+import os
+from zipfile import ZipFile
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -11,6 +14,36 @@ from cloud_delivery_policy import IST
 
 
 class CoimbatoreDailyReportsTests(TestCase):
+    def test_preload_uses_only_todays_production_images(self):
+        self.assertEqual(reports.SEND_TIME, time(9))
+        today = date(2026, 12, 22)
+        day = today - timedelta(days=1)
+        run = dict(id=42, head_branch="main", event="workflow_dispatch", conclusion="success",
+                   path=".github/workflows/coimbatore-daily-reports.yml", created_at="2026-12-22T01:45:00Z")
+        image = BytesIO()
+        Image.new("RGB", (8, 8)).save(image, format="PNG")
+        data = BytesIO()
+        with ZipFile(data, "w") as archive:
+            for report in reports.REPORTS:
+                archive.writestr(reports.image_path(Path("."), report, day).name, image.getvalue())
+
+        def request(path, token, binary=False):
+            if "/workflows/" in path:
+                return {"workflow_runs": [dict(run, id=43, head_branch="test"),
+                                          dict(run, id=44, created_at="2026-12-21T01:00:00Z"), run]}
+            if path == "/actions/runs/42/artifacts":
+                return {"artifacts": [dict(expired=False, name=f"coimbatore-daily-images-{today}", id=29)]}
+            self.assertEqual(path, "/actions/artifacts/29/zip")
+            self.assertTrue(binary)
+            return data.getvalue()
+
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {"RUNNER_TEMP": tmp}), \
+                patch("github_scorecard.request", side_effect=request):
+            self.assertEqual(reports.restore_images(today, "test", list(reports.REPORTS)), set(reports.REPORTS))
+            for report in reports.REPORTS:
+                path = reports.image_path(Path(tmp) / "coimbatore-reports", report, day)
+                self.assertEqual(path.read_bytes(), image.getvalue())
+
     def test_review_renders_multiple_doctor_panels_from_unit_data(self):
         day = date(2026, 12, 15)
         doctors = [

@@ -126,6 +126,7 @@ class DailyReviewTests(unittest.TestCase):
         config = dict(GH_TOKEN='test', GITHUB_SHA='a' * 40, GREEN_API_TOKEN='test',
                       GREEN_API_URL='https://api.green-api.com', GREEN_API_MEDIA_URL='https://media.green-api.com',
                       GREEN_API_INSTANCE_ID='1', GREEN_API_RECIPIENT_NUMBER='10000000000',
+                      MADURAI_PRIORITY_RECIPIENT_SWAP='20000000000:10000004392',
                       GREEN_API_ADDITIONAL_NUMBERS='10000004392\n20000000000')
         with patch.dict(os.environ, config, clear=True), patch.object(sender, 'pilot_verified', return_value=True), \
              patch.object(sender, 'india_now', return_value=due), \
@@ -151,6 +152,7 @@ class DailyReviewTests(unittest.TestCase):
         config = dict(GH_TOKEN='test', GITHUB_SHA='a' * 40, GREEN_API_TOKEN='test',
                       GREEN_API_URL='https://api.green-api.com', GREEN_API_MEDIA_URL='https://media.green-api.com',
                       GREEN_API_INSTANCE_ID='1', GREEN_API_RECIPIENT_NUMBER='10000000000',
+                      MADURAI_PRIORITY_RECIPIENT_SWAP='20000000000:10000004392',
                       GREEN_API_ADDITIONAL_NUMBERS='20000000000')
 
         def advance(seconds):
@@ -170,7 +172,8 @@ class DailyReviewTests(unittest.TestCase):
              ]) as request:
             sender.main()
         wait.assert_called_once_with(900)
-        self.assertEqual(claim.call_count, 2)
+        self.assertEqual([call.args[3] for call in claim.call_args_list],
+                         ['10000000000', '10000004392'])
         self.assertEqual(request.call_count, 3)
 
 
