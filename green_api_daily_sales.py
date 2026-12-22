@@ -99,6 +99,21 @@ def daily_sales_recipients(*, is_pilot):
     return retained
 
 
+def madurai_priority_recipients(*, is_pilot):
+    numbers = daily_sales_recipients(is_pilot=is_pilot)
+    if is_pilot:
+        return numbers
+
+    old_number, new_number = setting(
+        'MADURAI_PRIORITY_RECIPIENT_SWAP', f'{PHONE_PATTERN}:{PHONE_PATTERN}'
+    ).split(':')
+    if old_number in numbers and new_number not in numbers:
+        return [new_number if number == old_number else number for number in numbers]
+    if old_number not in numbers and new_number in numbers:
+        return numbers
+    raise DeliveryHold('Madurai priority recipient swap does not match the expected roster.')
+
+
 def create_tag(token, commit, tag):
     request = Request(
         scorecard.API + '/git/refs',
@@ -177,7 +192,7 @@ def main(*, review=False):
     instance = setting('GREEN_API_INSTANCE_ID', r'[0-9]+')
     credential = setting('GREEN_API_TOKEN', r'[A-Za-z0-9_-]+')
     is_pilot = delivery_day == PILOT_DATE
-    numbers = daily_sales_recipients(is_pilot=is_pilot)
+    numbers = madurai_priority_recipients(is_pilot=is_pilot)
     report_day = delivery_day - timedelta(days=1)
 
     due = now.replace(hour=SALES_DELIVERY_TIME.hour, minute=SALES_DELIVERY_TIME.minute,
