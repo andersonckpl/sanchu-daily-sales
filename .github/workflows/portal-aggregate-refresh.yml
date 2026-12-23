@@ -4,10 +4,13 @@ on:
     - cron: '47 5 * * *' # 11:17 IST
     - cron: '7 7 * * *' # 12:37 IST retry if stale
     - cron: '47 8 * * *' # 14:17 IST retry if stale
+  push:
+    branches: [main]
+    paths: ['portal_aggregate_refresh.py']
   workflow_dispatch:
     inputs:
       dry_run:
-        description: Verify 22 December sources without publishing or sending
+        description: Verify yesterday’s sources without publishing or sending
         type: boolean
         default: true
 permissions:
@@ -38,7 +41,7 @@ jobs:
           command -v google-chrome >/dev/null || python -m playwright install --with-deps chrome
       - name: Verify and publish aggregate data only
         env:
-          TEST_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+          TEST_ONLY: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
           GH_TOKEN: ${{ github.token }}
           SANCHU_CLOUD_MASTER_KEY: ${{ secrets.SANCHU_CLOUD_MASTER_KEY }}
           SANCHU_CLOUD_DOWNLOAD_TEST: '1'

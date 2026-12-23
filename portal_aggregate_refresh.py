@@ -18,7 +18,7 @@ def guard():
         raise ValueError("Wrong repository or branch")
     now=datetime.now(IST).date()
     if TEST:
-        return date(2026,12,22)
+        return now-DAY
     if now<date(2026,12,24):
         raise ValueError("December 23 data cannot publish today")
     return now-DAY
@@ -89,9 +89,30 @@ def operations(last):
     import subprocess
     first=last.replace(day=1)
     prior=read('portal-ops-mtd-data')
-    if not TEST and prior and prior['window'][1]>=str(last) and all([stamp,u] in prior['runo_coverage'] and [stamp,u] in prior['appointment_coverage'] for u in UNITS for stamp in dates(first,last)):
+    seed=read('portal-fy-supplement-20261222')
+    base=dict(window=[str(first),str(last)],coverage=dates(first,last),units=list(UNITS),runo=[],runo_coverage=[],appointments=[],appointment_coverage=[],follow=[],follow_coverage=[])
+    fields=[('runo','runo_coverage'),('appointments','appointment_coverage'),('follow','follow_coverage')]
+    def absorb(target,source):
+        if not source:return
+        for field,coverage in fields:
+            covered={tuple(r) for r in target[coverage]}
+            incoming=source.get(coverage,[[r[0],r[1]] for r in source.get(field,[])] if field=='follow' else [])
+            target[coverage]+=[r for r in incoming if r[0]<=str(last) and tuple(r) not in covered]
+            target[field]+=[r for r in source.get(field,[]) if r[0]<=str(last) and tuple(r[:2]) not in covered]
+        target['window'][0]=min(target['window'][0],source['window'][0])
+        target['coverage']=dates(date.fromisoformat(target['window'][0]),last)
+    absorb(base,prior)
+    absorb(base,seed)
+    month=dates(first,last)
+    def pending(field):
+        return [stamp for stamp in month if any([stamp,u] not in base[field] for u in UNITS) or (TEST and stamp==str(last))]
+    call_days=pending('runo_coverage')
+    appt_days=sorted(set(pending('appointment_coverage')+pending('follow_coverage')))
+    # Obtain fresh calls again for dates whose appointment follow-up may need reconciliation.
+    call_days=sorted(set(call_days+appt_days))
+    if not call_days and not appt_days:
         print("Operations already current");return
-    data=dict(window=[str(first),str(last)],coverage=dates(first,last),units=list(UNITS),runo=[],runo_coverage=[],appointments=[],appointment_coverage=[],follow=[],follow_coverage=[])
+    data=dict(window=[str(first),str(last)],coverage=month,units=list(UNITS),runo=[],runo_coverage=[],appointments=[],appointment_coverage=[],follow=[],follow_coverage=[])
     out=defaultdict(list)
     keys={canonical(f'Sanchu {u}{suffix}'):(u,f'Sanchu {u}{suffix}') for u in UNITS for suffix in ('',' Petstore')}
     api_key=os.environ.get('RUNO_API_KEY','').strip()
@@ -106,10 +127,12 @@ def operations(last):
                 rows=[dict(r,selected=True) for r in rows if canonical(r['name']) in keys]
                 rows,_=phone_calls(rows,allow_missing_outbound_customer=True)
                 return stamp,rows
-            except Exception:
+            except Exception as exc:
+                reason=str(exc) if re.fullmatch(r"[a-z_]{1,80}",str(exc)) else type(exc).__name__
+                print("Runo date held",stamp,reason,flush=True)
                 return stamp,None
         with ThreadPoolExecutor(max_workers=3) as pool:
-            for stamp,rows in pool.map(one,data['coverage']):
+            for stamp,rows in pool.map(one,call_days):
                 if rows is None:continue
                 agg=defaultdict(Counter)
                 for r in rows:
@@ -121,19 +144,22 @@ def operations(last):
                         out[u,stamp].append((r['id'],line,r['customer'],stamp2,r['tag'],r['duration']))
                 data['runo'] += [[stamp,*k,v['incoming'],v['missed'],v['outgoing']] for k,v in agg.items()]
                 data['runo_coverage'] += [[stamp,u] for u in UNITS]
-        print("Runo verified unit-days",len(data['runo_coverage']),"of",len(data['coverage'])*2,flush=True)
+        print("Runo verified unit-days",len(data['runo_coverage']),"of",len(call_days)*2,flush=True)
     except Exception as exc:
         print("Runo held",type(exc).__name__,flush=True)
     try:
         with TemporaryDirectory(prefix='portal-appointments-') as folder:
             groups=defaultdict(list);seen=set()
-            lo=first
-            while lo<=last:
-                hi=min(lo+timedelta(days=13),last)
+            for requested in appt_days:
+                lo=hi=date.fromisoformat(requested)
                 file=Path(folder)/f'{lo}.xls'
-                result=subprocess.run([sys.executable,'vetbuddy_appointments_export.py',str(file),'--date',str(lo),'--through',str(hi)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=240)
-                if result.returncode:raise ValueError("Appointment source not verified")
-                validate(file,lo,hi)
+                result=subprocess.run([sys.executable,'vetbuddy_appointments_export.py',str(file),'--date',str(lo),'--daily-only'],capture_output=True,text=True,timeout=240)
+                if result.returncode:
+                    for line in result.stdout.splitlines():
+                        if line.startswith('Appointment export failed ('):
+                            print(line[:220],flush=True)
+                    continue
+                validate(file,lo,hi,allow_extra_days=True)
                 wb=xlrd.open_workbook(file,on_demand=True)
                 try:
                     sheet=wb.sheet_by_name('Sheet1')
@@ -145,47 +171,38 @@ def operations(last):
                         row=sheet.row_values(i);m=CLINICS.fullmatch(row[c['Clinic']].strip())
                         if not m:continue
                         stamp=datetime.strptime(row[c['Appointment Time']][:11],'%b %d %Y').date().isoformat()
+                        if stamp!=requested:continue
                         aid=str(row[c['Appointment ID']])
                         if aid in seen:raise ValueError("Duplicate appointment")
                         seen.add(aid);groups[m[1].title(),stamp].append((row,c))
                 finally:wb.release_resources()
-                lo=hi+DAY
-            for stamp in data['coverage']:
-                for u in UNITS:
-                    counts=defaultdict(Counter);ns=[]
-                    for row,c in groups[u,stamp]:
-                        kind=row[c['Appointment Type']].strip() or 'Unspecified';status=row[c['Status']].strip().casefold()
-                        counts[kind][status]+=1
-                        def ident(field):
-                            found=re.search(r'\((\d+)\)',row[c[field]])
-                            return found[1] if found else ''
-                        if status=='no show':ns.append((u,str(row[c['Appointment ID']]),row[c['Appointment Time']][11:],row[c['Phone']],ident('Client'),ident('Patient')))
-                    for kind,v in counts.items():
-                        n=sum(v.values());done=v['check out / completed'];absent=v['no show'];cancel=v['cancel']
-                        data['appointments'].append([stamp,u,kind,n,done,absent,cancel,n-done-absent-cancel])
-                    data['appointment_coverage'].append([stamp,u])
-                    if [stamp,u] in data['runo_coverage']:
-                        calls=out[u,stamp];src={k:([],0,'Runo') for k in UNITS};src[u]=(calls,len(calls),'Runo')
-                        res=summarize(ns,date.fromisoformat(stamp),src)['customers']
-                        data['follow'].append([stamp,u,len(res),sum(bool(r[9]) for r in res),sum(bool(r[10]) for r in res),sum(r[9] is None for r in res)])
-                        data['follow_coverage'].append([stamp,u])
+                for stamp in [requested]:
+                    for u in UNITS:
+                        counts=defaultdict(Counter);ns=[]
+                        for row,c in groups[u,stamp]:
+                            kind=row[c['Appointment Type']].strip() or 'Unspecified';status=row[c['Status']].strip().casefold()
+                            counts[kind][status]+=1
+                            def ident(field):
+                                found=re.search(r'\((\d+)\)',row[c[field]])
+                                return found[1] if found else ''
+                            if status=='no show':ns.append((u,str(row[c['Appointment ID']]),row[c['Appointment Time']][11:],row[c['Phone']],ident('Client'),ident('Patient')))
+                        for kind,v in counts.items():
+                            n=sum(v.values());done=v['check out / completed'];absent=v['no show'];cancel=v['cancel']
+                            data['appointments'].append([stamp,u,kind,n,done,absent,cancel,n-done-absent-cancel])
+                        data['appointment_coverage'].append([stamp,u])
+                        if [stamp,u] in data['runo_coverage']:
+                            calls=out[u,stamp];src={k:([],0,'Runo') for k in UNITS};src[u]=(calls,len(calls),'Runo')
+                            res=summarize(ns,date.fromisoformat(stamp),src)['customers']
+                            data['follow'].append([stamp,u,len(res),sum(bool(r[9]) for r in res),sum(bool(r[10]) for r in res),sum(r[9] is None for r in res)])
+                            data['follow_coverage'].append([stamp,u])
         print("Appointments verified unit-days",len(data['appointment_coverage']),flush=True)
     except Exception as exc:
         print("Appointments held",type(exc).__name__,flush=True)
-        for k in ('appointments','appointment_coverage','follow','follow_coverage'):data[k]=[]
-    complete=len(data['coverage'])*2
-    all_ok=len(data['runo_coverage'])==complete and len(data['appointment_coverage'])==complete
-    # Retain successful older month and per-day data if a subsequent source fails.
-    # A coverage row with no activity is an explicitly verified zero.
-    if prior:
-        for field,coverage in [('runo','runo_coverage'),('appointments','appointment_coverage'),('follow','follow_coverage')]:
-            new={tuple(r) for r in data[coverage]}
-            for row in prior.get(coverage,[]):
-                if row[0]<=str(last) and tuple(row) not in new:data[coverage].append(row)
-            data[field]+=[r for r in prior.get(field,[]) if r[0]<=str(last) and tuple(r[:2]) not in new]
-        data['window'][0]=min(data['window'][0],prior['window'][0])
-        data['coverage']=dates(date.fromisoformat(data['window'][0]),last)
-    if not data['runo_coverage'] and not data['appointment_coverage']:raise ValueError("No operations verified")
+        # Keep only dates already validated; unverified dates are not marked complete.
+    all_ok=all([stamp,u] in data['runo_coverage'] for stamp in call_days for u in UNITS) and all([stamp,u] in data['appointment_coverage'] and [stamp,u] in data['follow_coverage'] for stamp in appt_days for u in UNITS)
+    if not data['runo_coverage'] and not data['appointment_coverage']:
+        raise ValueError("No fresh operations verified")
+    absorb(data,base)
     finish(data,'portal-ops-mtd-data',last)
     if not all_ok:raise ValueError("One or more source dates remain unverified")
 
