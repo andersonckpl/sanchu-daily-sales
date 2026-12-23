@@ -19,7 +19,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        task: ['2026-10','2026-09','2026-08','2026-07','2026-06','2026-05','2026-04']
+        task: ['2026-10','2026-09','2026-05','2026-04','2026-06','2026-07','2026-08']
     env:
       TASK: ${{ matrix.task }}
       COIMBATORE_DELIVERY_DAY: '2026-12-23'
@@ -63,16 +63,3 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python dec23_recovery.py publish
-      - name: Deliver validated reports using production claims
-        if: "!startsWith(matrix.task, '2026-') && steps.gate.outputs.run == 'yes'"
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GREEN_API_URL: ${{ secrets.GREEN_API_URL }}
-          GREEN_API_MEDIA_URL: ${{ secrets.GREEN_API_MEDIA_URL }}
-          GREEN_API_INSTANCE_ID: ${{ secrets.GREEN_API_INSTANCE_ID }}
-          GREEN_API_TOKEN: ${{ secrets.GREEN_API_TOKEN }}
-          GREEN_API_RECIPIENT_NUMBER: ${{ secrets.GREEN_API_RECIPIENT_NUMBER }}
-          GREEN_API_ADDITIONAL_NUMBERS: ${{ secrets.GREEN_API_ADDITIONAL_NUMBERS }}
-          MADURAI_PRIORITY_RECIPIENT_SWAP: ${{ secrets.MADURAI_PRIORITY_RECIPIENT_SWAP }}
-          GREEN_API_RUNO_COIMBATORE_NUMBER: ${{ secrets.GREEN_API_RUNO_COIMBATORE_NUMBER }}
-        run: python dec23_recovery.py send
