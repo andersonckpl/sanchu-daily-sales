@@ -168,7 +168,39 @@ def shared_bills(root, first, last):
     return result
 
 
-def verified_snapshot(root, first, last, *, include_costs=False):
+def billing_rows(rows,reference,roles,unit,first,last,finance):
+    from daily_review_retail import doctor_alias
+    from collections import defaultdict
+    names={doctor_alias(src):display for src,(display,role) in roles.items() if role=="Doctor"}
+    names.update({doctor_alias(display):display for display,role in roles.values() if role=="Doctor"})
+    buckets=defaultdict(list)
+    totals=defaultdict(lambda:[0,Decimal(0)])
+    for row in rows:
+        if row["source"]!="GoFrugal" or row.get("vow_violation") or not first<=row["date"]<=last:continue
+        if row.get("manual_adjustment"):
+            totals[str(row["date"]),"VOW adjustment"][1]+=decimal(row["revenue"])
+        else:buckets[row["date"],row["bill"]].append(row)
+    for (day,bill),lines in buckets.items():
+        gross=sum(decimal(r["revenue"]) for r in lines)
+        qty=sum(decimal(r["qty"]) for r in lines)
+        ref=reference.get((day,bill),[])
+        label="Unreconciled"
+        if ref and abs(gross-sum(v for _,v,_ in ref))<=Decimal(".01") and qty==sum(q for _,_,q in ref):
+            aliases={n for n,_,_ in ref}
+            if len(aliases)>1: label="Mixed doctors"
+            else:
+                name=next(iter(aliases))
+                label="Walk-in" if name=="walkin" else ("Unassigned" if name in ("","0","doctor") else names.get(name,"Unmapped doctor"))
+        t=totals[str(day),label];t[0]+=1;t[1]+=gross
+    for stamp,u,gross,ret in finance["daily"]:
+        if u!=unit or not str(first)<=stamp<=str(last):continue
+        actual=sum(v for (d,_),(n,v) in totals.items() if d==stamp)
+        if abs(actual-decimal(gross))>Decimal(".01"):return []
+        if decimal(ret):totals[stamp,"Retail returns"][1]-=decimal(ret)
+    return [[d,unit,label,n,str(v)] for (d,label),(n,v) in sorted(totals.items())]
+
+
+def verified_snapshot(root, first, last, *, include_costs=False, include_billing=False):
     import daily_sales_dashboard as dashboard
     from cloud_master_config import decrypt_bundle
     from daily_review_retail import prepare_clinical_inputs
@@ -238,7 +270,7 @@ def verified_snapshot(root, first, last, *, include_costs=False):
     coimbatore_rows, coimbatore_audit = coimbatore_sources(source_exports, files["GoFrugal_3123_Sales.csv"], masters)
     data["doctors"] = []
     data["unit_abv"] = []
-    data.update(departments=[], bands=[], conversions=[], groom_sales=[], targets={})
+    data.update(departments=[], bands=[], conversions=[], groom_sales=[], targets={},billing=[],wastage=finance.get("wastage",[]))
     start = first
     while start <= last:
         next_month = (start.replace(day=28) + 4 * DAY).replace(day=1)
@@ -247,7 +279,7 @@ def verified_snapshot(root, first, last, *, include_costs=False):
             target = dashboard.target_data(start, unit=unit, prefer_local=False)["current_monthly"]
             if target is not None:
                 data["targets"][unit + "|" + start.strftime("%Y-%m")] = str(target)
-        mdu, cbe = shared_bills(root,start,end) if historical else (None,None)
+        mdu, cbe = shared_bills(root,start,end) if historical or include_billing else (None,None)
         review_rows, retail, hidden, _, phones = prepare_clinical_inputs(
             records, madurai_vet, audit, returns, roles, start, end, verified_bills=mdu
         )
@@ -257,6 +289,9 @@ def verified_snapshot(root, first, last, *, include_costs=False):
                                                        coimbatore_returns, roles, start, end, require_activity=False, verified_bills=cbe)
         add_clinical_abv(data, "Coimbatore", rows, linked, start, end, roster=roster,
                          audit=coimbatore_audit, returns=coimbatore_returns, phones=coimbatore_audit.get("hospital_phones", {}))
+        if include_billing:
+            data["billing"].extend(billing_rows(review_rows,mdu,roles,"Madurai",start,end,finance))
+            data["billing"].extend(billing_rows(rows,cbe,roles,"Coimbatore",start,end,finance))
         start = end + DAY
     data["doctor_sources"] = {unit: "VetBuddy and attributed GoFrugal (3123 and 3111)" for unit in UNITS}
     finance["includes_costs"] = include_costs
@@ -316,6 +351,7 @@ def combine_snapshots(parts):
                     "departments", "bands", "conversions", "groom_sales"):
             result[key].extend(part[key])
         result.setdefault("okr_events", []).extend(part.get("okr_events", []))
+        for key in ("billing","wastage"):result.setdefault(key,[]).extend(part.get(key,[]))
         result["targets"].update(part["targets"])
         if "cost_lines" in finance or "cost_lines" in prior:
             if "cost_lines" not in finance or "cost_lines" not in prior:
@@ -453,6 +489,7 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 
 
 
