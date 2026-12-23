@@ -134,7 +134,7 @@ if __name__=='__main__':
     except Exception as exc:
         import traceback
         print('Stopped',task,type(exc).__name__,[(Path(f.filename).name,f.lineno) for f in traceback.extract_tb(exc.__traceback__)[-6:]])
-        if sys.argv[1]=='build':
+        if sys.argv[1] in ('build','prepare'):
             import vetbuddy_download as vb
             print('Last VetBuddy stage',vb.CURRENT_STEP[:65])
         raise SystemExit(1) from None

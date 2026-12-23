@@ -372,17 +372,16 @@ def open_report(context, tab, manual=False):
     progress('waiting for BI report link in current or new tab')
     label = 'Detailed Goods & Services usage by Patients'
     if not click_menu_text(context,label,seconds=20):
-        # A stale dashboard can leave the BI iframe on the previous module.
-        # Reopen the same authenticated menu in its own tab, never the bare report.
-        progress('reopening the VetBuddy BI menu')
-        menu = context.new_page()
-        menu.goto('https://'+HOST+'/sanchu/business_menu.php',wait_until='domcontentloaded',timeout=60000)
-        if menu.main_frame in trusted_frames(context) and menu_choice(menu.main_frame,label) is not None:
-            menu_choice(menu.main_frame,label).click(timeout=15000)
-        else:
-            menu.close()
-            if not click_menu_text(context,label,seconds=20):
-                raise StopRun('BI report link unavailable in both views.')
+        progress('reopening authenticated Business Intelligence dashboard')
+        tab.goto('https://'+HOST+'/business_menu.phtml',wait_until='domcontentloaded',timeout=90000)
+        if login_frame(context) is not None:
+            raise StopRun('The BI session is no longer signed in.')
+        if not click_menu_text(context,label,seconds=30):
+            frames=trusted_frames(context)
+            is_menu=any(urlsplit(f.url).path.endswith('/business_menu.php') for f in frames)
+            count=sum(f.get_by_text(menu_pattern(label)).count() for f in frames)
+            progress(f'BI frame present={is_menu}, matching links={count}, frames={len(frames)}')
+            raise StopRun('BI report unavailable.')
     progress('report link clicked; waiting for report filters')
     deadline = time.monotonic()+60
     while time.monotonic() < deadline:
