@@ -37,11 +37,22 @@ def gate():
             print('REVIEW_ONLY='+str(pending==['review']).lower(),file=f)
     elif historical:
         from urllib.error import HTTPError
+        import base64,hashlib,gzip
         try:
-            feed.api('/git/ref/heads/portal-archive-'+task)
-            run=False
+            parent=feed.api('/git/ref/heads/portal-archive-'+task)['object']['sha']
         except HTTPError as error:
-            if error.code!=404: raise
+            if error.code!=404:raise
+        else:
+            def read(name):
+                return base64.b64decode(feed.api('/contents/'+name+'?ref='+parent)['content'])
+            meta=json.loads(read('latest.json'))
+            raw=base64.b64decode(b''.join(read('part-%d.txt'%i) for i in range(meta['count'])))
+            if hashlib.sha256(raw).hexdigest()!=meta['sha256']:raise ValueError()
+            previous=json.loads(gzip.decompress(raw))
+            if previous['window']!=[str(first),str(last)]:raise ValueError()
+            (temp/'parent').write_text(parent)
+            if previous['retail_verified']:
+                (temp/'finance.json').write_text(json.dumps(previous['finance']))
     with open(os.environ['GITHUB_OUTPUT'],'a') as f:
         print('run='+('yes' if run else 'no'),file=f)
 
@@ -68,15 +79,48 @@ def build():
         widths=sorted({len(r) for idx in indexes for r in idx['service_lines']})
         print('Validated archive intervals',len(indexes),'schema widths',widths,file=sys.__stdout__,flush=True)
         data=p.aggregate(indexes,first,last,covered)
-        if len(data['vet_finance'])!=last.day*2: raise ValueError('Unit coverage')
+        if not all(any(r[1]==u for r in data['vet_finance']) for u in data['units']): raise ValueError('Unit coverage')
+        missing=[[d,u] for d in data['coverage'] for u in data['units'] if not any(row[:2]==[d,u] for row in data['vet_finance'])]
+        print('No recorded hospital rows',missing,file=sys.__stdout__)
         data.update(doctors=[],unit_abv=[],departments=[],bands=[],conversions=[],groom_sales=[],targets={},doctor_sources={u:'Archived VetBuddy' for u in data['units']})
-        for d,u,*_ in data['vet_finance']: data['unit_abv'].append([d,u,None,None])
+        from daily_review_scorecard import summarize,NIGHT_TOTAL,PAISE,grooming_identity,GROOMERS
+        from daily_review_retail import doctor_id
+        from collections import defaultdict
+        records=defaultdict(list)
+        for idx in indexes:
+            for d,u,doctor,role,name,category,sub,qty,sold,ret,vow,bill,pet,eligible in idx['service_lines']:
+                if vow or d not in data['coverage'] or u not in data['units']:continue
+                if u=='Madurai' and role=='Doctor' and doctor_id(doctor)=='P00190':continue
+                records[d,u].append(dict(source='Vetbuddy',doctor=doctor,raw_doctor=doctor,date=date.fromisoformat(d),role=role,name=name,category=category,qty=Decimal(str(qty)),sales=sold,returns=ret,bill=bill,patient_id=pet))
+        data['grooming']=[]
+        for d in data['coverage']:
+            for u in data['units']:
+                rows=records[d,u]
+                day=date.fromisoformat(d)
+                labels=GROOMERS if u=='Madurai' else {grooming_identity(r):r['doctor'] for r in rows if r['category']=='Saloon' and grooming_identity(r)}
+                roster=None if u=='Madurai' else ({},labels,())
+                try:
+                    if not rows:raise ValueError()
+                    dr,tot,gr,_,_,names=summarize(rows,day,day,roster=roster)
+                except ValueError:
+                    data['unit_abv'].append([d,u,None,None])
+                    continue
+                n,v=tot['Clinical']
+                data['unit_abv'].append([d,u,str((v*n).quantize(PAISE)) if n else '0',n])
+                for k,(n,v) in dr['Clinical'].items():
+                    if k!=NIGHT_TOTAL and n:data['doctors'].append([d,u,names[k],str((v*n).quantize(PAISE)),n])
+                data['grooming'].append([d,u,[[labels[k],n,c] for k,(n,c) in gr.items() if n]])
+        print('Clinical coverage',len(data['grooming']),'of',last.day*2,file=sys.__stdout__)
         # Retail PO tags can be verified from 3123. The archive has no customer contact fields.
         costs={}
         folder=temp/'retail'
         folder.mkdir()
         try:
-            _,finance=retail_exports(folder,first,last,vow_phones={u:set() for u in data['units']},product_costs=costs)
+            if (temp/'finance.json').exists():
+                finance=json.loads((temp/'finance.json').read_text())
+                costs={tuple(r[:-1]):r[-1] for r in finance['product_costs']}
+            else:
+                _,finance=retail_exports(folder,first,last,vow_phones={u:set() for u in data['units']},product_costs=costs)
             finance.update(includes_costs=True,product_costs=[[*k,str(v)] for k,v in costs.items()])
             data['finance']=finance
         except Exception as e:
@@ -98,7 +142,7 @@ def publish():
     data['archive_only']=True
     data['retail_verified']=retail
     print('Archive checked. Retail coverage:',retail)
-    data['unit_abv']=[]
+    data['hospital_staff']=True
     data['vow_reviews']=[]
     data['finance']['units']={u:{} for u in data['units']}
     if re.search(r'\d{10,}|@|https?://',json.dumps(data)):
@@ -111,9 +155,11 @@ def publish():
     meta=dict(through=str(last),count=len(chunks),sha256=hashlib.sha256(raw).hexdigest(),updated=india_now().isoformat())
     files={'latest.json':json.dumps(meta),**{f'part-{i}.txt':v for i,v in enumerate(chunks)}}
     tree=feed.api('/git/trees',{'tree':[dict(path=k,mode='100644',type='blob',content=v) for k,v in files.items()]})
-    commit=feed.api('/git/commits',{'message':'Verified MTD '+str(last),'tree':tree['sha'],'parents':[]})
+    parent=(temp/'parent').read_text() if (temp/'parent').exists() else None
+    commit=feed.api('/git/commits',{'message':'Verified MTD '+str(last),'tree':tree['sha'],'parents':[parent] if parent else []})
     guard()
-    feed.api('/git/refs',{'ref':'refs/heads/portal-archive-'+task,'sha':commit['sha']})
+    if parent:feed.api('/git/refs/heads/portal-archive-'+task,{'sha':commit['sha'],'force':False},'PATCH')
+    else:feed.api('/git/refs',{'ref':'refs/heads/portal-archive-'+task,'sha':commit['sha']})
     print('Published verified month',task)
 
 
