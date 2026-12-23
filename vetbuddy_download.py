@@ -370,8 +370,19 @@ def open_report(context, tab, manual=False):
             raise StopRun('Could not reach Business Intelligence automatically. '
                           'Attach Vetbuddy_Menu_Check.json from the scheduled runtime.')
     progress('waiting for BI report link in current or new tab')
-    if not click_menu_text(context,'Detailed Goods & Services usage by Patients',seconds=45):
-        raise StopRun('Could not uniquely locate the BI report link after waiting. Attach Vetbuddy_Menu_Check.json from the scheduled runtime.')
+    label = 'Detailed Goods & Services usage by Patients'
+    if not click_menu_text(context,label,seconds=20):
+        # A stale dashboard can leave the BI iframe on the previous module.
+        # Reopen the same authenticated menu in its own tab, never the bare report.
+        progress('reopening the VetBuddy BI menu')
+        menu = context.new_page()
+        menu.goto('https://'+HOST+'/sanchu/business_menu.php',wait_until='domcontentloaded',timeout=60000)
+        if menu.main_frame in trusted_frames(context) and menu_choice(menu.main_frame,label) is not None:
+            menu_choice(menu.main_frame,label).click(timeout=15000)
+        else:
+            menu.close()
+            if not click_menu_text(context,label,seconds=20):
+                raise StopRun('BI report link unavailable in both views.')
     progress('report link clicked; waiting for report filters')
     deadline = time.monotonic()+60
     while time.monotonic() < deadline:
