@@ -1,3 +1,4 @@
+from datetime import timedelta
 """Reconcile GoFrugal sales, returns, and wastage for the two MIS units."""
 import csv
 import json
@@ -98,6 +99,7 @@ def reconcile(sales_path, returns, wastage, master, first, last, *, vow_phones=N
     titles, pos, rows = read_sales(sales_path, include_costs=include_costs)
     if product_costs is not None:
         item_code, item_name = (titles.index(field) for field in ("ItemCode", "Item Name"))
+    product_sales = defaultdict(lambda: [Decimal(0), Decimal(0)])
     violations = defaultdict(set)
     if vow_phones is not None and not set(RETAIL_PHONE_COLUMNS).intersection(titles):
         raise ValueError("3123 is missing phone columns required to audit VOW billing.")
@@ -144,6 +146,8 @@ def reconcile(sales_path, returns, wastage, master, first, last, *, vow_phones=N
                 if product_costs is not None:
                     key = (str(day), unit, code_text(row[item_code]), str(row[item_name]).strip())
                     product_costs[key] = product_costs.get(key, Decimal(0)) + cost
+                    product_sales[key][0] += quantity
+                    product_sales[key][1] += value
 
     fields = ("Outlet Name", "Return Date", "Sold Billdate", "Sold Billno", "Return value(WOT)")
     c = columns(returns, fields)
@@ -242,6 +246,11 @@ def reconcile(sales_path, returns, wastage, master, first, last, *, vow_phones=N
                 if amount != totals[unit][field]:
                     raise ValueError("Portal COGS detail differs from verified totals.")
         extra["cost_lines"] = [[*key, str(value)] for key, value in sorted(detail.items())]
+        for unit in UNITS:
+            if sum(v for k,(q,v) in product_sales.items() if k[1]==unit)!=totals[unit]["sales_before_gst"]:
+                raise ValueError("Product ranking does not reconcile to eligible 3123 gross sales.")
+        extra["product_sales"] = [[*key,str(q),str(v)] for key,(q,v) in sorted(product_sales.items())]
+        extra["product_coverage"] = [[str(first+timedelta(days=i)),unit] for i in range((last-first).days+1) for unit in UNITS]
     if include_costs:extra["wastage"] = [[*key,str(amount)] for key,amount in sorted(wastage_daily.items())]
     return {**extra, "from": first.isoformat(), "to": last.isoformat(), "units": summary,
             "daily": [[str(day), unit, format(sold, "f"), format(returned, "f")]
