@@ -1,0 +1,164 @@
+"""Validate both VetBuddy AR workbooks, send named rows only to owner-private Site; publish anonymous totals only."""
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+import json
+import os
+from pathlib import Path
+import re
+import tempfile
+from urllib.parse import urlsplit, urljoin
+from urllib.error import HTTPError
+from zoneinfo import ZoneInfo
+
+import xlrd
+
+FIRST = date(2024, 4, 1)
+UNITS = ('Madurai', 'Coimbatore')
+BRANCH = 'portal-credit-current'
+REPO = 'andersonckpl/sanchu-daily-sales'
+
+def money(v):
+    n=Decimal(str(v or 0))
+    if not n.is_finite() or n != n.quantize(Decimal('0.01')) or n < 0:
+        raise ValueError('Invalid amount')
+    return n.quantize(Decimal('0.01'))
+
+def parse(path, unit, day):
+    b=xlrd.open_workbook(path, on_demand=True)
+    try:
+        s=b.sheet_by_index(0)
+        if s.cell_value(0,0)!='Accounts Receivable (A/R) by period w/contact details':
+            raise ValueError('Wrong report')
+        h=s.row_values(1)
+        if h[0]!='From' or h[2]!='To' or xlrd.xldate_as_datetime(h[1],b.datemode).date()!=FIRST or xlrd.xldate_as_datetime(h[3],b.datemode).date()!=day:
+            raise ValueError('Incorrect date filters')
+        if not re.fullmatch(r'Clinic Sanchu Animal Hospital\s*-\s*'+unit+r'\s*\(Division of CKR Retail Pvt Ltd\)', h[4].strip()):
+            raise ValueError('Wrong clinic')
+        match=re.fullmatch(r'Search Result \((\d+)\)',s.cell_value(3,0))
+        if not match: raise ValueError('Missing result count')
+        count=int(match[1])
+        if s.nrows != 7+count+bool(count): raise ValueError('Unexpected result rows')
+        if count and s.row_values(4)!=['First Name','Last Name','Home-Phone','Email','Amount']:
+            raise ValueError('Unexpected report columns')
+        rows=[]
+        for i in range(5,5+count):
+            first,last,_,_,due=s.row_values(i)
+            if not isinstance(first,str) or not isinstance(last,str) or not (first.strip() or last.strip()):
+                raise ValueError('Invalid name')
+            if len(first)>250 or len(last)>250 or not money(due):
+                raise ValueError('Unexpected debtor')
+            rows.append([first.strip(),last.strip(),str(money(due))])
+        t=s.nrows-3
+        if not s.cell_value(t,0).startswith('Total Accounts Receivable (In Certain Period)') or not s.cell_value(t+2,0).startswith('Total Accounts Receivable (Until Date of)'):
+            raise ValueError('Missing totals')
+        total=sum((money(r[2]) for r in rows),Decimal('0.00'))
+        if total!=money(s.cell_value(t,4)) or total!=money(s.cell_value(t+2,4)) or money(s.cell_value(t+1,4)):
+            raise ValueError('Receivables do not reconcile')
+        return rows
+    finally: b.release_resources()
+
+def prepare(paths, day):
+    detail={u:parse(paths[u],u,day) for u in UNITS}
+    common={'from':FIRST.isoformat(),'through':day.isoformat()}
+    summary={**common,'units':{u:{'count':len(detail[u]),'amount':str(sum((money(r[2]) for r in detail[u]),Decimal('0.00')))} for u in UNITS}}
+    return summary,{**common,'units':detail}
+
+def private_site(path, payload=None):
+    import requests
+    token=os.environ['PORTAL_AR_SITE_SERVICE']
+    # Dedicated owner-private Site, fixed URL. No redirects, response bodies or secrets printed.
+    response=requests.request('GET' if payload is None else 'POST',
+        'https://sanchu-credit-manager.ckr-retail-p-7520.chatgpt.site'+path,
+        headers={'OAI-Sites-Authorization':'Bearer '+token},json=payload,
+        allow_redirects=False,timeout=45)
+    if response.status_code!=200: raise ValueError('Restricted site request failed')
+    d=response.json()
+    if set(d)!={'from','through','units'} or d['from']!=FIRST.isoformat() or set(d['units'])!=set(UNITS) or not re.fullmatch(r'\d{4}-\d\d-\d\d',d['through']):
+        raise ValueError('Unexpected restricted site response')
+    for u in UNITS:
+        row=d['units'][u]
+        if set(row)!={'count','amount'} or type(row['count']) is not int or row['count']<0 or not isinstance(row['amount'],str) or not re.fullmatch(r'\d{1,12}\.\d{2}',row['amount']):
+            raise ValueError('Invalid restricted summary')
+    return d
+
+def export(context,unit,day,destination):
+    import vetbuddy_download as v
+    import time
+    tab=context.new_page()
+    try:
+        tab.goto(v.HOME_URL,wait_until='domcontentloaded',timeout=90000)
+        v.recover_login(context,tab)
+        tab.goto('https://'+v.HOST+'/sanchu/datewise_invoice_outstanding.php',wait_until='domcontentloaded',timeout=90000)
+        v.set_text(tab,'input[name=datefrom]',f'{FIRST:%m/%d/%Y}','AR opening date')
+        v.set_text(tab,'input[name=dateto]',f'{day:%m/%d/%Y}','AR closing date')
+        options=tab.locator('select[name=selclinic] option').all_text_contents()
+        labels=[x for x in options if re.fullmatch(r'Sanchu Animal Hospital\s*-\s*'+unit+r'\s*\(Division of CKR Retail Pvt Ltd\)',x.strip())]
+        if len(labels)!=1: raise ValueError('Clinic option not verified')
+        v.set_select(tab,'select[name=selclinic]','AR clinic',labels[0])
+        form=tab.locator('form:has(input[name=datefrom]):has([name=cmdxls])')
+        if not form.evaluate("""(f, host) => {const a=new URL(f.action);const b=f.querySelector('[name=cmdxls]');if(a.protocol!=='https:'||a.hostname!==host||a.port||!a.pathname.endsWith('/datewise_invoice_outstanding.php')||f.method.toLowerCase()!=='post'||b.hasAttribute('formaction'))return false; f.target='_self';if(b.hasAttribute('formtarget'))b.formTarget='_self';return true;}""",v.HOST):
+            raise ValueError('Unexpected report submission')
+        tab.locator('[name=cmdxls]').click()
+        deadline=time.monotonic()+120
+        while time.monotonic()<deadline:
+            v.pump(context)
+            frames=[f for f in v.trusted_frames(context) if f.get_by_text('XLS file created',exact=True).is_visible()]
+            if len(frames)==1: break
+            if len(frames)>1: raise ValueError('Multiple export responses')
+        else: raise ValueError('AR download link not found')
+        f=frames[0]
+        link=f.get_by_role('link',name='Click Here',exact=True)
+        url=urlsplit(urljoin(f.url,link.get_attribute('href') or ''))
+        if url.scheme!='https' or url.hostname!=v.HOST or url.port not in (None,443): raise ValueError('Unexpected download origin')
+        with f.page.expect_download(timeout=90000) as pending: link.click()
+        pending.value.save_as(destination)
+        parse(destination,unit,day)
+    finally: tab.close()
+
+def publish(summary):
+    from portal_feed import api
+    if os.environ['GITHUB_REPOSITORY']!=REPO: raise ValueError('Unexpected repository')
+    parent=api('/git/ref/heads/'+BRANCH)['object']['sha']
+    prev=api('/commits/'+parent)['commit']['message']
+    if not re.fullmatch(r'Verified AR \d{4}-\d\d-\d\d',prev): raise ValueError('Unexpected AR history')
+    if prev.split()[-1]>=summary['through']:
+        print('A snapshot at least as recent is already published.');return
+    files={'summary.json':summary}
+    tree=api('/git/trees',{'tree':[dict(path=k,mode='100644',type='blob',content=json.dumps(v,separators=(',',':'))) for k,v in files.items()]})
+    commit=api('/git/commits',{'message':'Verified AR '+summary['through'],'tree':tree['sha'],'parents':[parent]})
+    api('/git/refs/heads/'+BRANCH,{'sha':commit['sha'],'force':False},'PATCH')
+    print('Verified AR snapshot published through '+summary['through'])
+
+def main():
+    os.umask(0o077)
+    for k in ('DEBUG','PWDEBUG'):os.environ.pop(k,None)
+    day=datetime.now(ZoneInfo('Asia/Kolkata')).date()-timedelta(days=1)
+    test=os.environ.get('AR_TEST_ONLY')=='true'
+    status=private_site('/api/status')
+    print('Restricted Site authorization and summary verified through '+status['through'])
+    if not test and status['through']>=day.isoformat():
+        # Recover a pending anonymous publish independently, without exposing names.
+        if status['through']==day.isoformat():publish(status)
+        print('Already current; no source download needed.');return
+    from playwright.sync_api import sync_playwright
+    with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
+        browser=pw.chromium.launch(channel='chrome',headless=True)
+        try:
+            context=browser.new_context(accept_downloads=True,viewport={'width':1600,'height':1000})
+            paths={u:Path(tmp)/(u+'.xls') for u in UNITS}
+            for u in UNITS: export(context,u,day,paths[u])
+            summary,detail=prepare(paths,day)
+        finally: browser.close()
+    print('Both clinics reconciled for '+day.isoformat())
+    if not test:
+        saved=private_site('/api/refresh',detail)
+        if saved!=summary or private_site('/api/status')!=summary:
+            raise ValueError('Restricted write/readback mismatch')
+        publish(summary)
+    else: print('Dry run; nothing published.')
+
+if __name__=='__main__':
+    try:main()
+    except Exception as e:
+        print('AR refresh failed safely ('+type(e).__name__+'); previous snapshot retained.')
+        raise SystemExit(1) from None
