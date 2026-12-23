@@ -40,7 +40,8 @@ def feed(data, last):
                   targets={k: v for k, v in data["targets"].items() if k.endswith(end[:7])},
                   doctor_sources=data["doctor_sources"], reports=[])
     result["finance"] = {"from": start, "to": end, "units": f["units"], "includes_costs": True,
-                         **{k: scoped(f[k]) for k in ("daily", "product_costs", "cost_lines")}}
+                         **{k: scoped(f[k]) for k in ("daily", "product_costs", "cost_lines")},
+                         **{k: scoped(f[k]) for k in ("product_sales","product_coverage") if k in f}}
     for source in data.get("reports", []):
         # Keep private source links and only the call fields used for counts.
         report = {k: source[k] for k in ("id","label","date","workflow","run") if k in source}
@@ -81,7 +82,9 @@ def validate_public_aggregate(data,branch):
     common={"window","coverage","units"}
     finance={"version","traffic","missing_visits","items","doctors","services","categories","vet_finance","grooming","vow_reviews","unit_abv","departments","bands","conversions","groom_sales","okr_events","targets","doctor_sources","reports","finance","billing","wastage"}
     operations={"runo","runo_coverage","appointments","appointment_coverage","follow","follow_coverage"}
-    if branch=="portal-ops-mtd-data":
+    if branch=="portal-stock-current":
+        allowed=common|{"stock"}
+    elif branch=="portal-ops-mtd-data":
         allowed=common|operations
     elif branch==BRANCH or re.fullmatch(r"portal-history-20\d\d-(0[1-9]|1[0-2])",branch):
         allowed=common|finance
