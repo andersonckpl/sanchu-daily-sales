@@ -8,7 +8,7 @@ permissions:
   contents: write
   actions: read
 concurrency:
-  group: dec23-unit-recovery
+  group: dec23-archive
   cancel-in-progress: false
 jobs:
   recover:
@@ -17,9 +17,9 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
-        task: [madurai]
+        task: ['2026-10','2026-09','2026-08','2026-07','2026-06','2026-05','2026-04']
     env:
       TASK: ${{ matrix.task }}
       COIMBATORE_DELIVERY_DAY: '2026-12-23'
@@ -40,14 +40,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python dec23_recovery.py gate
+      - name: Read archived intervals
+        if: steps.gate.outputs.run == 'yes'
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: sales-mis-data
+          path: historical-data
+          persist-credentials: false
+          sparse-checkout: |
+            2026
       - name: Prepare from fresh exports without uploading files
         if: steps.gate.outputs.run == 'yes'
         env:
           PORTAL_BACKFILL: "1"
           SANCHU_CLOUD_DOWNLOAD_TEST: '1'
           SANCHU_CLOUD_MASTER_KEY: ${{ secrets.SANCHU_CLOUD_MASTER_KEY }}
-          VETBUDDY_USERNAME: ${{ secrets.VETBUDDY_USERNAME }}
-          VETBUDDY_PASSWORD: ${{ secrets.VETBUDDY_PASSWORD }}
           GOFRUGAL_USERNAME: ${{ secrets.GOFRUGAL_USERNAME }}
           GOFRUGAL_PASSWORD: ${{ secrets.GOFRUGAL_PASSWORD }}
         run: xvfb-run -a python dec23_recovery.py build
