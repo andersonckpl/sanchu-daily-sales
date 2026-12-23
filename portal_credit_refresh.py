@@ -88,17 +88,47 @@ def export(context,unit,day,destination):
     try:
         tab.goto(v.HOME_URL,wait_until='domcontentloaded',timeout=90000)
         v.recover_login(context,tab)
-        tab.goto('https://'+v.HOST+'/sanchu/datewise_invoice_outstanding.php',wait_until='domcontentloaded',timeout=90000)
-        v.set_text(tab,'input[name=datefrom]',f'{FIRST:%m/%d/%Y}','AR opening date')
-        v.set_text(tab,'input[name=dateto]',f'{day:%m/%d/%Y}','AR closing date')
-        options=tab.locator('select[name=selclinic] option').all_text_contents()
+        # Establish the authenticated Business Intelligence shell first, as in the observed
+        # signed-in browser. Use the exact report link if mounted, otherwise the verified URL.
+        v.progress('opening authenticated AR report')
+        menu='https://'+v.HOST+'/business_menu.phtml'
+        target='https://'+v.HOST+'/sanchu/datewise_invoice_outstanding.php'
+        response=tab.goto(menu,wait_until='domcontentloaded',timeout=90000)
+        v.pump(context)
+        if v.login_frame(context) is not None: raise ValueError('VetBuddy session expired')
+        frames=v.trusted_frames(context)
+        links=[f.locator('[data-ajax-url="datewise_invoice_outstanding.php"]') for f in frames]
+        links=[l for l in links if l.count()==1 and l.is_visible()]
+        if len(links)==1:
+            links[0].click(timeout=15000)
+            until=time.monotonic()+15
+            while time.monotonic()<until:
+                v.pump(context)
+                candidates=[f for f in v.trusted_frames(context) if f.locator('input[name=datefrom]').count()==1]
+                if len(candidates)==1:break
+            else:candidates=[]
+        else:candidates=[]
+        if not candidates:
+            res=tab.goto(target,referer=menu,wait_until='domcontentloaded',timeout=90000)
+            v.pump(context)
+            candidates=[f for f in v.trusted_frames(context) if f.locator('input[name=datefrom]').count()==1]
+            if not candidates:
+                # Log only benign diagnostic counters and fixed marker names, never source text.
+                body=tab.locator('body').inner_text(timeout=5000).lower()
+                markers=[m for m in ('access denied','not authorized','forbidden','login','sign in','error','permission','not found','captcha','maintenance','business intelligence') if m in body]
+                print(f'AR report unavailable: HTTP {res.status if res else 0}; frames {len(v.trusted_frames(context))}; markers {markers}')
+        if len(candidates)!=1:raise ValueError('AR report form unavailable')
+        tabform=candidates[0]
+        v.set_text(tabform,'input[name=datefrom]',f'{FIRST:%m/%d/%Y}','AR opening date')
+        v.set_text(tabform,'input[name=dateto]',f'{day:%m/%d/%Y}','AR closing date')
+        options=tabform.locator('select[name=selclinic] option').all_text_contents()
         labels=[x for x in options if re.fullmatch(r'Sanchu Animal Hospital\s*-\s*'+unit+r'\s*\(Division of CKR Retail Pvt Ltd\)',x.strip())]
         if len(labels)!=1: raise ValueError('Clinic option not verified')
-        v.set_select(tab,'select[name=selclinic]','AR clinic',labels[0])
-        form=tab.locator('form:has(input[name=datefrom]):has([name=cmdxls])')
+        v.set_select(tabform,'select[name=selclinic]','AR clinic',labels[0])
+        form=tabform.locator('form:has(input[name=datefrom]):has([name=cmdxls])')
         if not form.evaluate("""(f, host) => {const a=new URL(f.action);const b=f.querySelector('[name=cmdxls]');if(a.protocol!=='https:'||a.hostname!==host||a.port||!a.pathname.endsWith('/datewise_invoice_outstanding.php')||f.method.toLowerCase()!=='post'||b.hasAttribute('formaction'))return false; f.target='_self';if(b.hasAttribute('formtarget'))b.formTarget='_self';return true;}""",v.HOST):
             raise ValueError('Unexpected report submission')
-        tab.locator('[name=cmdxls]').click()
+        tabform.locator('[name=cmdxls]').click()
         deadline=time.monotonic()+120
         while time.monotonic()<deadline:
             v.pump(context)
@@ -142,7 +172,7 @@ def main():
         print('Already current; no source download needed.');return
     from playwright.sync_api import sync_playwright
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
-        browser=pw.chromium.launch(channel='chrome',headless=True)
+        browser=pw.chromium.launch(channel='chrome',headless=False,args=['--window-size=1600,1000'])
         try:
             context=browser.new_context(accept_downloads=True,viewport={'width':1600,'height':1000})
             paths={u:Path(tmp)/(u+'.xls') for u in UNITS}
