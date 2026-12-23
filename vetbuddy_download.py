@@ -361,6 +361,13 @@ def open_report(context, tab, manual=False):
                 return frame
             print('No report form found yet. Open it in this same setup browser, then retry.',flush=True)
     recover_login(context,tab)
+    tab.wait_for_load_state("load",timeout=30000)
+    stats = {'responses': [], 'errors': 0}
+    def status(response):
+        if response.request.resource_type=='document' and urlsplit(response.url).hostname==HOST:
+            stats['responses'].append(response.status)
+    tab.on('response',status)
+    tab.on('pageerror',lambda _:stats.update(errors=stats['errors']+1))
     frame=find_report(context)
     if frame is not None:return frame
     # Business Intelligence may already be visible, otherwise expand Settings.
@@ -371,16 +378,21 @@ def open_report(context, tab, manual=False):
                           'Attach Vetbuddy_Menu_Check.json from the scheduled runtime.')
     progress('waiting for BI report link in current or new tab')
     label = 'Detailed Goods & Services usage by Patients'
-    if not click_menu_text(context,label,seconds=20):
+    if not click_menu_text(context,label,seconds=15):
+        # Wait for the shell to finish mounting its authenticated modules.
+        prior=len(trusted_frames(context))
+        prior_matches=sum(f.get_by_text(menu_pattern(label)).count() for f in trusted_frames(context))
         progress('reopening authenticated Business Intelligence dashboard')
         tab.goto('https://'+HOST+'/business_menu.phtml',wait_until='domcontentloaded',timeout=90000)
         if login_frame(context) is not None:
             raise StopRun('The BI session is no longer signed in.')
-        if not click_menu_text(context,label,seconds=30):
+        if not click_menu_text(context,label,seconds=16):
             frames=trusted_frames(context)
             is_menu=any(urlsplit(f.url).path.endswith('/business_menu.php') for f in frames)
             count=sum(f.get_by_text(menu_pattern(label)).count() for f in frames)
-            progress(f'BI frame present={is_menu}, matching links={count}, frames={len(frames)}')
+            body=tab.locator('body').inner_text(timeout=3000).lower()
+            flags=[term for term in ('access denied','not authorized','invalid','expired','login','maintenance','forbidden','sign in','permission','loading','security','error','captcha','settings','business intelligence','password','blocked','server') if term in body]
+            progress(f'frames {prior}/{len(frames)}, matches {prior_matches}/{count}, HTTP {stats["responses"][-7:]}, errors {stats["errors"]}, visible {len(body)}, markers {flags}')
             raise StopRun('BI report unavailable.')
     progress('report link clicked; waiting for report filters')
     deadline = time.monotonic()+60
