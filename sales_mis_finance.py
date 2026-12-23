@@ -169,6 +169,7 @@ def reconcile(sales_path, returns, wastage, master, first, last, *, vow_phones=N
             daily[return_day, unit][1] += amount
 
     detail = defaultdict(Decimal)
+    wastage_daily = defaultdict(Decimal)
     if include_costs:
         item_names, categories = {}, {}
         name_index = master[2].get(header("Item Name"))
@@ -211,12 +212,15 @@ def reconcile(sales_path, returns, wastage, master, first, last, *, vow_phones=N
             reason = canonical(row[c["Reason"]])
             if is_vow_wastage(outlet) or is_vow_wastage(reason):
                 totals[unit]["vow_wastage_wot"] += cost
+                wastage_daily[str(day),unit,"VOW"] += cost
                 continue
             category = KOM_CATEGORIES.get(by_code.get(code_text(row[c["ItemCode"]])))
             if category is None:
                 flags[unit]["wastage_lines_with_unmapped_kom"] += 1
                 category = "unmapped_wastage_wot"
             totals[unit][category] += cost
+            label={"consultation_cogs":"Clinical","grooming_cogs":"Grooming","cleaning_supplies":"Cleaning supplies","office_supplies":"Office supplies","unmapped_wastage_wot":"Unmapped"}[category]
+            wastage_daily[str(day),unit,label] += cost
             if category == "consultation_cogs" and product_costs is not None:
                 code = code_text(row[c["ItemCode"]])
                 detail[str(day), unit, "Clinical", group(code), code, item_names.get(code) or code] += cost
@@ -238,6 +242,7 @@ def reconcile(sales_path, returns, wastage, master, first, last, *, vow_phones=N
                 if amount != totals[unit][field]:
                     raise ValueError("Portal COGS detail differs from verified totals.")
         extra["cost_lines"] = [[*key, str(value)] for key, value in sorted(detail.items())]
+    if include_costs:extra["wastage"] = [[*key,str(amount)] for key,amount in sorted(wastage_daily.items())]
     return {**extra, "from": first.isoformat(), "to": last.isoformat(), "units": summary,
             "daily": [[str(day), unit, format(sold, "f"), format(returned, "f")]
                       for (day, unit), (sold, returned) in sorted(daily.items())]}
@@ -247,4 +252,5 @@ def write_summary(root: Path, summary):
     path = root / "GoFrugal_finance_summary.json"
     path.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return path
+
 

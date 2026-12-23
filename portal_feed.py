@@ -28,6 +28,8 @@ def feed(data, last):
         "traffic", "missing_visits", "items", "doctors", "services", "categories", "vet_finance",
         "grooming", "vow_reviews", "unit_abv", "departments", "bands", "conversions", "groom_sales")}
     result["okr_events"] = scoped(data.get("okr_events", []))
+    for key in ("billing","wastage"):
+        if key in data:result[key]=scoped(data[key])
     for unit in data["units"]:
         if sorted(row[0] for row in result["unit_abv"] if row[1] == unit) != expected:
             raise ValueError("Incomplete unit coverage")
@@ -73,8 +75,30 @@ def api(path, payload=None, method=None):
         return json.load(r)
 
 
-def publish(data, branch=BRANCH):
-    if os.environ["GITHUB_REPOSITORY"] != REPO or not api("")["private"]:
+def validate_public_aggregate(data,branch):
+    # Only already-approved aggregate schemas. No reports, links, customer IDs,
+    # phone numbers, message contents, names of clients, or raw workbooks.
+    common={"window","coverage","units"}
+    finance={"version","traffic","missing_visits","items","doctors","services","categories","vet_finance","grooming","vow_reviews","unit_abv","departments","bands","conversions","groom_sales","okr_events","targets","doctor_sources","reports","finance","billing","wastage"}
+    operations={"runo","runo_coverage","appointments","appointment_coverage","follow","follow_coverage"}
+    if branch=="portal-ops-mtd-data":
+        allowed=common|operations
+    elif branch==BRANCH or re.fullmatch(r"portal-history-20\d\d-(0[1-9]|1[0-2])",branch):
+        allowed=common|finance
+    else:raise ValueError("Unapproved aggregate branch")
+    if not set(data)<=allowed or data.get("reports"):
+        raise ValueError("Unexpected raw or extra data")
+    if set(data["units"])!={"Madurai","Coimbatore"}:
+        raise ValueError("Unexpected units")
+    if re.search(r"\d{10,}|@|https?://",json.dumps(data,ensure_ascii=False)):
+        raise ValueError("Possible identifying information")
+    if any(not data["window"][0]<=d<=data["window"][1] for d in data["coverage"]):
+        raise ValueError("Wrong coverage")
+
+def publish(data, branch=BRANCH, *, allow_public_aggregates=False):
+    if allow_public_aggregates:
+        validate_public_aggregate(data,branch)
+    if os.environ["GITHUB_REPOSITORY"] != REPO or (not allow_public_aggregates and not api("")["private"]):
         raise ValueError("Private portal repository required")
     try:
         parent = api("/git/ref/heads/"+branch)["object"]["sha"]
@@ -128,3 +152,4 @@ if __name__ == "__main__":
             start=end+timedelta(days=1)
     else:
         raise ValueError("Invalid publication mode")
+
