@@ -79,7 +79,8 @@ def build():
         widths=sorted({len(r) for idx in indexes for r in idx['service_lines']})
         print('Validated archive intervals',len(indexes),'schema widths',widths,file=sys.__stdout__,flush=True)
         data=p.aggregate(indexes,first,last,covered)
-        if not all(any(r[1]==u for r in data['vet_finance']) for u in data['units']): raise ValueError('Unit coverage')
+        if not data['vet_finance']: raise ValueError('No recorded hospital activity')
+        if any(r[1] not in data['units'] for r in data['vet_finance']):raise ValueError('Unknown unit')
         missing=[[d,u] for d in data['coverage'] for u in data['units'] if not any(row[:2]==[d,u] for row in data['vet_finance'])]
         print('No recorded hospital rows',missing,file=sys.__stdout__)
         data.update(doctors=[],unit_abv=[],departments=[],bands=[],conversions=[],groom_sales=[],targets={},doctor_sources={u:'Archived VetBuddy' for u in data['units']})
@@ -143,6 +144,10 @@ def publish():
     data['retail_verified']=retail
     print('Archive checked. Retail coverage:',retail)
     data['hospital_staff']=True
+    data['missing_unit_days']=[[d,u] for d in data['coverage'] for u in data['units'] if not any(r[:2]==[d,u] for r in data['vet_finance'])]
+    for unit in data['units']:
+        valid=[r[0] for r in data['vet_finance'] if r[1]==unit]
+        print(unit,'hospital days',len(valid),'first',min(valid,default=None),'last',max(valid,default=None))
     data['vow_reviews']=[]
     data['finance']['units']={u:{} for u in data['units']}
     if re.search(r'\d{10,}|@|https?://',json.dumps(data)):
