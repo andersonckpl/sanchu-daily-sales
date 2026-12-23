@@ -38,7 +38,7 @@ def gate():
     elif historical:
         from urllib.error import HTTPError
         try:
-            feed.api('/git/ref/heads/portal-history-'+task)
+            feed.api('/git/ref/heads/portal-archive-'+task)
             run=False
         except HTTPError as error:
             if error.code!=404: raise
@@ -57,9 +57,34 @@ def build():
         c.main()
     elif historical:
         import sales_mis_portal as p
-        data=p.refresh_with_retry(first,last,True,retry=False)
+        from sales_mis_archive import coverage,days,retail_exports,index_cipher
+        from decimal import Decimal
+        archive=Path('historical-data')
+        covered=coverage(archive)
+        if not set(days(first,last))<=covered: raise ValueError('Missing dates')
+        indexes=[]
+        for source in sorted((archive/'2026'/task[-2:]).glob('*.fernet')):
+            indexes.append(json.loads(index_cipher().decrypt(source.read_bytes())))
+        widths=sorted({len(r) for idx in indexes for r in idx['service_lines']})
+        print('Validated archive intervals',len(indexes),'schema widths',widths,file=sys.__stdout__,flush=True)
+        data=p.aggregate(indexes,first,last,covered)
+        if len(data['vet_finance'])!=last.day*2: raise ValueError('Unit coverage')
+        data.update(doctors=[],unit_abv=[],departments=[],bands=[],conversions=[],groom_sales=[],targets={},doctor_sources={u:'Archived VetBuddy' for u in data['units']})
+        for d,u,*_ in data['vet_finance']: data['unit_abv'].append([d,u,None,None])
+        # Retail PO tags can be verified from 3123. The archive has no customer contact fields.
+        costs={}
+        folder=temp/'retail'
+        folder.mkdir()
+        try:
+            _,finance=retail_exports(folder,first,last,vow_phones={u:set() for u in data['units']},product_costs=costs)
+            finance.update(includes_costs=True,product_costs=[[*k,str(v)] for k,v in costs.items()])
+            data['finance']=finance
+        except Exception as e:
+            print('Retail held',type(e).__name__,re.findall(r'3123|3126|3218|13033|opening report|validating export|loading results|downloading XLS|selecting calendar dates',str(e)),file=sys.__stdout__)
+            data['finance']=dict(includes_costs=False,daily=[],product_costs=[],cost_lines=[],units={},to=str(last),**{'from':str(first)})
+        
         data['reports']=[]
-        (temp/'aggregate.json').write_text(json.dumps(feed.feed(data,last)))
+        (temp/'aggregate.json').write_text(json.dumps(data))
 
 
 def publish():
@@ -67,7 +92,13 @@ def publish():
     data=json.loads((temp/'aggregate.json').read_text())
     if data['reports'] or set(data['units'])!={'Madurai','Coimbatore'} or data['window']!=[str(first),str(last)]:
         raise ValueError()
-    data=feed.feed(data,last)
+    retail=data['finance']['includes_costs']
+    if data['coverage']!=[(first+timedelta(days=i)).isoformat() for i in range(last.day)]: raise ValueError()
+    if retail: data=feed.feed(data,last)
+    data['archive_only']=True
+    data['retail_verified']=retail
+    print('Archive checked. Retail coverage:',retail)
+    data['unit_abv']=[]
     data['vow_reviews']=[]
     data['finance']['units']={u:{} for u in data['units']}
     if re.search(r'\d{10,}|@|https?://',json.dumps(data)):
@@ -82,7 +113,7 @@ def publish():
     tree=feed.api('/git/trees',{'tree':[dict(path=k,mode='100644',type='blob',content=v) for k,v in files.items()]})
     commit=feed.api('/git/commits',{'message':'Verified MTD '+str(last),'tree':tree['sha'],'parents':[]})
     guard()
-    feed.api('/git/refs',{'ref':'refs/heads/portal-history-'+task,'sha':commit['sha']})
+    feed.api('/git/refs',{'ref':'refs/heads/portal-archive-'+task,'sha':commit['sha']})
     print('Published verified month',task)
 
 
