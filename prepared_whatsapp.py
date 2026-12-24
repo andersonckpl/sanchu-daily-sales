@@ -18,6 +18,7 @@ from cloud_delivery_policy import IST, india_now, require_morning_delivery
 REPORTS = {
     "coimbatore-sales": ("coimbatore-sales-pilot.yml", time(9, 5), ("Coimbatore Daily Sales {day}.png",)),
     "coimbatore-runo": ("runo-coimbatore-whatsapp.yml", time(5, 13), ("Coimbatore Daily Runo Analysis {day}.xlsx",)),
+    "madurai-runo": ("runo-cloud-build.yml", time(6, 37), ("Daily Runo Analysis {day}.xlsx",)),
     "no-show": ("appointment-noshow-whatsapp.yml", time(5, 41), (
         "Madurai_No_Show_Followup_{day}.xlsx", "Coimbatore_No_Show_Followup_{day}.xlsx",
     )),

@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import shutil
 import sys
+from tempfile import TemporaryDirectory
 from time import monotonic
 from zoneinfo import ZoneInfo
 
@@ -16,10 +17,12 @@ try:
     from .api_check import CheckError, IST, NAMES, canonical, get, users_map
     from .reference_check import fetch_rows, fingerprints
     from . import analysis_engine as engine
+    from .public_copy import Masker, mask_csv, mask_workbook
 except ImportError:
     from api_check import CheckError, IST, NAMES, canonical, get, users_map
     from reference_check import fetch_rows, fingerprints
     import analysis_engine as engine
+    from public_copy import Masker, mask_csv, mask_workbook
 
 ROOT = Path(__file__).resolve().parent
 
@@ -129,6 +132,20 @@ def month_inbound(day, records, users, fetch, line_names):
     return sorted(rows.values(), key=lambda row: (row[1], row[0])), missing
 
 
+def file_details(paths):
+    return {p.name: {'bytes': p.stat().st_size, 'sha256': hashlib.sha256(p.read_bytes()).hexdigest()}
+            for p in paths}
+
+
+def mask_outputs(names, full, output):
+    """Copy the build into the uploaded folder with phone numbers and Runo identifiers removed."""
+    masker = Masker()
+    for name in sorted(names):
+        mask = mask_csv if name.endswith('.csv') else mask_workbook
+        mask(full / name, output / name, masker)
+    return file_details([output / name for name in names])
+
+
 def build(day, records, output, *, mtd=None):
     from openpyxl import load_workbook
     rows, excluded = phone_calls(records)
@@ -172,8 +189,7 @@ def build(day, records, output, *, mtd=None):
                 raise CheckError('analysis_workbook_totals_differ')
     finally:
         saved.close()
-    files = {p.name: {'bytes': p.stat().st_size, 'sha256': hashlib.sha256(p.read_bytes()).hexdigest()}
-             for p in (csv_path, workbook)}
+    files = file_details((csv_path, workbook))
     if any(v['bytes'] > 10_000_000 for v in files.values()):
         raise CheckError('runo_output_size_limit')
     return {'report_date': str(day), 'scope': list(NAMES), 'all_phone_call_count': len(rows),
@@ -185,6 +201,7 @@ def build(day, records, output, *, mtd=None):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--date', type=date.fromisoformat)
+    parser.add_argument('--full-dir', type=Path, help='Keep the unmasked files here for encryption; never upload this folder')
     args = parser.parse_args()
     today = datetime.now(IST).date()
     day = args.date or today - timedelta(days=1)
@@ -204,7 +221,10 @@ def main():
         fetch = lambda path, query: get(path, key, query)
         records = fetch_rows(day, users, fetch, include_phones=True)
         mtd = month_inbound(day, records, users, fetch, NAMES)
-        result.update(build(day, records, output, mtd=mtd))
+        with TemporaryDirectory() as temporary:
+            full = args.full_dir or Path(temporary)
+            built = build(day, records, full, mtd=mtd)
+            result.update(built, files=mask_outputs(built['files'], full, output), phone_numbers_masked=True)
         result.update(mtd_inbound_calls=len(mtd[0]), mtd_missing_dates=[str(date) for date in mtd[1]])
         print(f'Madurai MTD inbound: {len(mtd[0])} calls; {len(mtd[1])} unavailable dates.')
         if args.date is None and datetime.now(IST).date() != today:
