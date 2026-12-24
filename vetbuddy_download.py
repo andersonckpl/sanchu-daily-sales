@@ -20,7 +20,7 @@ CLINIC = 'Sanchu Animal Hospital - Madurai (Division of CKR Retail Pvt Ltd)'
 REPORT_URL = 'https://'+HOST+'/sanchu/sales_by_planitem.php'
 HOME_CLINIC = CLINIC  # Clinic opened after sign-in. CLINIC is swapped for Coimbatore exports.
 CLINIC_PAGE = '/user_clinic_selection.html'
-MENU_WAIT = 30  # Seconds for Business Intelligence to list its reports.
+MENU_WAIT = 60  # Seconds for Business Intelligence to list its reports.
 PRIVATE = ROOT / '.vetbuddy-private'
 OUT = ROOT / 'Downloads' / 'Vetbuddy'
 CURRENT_STEP = 'starting'
@@ -379,6 +379,9 @@ def choose_clinic(context,tab,seconds=30):
             if not on_clinic_page(tab):
                 progress('clinic chosen; waiting for the dashboard')
                 settled_after_login(context,tab)
+                # Stay on the dashboard Vetbuddy opens, as a person would.
+                if urlsplit(tab.url).path!=urlsplit(HOME_URL).path:
+                    tab.goto(HOME_URL,wait_until='domcontentloaded',timeout=90000)
                 return True
     raise StopRun('Vetbuddy did not accept the clinic choice.')
 
@@ -414,22 +417,34 @@ def open_direct_report(context,seconds=20):
                     progress(f'report {kind} opened by its own address')
                     return frame
                 break
+        menu_facts(context,'direct '+kind)  # TEST BRANCH ONLY
         progress(f'report {kind} not usable'+(', asked for sign-in' if login_frame(context) is not None else ''))
         page.close()
     return None
 
 
-def menu_facts(context):
-    # TEST BRANCH ONLY: structure of the empty report menu. No page text or addresses.
+def menu_facts(context,label):
+    # TEST BRANCH ONLY: wording of the almost empty report menu page (no patient
+    # data there), without digits, addresses or the login name; and clinic counts.
+    name=os.environ.get('VETBUDDY_USERNAME','')
+    def safe(text):
+        if name:text=re.sub(re.escape(name),'[login]',text,flags=re.I)
+        return re.sub(r'\s+',' ',re.sub(r"\S*[@/]\S*|[^A-Za-z .,:;?!'()&-]",' ',text)).strip()[:300]
     for frame in trusted_frames(context):
-        if not re.search(r'/business_menu\.p',urlsplit(frame.url).path):continue
+        path=urlsplit(frame.url).path
         try:
-            f=frame.evaluate("""()=>{const names=s=>[...new Set((s.match(/[A-Za-z_]{3,40}\\.(?:php|phtml|html|js)\\b/g)||[]))].slice(0,25);
-              const count=s=>document.querySelectorAll(s).length;
-              return {state:document.readyState,visible:document.body.innerText.length,divs:count('div'),lists:count('li'),clicks:count('[onclick]'),buttons:count('button'),
-              files:names(document.documentElement.outerHTML),loaded:performance.getEntriesByType('resource').map(x=>names(x.name.split('?')[0])[0]+' '+Math.round(x.duration)).slice(0,25)}}""")
-            progress('menu structure '+json.dumps(f))
-        except Exception:continue
+            if '/business_menu.p' in path:
+                text=frame.evaluate('document.body.innerText')
+                buttons=frame.locator('button,input[type=button],input[type=submit]').evaluate_all('els=>els.map(e=>(e.getClientRects().length?"shown ":"hidden ")+(e.innerText||e.value||e.getAttribute("aria-label")||e.className))')
+                parts=frame.evaluate('[...document.querySelectorAll("[id]")].map(e=>e.id).slice(0,30)')
+                if len(text)<600:progress(f'menu wording {label}: '+json.dumps([len(text),safe(text),[safe(x) for x in buttons[:6]],[safe(x) for x in parts]]))
+                else:progress(f'menu wording {label}: {len(text)} characters, not shown')
+            elif path.endswith('/sales_by_planitem.php'):
+                n=frame.locator('select[name=selclinic] option').count()
+                progress(f'form {label}: {n} clinic entries, from field {frame.locator("#from").count()}, sign-in {frame.locator("input[type=password]").count()}')
+            elif path=='/home_dashboard.html':
+                progress(f'home {label}: names Madurai '+str(bool(re.search('madurai',frame.evaluate('document.body.innerText'),re.I))))
+        except Exception:progress(f'{label}: a frame could not be read')
 
 
 def recover_login(context,tab):
@@ -446,15 +461,13 @@ def recover_login(context,tab):
             else:raise StopRun('Vetbuddy stayed on Sign in after one attempt. Check credentials or any extra verification on the site.')
             progress('login submitted; waiting for Vetbuddy to finish signing in')
             settled_after_login(context,tab)
-            choose_clinic(context,tab)
-            progress('login submitted; opening Vetbuddy home')
-            tab.goto(HOME_URL,wait_until='domcontentloaded',timeout=90000)
-            if choose_clinic(context,tab):tab.goto(HOME_URL,wait_until='domcontentloaded',timeout=90000)
+            if not choose_clinic(context,tab):
+                progress('login submitted; opening Vetbuddy home')
+                tab.goto(HOME_URL,wait_until='domcontentloaded',timeout=90000)
+                choose_clinic(context,tab)
             if login_frame(context) is not None:raise StopRun('Vetbuddy returned to login. Check saved credentials; no retry attempted.')
             return
-        if choose_clinic(context,tab):  # A saved login can also stop at the clinic page.
-            tab.goto(HOME_URL,wait_until='domcontentloaded',timeout=90000)
-            return
+        if choose_clinic(context,tab):return  # A saved login can also stop at the clinic page.
         for page in trusted_frames(context):
             if page.get_by_text('Settings',exact=True).first.is_visible() or page.get_by_text('Business Intelligence',exact=True).first.is_visible():return
 
@@ -491,11 +504,15 @@ def open_report(context, tab, manual=False):
                           'Attach Vetbuddy_Menu_Check.json from the scheduled runtime.')
     progress('waiting for BI report link in current or new tab')
     label = 'Detailed Goods & Services usage by Patients'
-    if not click_menu_text(context,label,seconds=MENU_WAIT):
+    found=False
+    for wait in (5,25,60):  # TEST BRANCH ONLY: note the menu wording as it loads.
+        found=click_menu_text(context,label,seconds=min(wait,MENU_WAIT))
+        if found:break
+        menu_facts(context,f'after {wait}s more')
+    if not found:
         # Wait for the shell to finish mounting its authenticated modules.
         prior=len(trusted_frames(context))
         prior_matches=sum(f.get_by_text(menu_pattern(label)).count() for f in trusted_frames(context))
-        menu_facts(context)  # TEST BRANCH ONLY
         progress('menu entry missing; opening the report by its own address')
         frame=open_direct_report(context)
         if frame is not None:return frame
@@ -504,6 +521,7 @@ def open_report(context, tab, manual=False):
         if login_frame(context) is not None:
             raise StopRun('The BI session is no longer signed in.')
         if not click_menu_text(context,label,seconds=16):
+            menu_facts(context,'full page')  # TEST BRANCH ONLY
             frames=trusted_frames(context)
             is_menu=any(urlsplit(f.url).path.endswith('/business_menu.php') for f in frames)
             count=sum(f.get_by_text(menu_pattern(label)).count() for f in frames)
