@@ -169,10 +169,21 @@ def shared_bills(root, first, last):
 
 
 def billing_rows(rows,reference,roles,unit,first,last,finance):
-    from daily_review_retail import doctor_alias
+    from daily_review_retail import doctor_alias, doctor_id
     from collections import defaultdict
     names={doctor_alias(src):display for src,(display,role) in roles.items() if role=="Doctor"}
     names.update({doctor_alias(display):display for display,role in roles.values() if role=="Doctor"})
+    # The doctor master does not cover every unit. Fall back to the verified VetBuddy
+    # doctors in these rows, and never guess when one alias fits two doctors.
+    staff,codes=defaultdict(set),{}
+    for row in rows:
+        if row["source"]=="Vetbuddy" and row.get("role")=="Doctor":
+            code=doctor_id(row["doctor"])
+            codes.setdefault(code,row["doctor"])
+            for name in (row["doctor"],row.get("raw_doctor")):
+                if name and (alias:=doctor_alias(name)):staff[alias].add(code)
+    for alias,found in staff.items():
+        if len(found)==1:names.setdefault(alias,codes[next(iter(found))])
     buckets=defaultdict(list)
     totals=defaultdict(lambda:[0,Decimal(0)])
     for row in rows:
