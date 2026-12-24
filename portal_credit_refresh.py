@@ -148,7 +148,7 @@ def export(context,unit,day,destination):
         options=tabform.locator('select[name=selclinic] option').all_text_contents()
         labels=[x for x in options if re.fullmatch(r'Sanchu Animal Hospital\s*-\s*'+unit+r'\s*\(Division of CKR Retail Pvt Ltd\)',x.strip())]
         if len(labels)!=1: raise ValueError('Clinic option not verified')
-        v.set_select(tabform,'select[name=selclinic]','AR clinic',labels[0])
+        v.set_select(tabform,'select[name=selclinic]','AR clinic',' '.join(labels[0].split()))
         form=tabform.locator('form:has(input[name=datefrom]):has([name=cmdxls])')
         if not form.evaluate("""(f, host) => {const a=new URL(f.action);const b=f.querySelector('[name=cmdxls]');if(a.protocol!=='https:'||a.hostname!==host||a.port||!a.pathname.endsWith('/datewise_invoice_outstanding.php')||f.method.toLowerCase()!=='post'||b.hasAttribute('formaction'))return false; f.target='_self';if(b.hasAttribute('formtarget'))b.formTarget='_self';return true;}""",v.HOST):
             raise ValueError('Unexpected report submission')
@@ -221,5 +221,7 @@ def main():
 if __name__=='__main__':
     try:main()
     except Exception as e:
-        print('AR refresh failed safely ('+type(e).__name__+'); previous snapshot retained.')
+        # StopRun messages are fixed wording from vetbuddy_download, never page text.
+        reason=': '+str(e)[:160] if type(e).__name__=='StopRun' else ''
+        print('AR refresh failed safely ('+type(e).__name__+reason+'); previous snapshot retained.')
         raise SystemExit(1) from None
