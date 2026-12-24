@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 from .analysis_engine import DAILY_TABS, MTD_TAB, analyze, make_workbook
 from .api_check import CheckError, IST, canonical, get, users_map
 from .cloud_build import month_inbound, phone_calls
+from .public_copy import Masker, mask_workbook
 from .reference_check import fetch_rows
 
 LINE_NAMES = ('Sanchu Coimbatore', 'Sanchu Coimbatore Petstore')
@@ -91,7 +92,10 @@ def main():
             raise CheckError('RUNO_API_KEY_missing')
         download_and_build(day, key, args.path)
         verify_workbook(args.path, day)
-        print('Coimbatore workbook validated.')
+        public = args.path.parent / 'public' / args.path.name
+        mask_workbook(args.path, public, Masker())
+        verify_workbook(public, day)
+        print('Coimbatore workbook validated. The copy for the run artifact is masked.')
     else:
         verify_workbook(args.path, day)
         deliver(args.path, day, check_only=args.mode == 'check')

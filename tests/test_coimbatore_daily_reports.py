@@ -7,13 +7,47 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
+from cryptography.fernet import Fernet, InvalidToken
 from PIL import Image
 
 import coimbatore_daily_reports as reports
 from cloud_delivery_policy import IST
 
 
+def sealed(report, day, image):
+    with TemporaryDirectory() as tmp:
+        path = reports.image_path(Path(tmp), report, day)
+        path.write_bytes(image)
+        reports.seal_images(Path(tmp), day)
+        return path.name + ".fernet", path.with_name(path.name + ".fernet").read_bytes()
+
+
 class CoimbatoreDailyReportsTests(TestCase):
+    def setUp(self):
+        key = patch.dict(os.environ, {"SANCHU_CLOUD_MASTER_KEY": Fernet.generate_key().decode()})
+        key.start()
+        self.addCleanup(key.stop)
+
+    def test_saved_image_is_encrypted_and_needs_the_same_report_day_and_key(self):
+        day = date(2026, 12, 21)
+        name, body = sealed("sales", day, b"image bytes")
+        self.assertNotIn(b"image bytes", body)
+        data = BytesIO()
+        with ZipFile(data, "w") as archive:
+            archive.writestr(name, body)
+            archive.writestr(name.replace("2026-12-21", "2026-12-20"), body)
+        with ZipFile(data) as archive:
+            self.assertEqual(reports.open_image(archive, "sales", day), b"image bytes")
+            self.assertIsNone(reports.open_image(archive, "review", day))
+            with self.assertRaises(InvalidToken):
+                reports.open_image(archive, "sales", date(2026, 12, 20))
+
+    def test_public_workflow_uploads_only_encrypted_images(self):
+        folder = Path(__file__).resolve().parents[1] / ".github/workflows"
+        workflow = (folder / "coimbatore-daily-reports.yml").read_text()
+        self.assertIn("path: ${{ runner.temp }}/coimbatore-reports/*.png.fernet\n", workflow)
+        self.assertNotIn("*.png\n", workflow)
+
     def test_preload_uses_only_todays_production_images(self):
         self.assertEqual(reports.SEND_TIME, time(9))
         today = date(2026, 12, 22)
@@ -25,7 +59,7 @@ class CoimbatoreDailyReportsTests(TestCase):
         data = BytesIO()
         with ZipFile(data, "w") as archive:
             for report in reports.REPORTS:
-                archive.writestr(reports.image_path(Path("."), report, day).name, image.getvalue())
+                archive.writestr(*sealed(report, day, image.getvalue()))
 
         def request(path, token, binary=False):
             if "/workflows/" in path:
@@ -62,7 +96,7 @@ class CoimbatoreDailyReportsTests(TestCase):
         image, data = BytesIO(), BytesIO()
         Image.new("RGB", (8, 8)).save(image, format="PNG")
         with ZipFile(data, "w") as archive:
-            archive.writestr(reports.image_path(Path("."), "sales", day).name, image.getvalue())
+            archive.writestr(*sealed("sales", day, image.getvalue()))
         responses = [{"workflow_runs": [run]}, {"artifacts": [artifact]}, data.getvalue()]
         with TemporaryDirectory() as tmp, patch.dict(os.environ, {"RUNNER_TEMP": tmp}), \
                 patch("github_scorecard.request", side_effect=responses):

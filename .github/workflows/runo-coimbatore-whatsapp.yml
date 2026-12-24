@@ -51,14 +51,14 @@ jobs:
           python cloud_delivery_policy.py python -m runo_daily.coimbatore_report build "$report" "$day"
           python cloud_delivery_policy.py python prepared_whatsapp.py pack coimbatore-runo --source "$RUNNER_TEMP" --output "$RUNNER_TEMP/prepared.fernet"
           echo "day=$day" >> "$GITHUB_OUTPUT"
-          echo "path=$report" >> "$GITHUB_OUTPUT"
+          echo "path=$RUNNER_TEMP/public/$(basename "$report")" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: whatsapp-prepared-coimbatore-runo-${{ steps.report.outputs.day }}
           path: ${{ runner.temp }}/prepared.fernet
           retention-days: 1
           if-no-files-found: error
-      - name: Keep the private Coimbatore workbook for Mac sync
+      - name: Keep a masked Coimbatore workbook for Mac sync
         if: github.event_name == 'schedule'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
