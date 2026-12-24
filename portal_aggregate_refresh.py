@@ -3,6 +3,7 @@ import base64,gzip,hashlib,json,os,re,sys,traceback
 from collections import Counter,defaultdict
 from contextlib import redirect_stdout,redirect_stderr
 from datetime import date,datetime,timedelta
+from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.error import HTTPError
@@ -64,14 +65,56 @@ def build_finance(lo,hi):
     print("Finance validated",lo,hi,flush=True)
     return result
 
+def history_branch(month):
+    # The portal reads April to October from portal-archive and later closed
+    # months from portal-history. Keep November on the branch it already requests.
+    if re.fullmatch(r"2026-(0[4-9]|10)",month):return "portal-archive-"+month
+    if month=="2026-11":return "portal-history-"+month
+    raise ValueError("Select a closed April–November 2026 month")
+
+def closed_month_totals(data):
+    """Reconcile one closed month to its own totals. Never publish on a gap."""
+    finance=data["finance"]
+    def add(rows,unit,column,keep=lambda row:True):
+        return sum((Decimal(str(r[column])) for r in rows if r[1]==unit and keep(r)),Decimal(0))
+    totals={}
+    for unit in UNITS:
+        summary={k:Decimal(str(v)) for k,v in finance["units"][unit].items() if k!="review"}
+        hospital=add(data["vet_finance"],unit,2)-add(data["vet_finance"],unit,3)
+        gross,returned=add(finance["daily"],unit,2),add(finance["daily"],unit,3)
+        # The approved 2 November VOW balance has no bill or item, so product
+        # rows exceed unit retail sales by exactly that amount.
+        adjustment=add(data["billing"],unit,4,lambda r:r[2]=="VOW adjustment")
+        costs=finance["cost_lines"]
+        checks={
+            "hospital items":(add(data["items"],unit,4),hospital),
+            "hospital categories":(add(data["categories"],unit,3),hospital),
+            "retail sales":(gross,summary["sales_before_gst"]),
+            "retail returns":(returned,summary["returns_wot"]),
+            "net retail":(gross-returned,summary["net_retail_before_gst"]),
+            "retail billing":(add(data["billing"],unit,4),gross-returned),
+            "product sales":(add(finance["product_sales"],unit,5)+adjustment,gross),
+            "product cost":(add(costs,unit,6,lambda r:r[2]=="Product"),summary["product_cost_wot_as_exported"]),
+            "clinical cost":(add(costs,unit,6,lambda r:r[2]=="Clinical"),summary["consultation_cogs"]),
+        }
+        for name,(detail,total) in checks.items():
+            if abs(detail-total)>Decimal(".01"):
+                raise ValueError(f"{unit} {name} do not reconcile")
+        totals[unit]=dict(hospital_net=hospital,retail_net=gross-returned,retail_returns=returned,
+            clinical_abv_revenue=add(data["unit_abv"],unit,2),clinical_pet_days=add(data["unit_abv"],unit,3),
+            product_cost=summary["product_cost_wot_as_exported"],clinical_cost=summary["consultation_cogs"])
+    return totals
+
 def history(last):
     month=os.environ.get("HISTORY_MONTH","")
-    if not re.fullmatch(r"2026-(0[4-9]|10)",month):
-        raise ValueError("Select a closed April–October 2026 month")
+    branch=history_branch(month)
     first=date.fromisoformat(month+"-01")
     end=(first.replace(day=28)+timedelta(days=4)).replace(day=1)-DAY
     if end>=last:raise ValueError("Historical month not closed")
-    finish(build_finance(first,end),"portal-archive-"+month,end)
+    data=build_finance(first,end)
+    for unit,totals in closed_month_totals(data).items():
+        print("Reconciled",month,unit,*(f"{k}={v:.2f}" for k,v in totals.items()),flush=True)
+    finish(data,branch,end)
 
 def finance(last):
     previous=read(pf.BRANCH)
