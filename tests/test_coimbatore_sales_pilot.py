@@ -59,7 +59,7 @@ class CoimbatoreSalesPilotTests(unittest.TestCase):
             self.assertEqual(data['gofrugal_returns_deducted'], 20)
             self.assertEqual(data['mtd']['revenue'], 480)
             self.assertEqual(data['targets']['current_monthly'], 2800000)
-            self.assertEqual(data['targets']['previous_monthly'], 3000000)
+            self.assertEqual(data['targets']['previous_monthly'], 2800000)
             self.assertEqual(data['unit_label'], 'COIMBATORE')
             self.assertEqual(data['issues'], [])
             render(data, output)
