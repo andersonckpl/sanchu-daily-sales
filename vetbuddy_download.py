@@ -6,8 +6,11 @@ import hashlib
 import json
 import os
 import re
+import select
+import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -17,6 +20,9 @@ ROOT = Path(__file__).resolve().parent
 HOME_URL = 'https://sanchu.thevetbuddy.com/home_dashboard.html'
 HOST = 'sanchu.thevetbuddy.com'
 CLINIC = 'Sanchu Animal Hospital - Madurai (Division of CKR Retail Pvt Ltd)'
+HOME_CLINIC = CLINIC  # Clinic opened after sign-in. CLINIC is swapped for Coimbatore exports.
+CLINIC_PAGE = '/user_clinic_selection.html'
+MENU_WAIT = 60  # Seconds for Business Intelligence to list its reports.
 PRIVATE = ROOT / '.vetbuddy-private'
 OUT = ROOT / 'Downloads' / 'Vetbuddy'
 CURRENT_STEP = 'starting'
@@ -326,6 +332,62 @@ def automatic_login(frame):
     finally:secret.clear()
 
 
+def settled_after_login(context,tab,quiet=3,limit=30):
+    # The sign-in form disappears before Vetbuddy finishes its own redirects.
+    # Leaving early skips its clinic page, so wait until the address stays put.
+    deadline=time.monotonic()+limit
+    since,last=time.monotonic(),None
+    while time.monotonic()<deadline:
+        pump(context)
+        try:state=(tab.url,tab.evaluate('document.readyState'))
+        except Exception:state=None  # A navigation is in progress.
+        if state is None or state[1]!='complete' or state!=last or login_frame(context) is not None:
+            since,last=time.monotonic(),state
+        elif time.monotonic()-since>=quiet:return True
+    return False
+
+
+def on_clinic_page(tab):
+    url=urlsplit(tab.url)
+    return url.scheme=='https' and url.hostname==HOST and url.path==CLINIC_PAGE
+
+
+def choose_clinic(context,tab,seconds=30):
+    # After sign-in Vetbuddy asks for the current clinic. Without one the session
+    # has no clinics and an empty Business Intelligence menu. Any clinic opens
+    # the reports; each export still sets and verifies its own clinic filter.
+    if not on_clinic_page(tab):return False
+    progress('choosing the current clinic')
+    pattern=re.compile(r'^\s*'+r'\s*'.join(map(re.escape,HOME_CLINIC.split()))+r'\s*$',re.I)
+    deadline=time.monotonic()+seconds
+    names=[]
+    while time.monotonic()<deadline and not names:
+        pump(context)
+        names=[x for x in tab.get_by_text(pattern).all() if x.is_visible()]
+    if len(names)!=1:raise StopRun(f'Expected one Madurai clinic on the Vetbuddy clinic page, found {len(names)}.')
+    # The whole card may be clickable, or only its arrow. The arrow is used only
+    # when it belongs to a card that names this one clinic.
+    arrow=names[0].locator("xpath=ancestor::*[.//button or .//a or .//*[@onclick] or .//*[@role='button']][1]")
+    def click_arrow():
+        if arrow.count()!=1 or len(re.findall(r'Animal\s+Hospital\s*-',arrow.inner_text(),re.I))!=1:return
+        control=arrow.locator('button,a,[onclick],[role=button]')
+        if control.count()==1:control.click(timeout=10000)
+    for click in (lambda:names[0].click(timeout=10000),click_arrow):
+        try:click()
+        except Exception:pass  # The page can leave while the click is finishing.
+        until=time.monotonic()+seconds/2
+        while time.monotonic()<until:
+            pump(context)
+            if not on_clinic_page(tab):
+                progress('clinic chosen; waiting for the dashboard')
+                settled_after_login(context,tab)
+                # Stay on the dashboard Vetbuddy opens, as a person would.
+                if urlsplit(tab.url).path!=urlsplit(HOME_URL).path:
+                    tab.goto(HOME_URL,wait_until='domcontentloaded',timeout=90000)
+                return True
+    raise StopRun('Vetbuddy did not accept the clinic choice.')
+
+
 def recover_login(context,tab):
     deadline=time.monotonic()+25
     while time.monotonic()<deadline:
@@ -338,10 +400,15 @@ def recover_login(context,tab):
                 pump(context)
                 if login_frame(context) is None:break
             else:raise StopRun('Vetbuddy stayed on Sign in after one attempt. Check credentials or any extra verification on the site.')
-            progress('login submitted; opening Vetbuddy home')
-            tab.goto(HOME_URL,wait_until='domcontentloaded',timeout=90000)
+            progress('login submitted; waiting for Vetbuddy to finish signing in')
+            settled_after_login(context,tab)
+            if not choose_clinic(context,tab):
+                progress('login submitted; opening Vetbuddy home')
+                tab.goto(HOME_URL,wait_until='domcontentloaded',timeout=90000)
+                choose_clinic(context,tab)
             if login_frame(context) is not None:raise StopRun('Vetbuddy returned to login. Check saved credentials; no retry attempted.')
             return
+        if choose_clinic(context,tab):return  # A saved login can also stop at the clinic page.
         for page in trusted_frames(context):
             if page.get_by_text('Settings',exact=True).first.is_visible() or page.get_by_text('Business Intelligence',exact=True).first.is_visible():return
 
@@ -378,7 +445,7 @@ def open_report(context, tab, manual=False):
                           'Attach Vetbuddy_Menu_Check.json from the scheduled runtime.')
     progress('waiting for BI report link in current or new tab')
     label = 'Detailed Goods & Services usage by Patients'
-    if not click_menu_text(context,label,seconds=15):
+    if not click_menu_text(context,label,seconds=MENU_WAIT):
         # Wait for the shell to finish mounting its authenticated modules.
         prior=len(trusted_frames(context))
         prior_matches=sum(f.get_by_text(menu_pattern(label)).count() for f in trusted_frames(context))
@@ -637,7 +704,41 @@ def export_one(page, start, end, target):
             part.unlink()
 
 
+@contextmanager
+def cloud_screen():
+    # Vetbuddy's Business Intelligence page loads empty in headless Chrome and
+    # normally in a Chrome window. Cloud runners have no monitor, so give Chrome
+    # a virtual one unless the job already runs under xvfb-run.
+    if os.environ.get('SANCHU_CLOUD_DOWNLOAD_TEST')!='1' or os.environ.get('DISPLAY'):
+        yield
+        return
+    reader,writer=os.pipe()
+    screen=None
+    try:
+        try:
+            screen=subprocess.Popen(['Xvfb','-displayfd',str(writer),'-screen','0','1600x1000x24','-nolisten','tcp'],
+                pass_fds=(writer,),stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        except OSError:raise StopRun('Virtual screen is not available on this runner.') from None
+        finally:os.close(writer)
+        ready=select.select([reader],[],[],20)[0]
+        number=os.read(reader,16).decode().strip() if ready else ''
+        if not number:raise StopRun('Virtual screen did not start.')
+        os.environ['DISPLAY']=':'+number
+        yield
+    finally:
+        os.environ.pop('DISPLAY',None)
+        os.close(reader)
+        if screen is not None:
+            screen.terminate()
+            screen.wait(timeout=10)
+
+
 def run(args, ranges):
+    with cloud_screen():
+        download_ranges(args,ranges)
+
+
+def download_ranges(args, ranges):
     os.environ.pop('DEBUG',None)
     os.environ.pop('PWDEBUG',None)
     from playwright.sync_api import sync_playwright
@@ -655,11 +756,11 @@ def run(args, ranges):
             try:
                 if os.environ.get('SANCHU_CLOUD_DOWNLOAD_TEST') == '1':
                     from cloud_credentials import browser_options
-                    sizing = browser_options()
+                    sizing = {**browser_options(),'headless':False}  # See cloud_screen.
                 else:
-                    sizing = {'no_viewport': True}
+                    sizing = {'no_viewport': True,'headless':args.headless}
                 ctx = p.chromium.launch_persistent_context(str(PRIVATE/'chrome-profile'),
-                    channel='chrome',headless=args.headless,accept_downloads=True,**sizing)
+                    channel='chrome',accept_downloads=True,**sizing)
             except Exception:
                 raise StopRun('Could not open the saved browser. Close the setup Chrome window and retry.')
             try:

@@ -148,8 +148,9 @@ def main():
     from playwright.sync_api import sync_playwright
 
     try:
-        with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(channel='chrome', headless=True)
+        with vetbuddy.cloud_screen(), sync_playwright() as playwright:
+            cloud = os.environ.get('SANCHU_CLOUD_DOWNLOAD_TEST') == '1'
+            browser = playwright.chromium.launch(channel='chrome', headless=not cloud)
             try:
                 context = browser.new_context(accept_downloads=True, viewport={'width': 1600, 'height': 1000})
                 first = day if args.daily_only or args.through else day.replace(day=1)
