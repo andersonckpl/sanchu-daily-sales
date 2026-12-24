@@ -91,6 +91,13 @@ def finance(last):
         finish(result,"portal-history-"+str(last)[:7],last)
     finish(result,pf.BRANCH,last)
 
+def validate_operations_complete(data,month):
+    expected={(stamp,u) for stamp in month for u in UNITS}
+    for field in ("runo_coverage","appointment_coverage","follow_coverage"):
+        observed={tuple(row) for row in data[field]}
+        if not expected.issubset(observed):
+            raise ValueError("Incomplete combined operations coverage; previous snapshot retained")
+
 def operations(last):
     from runo_daily.api_check import get,users_map,canonical
     from runo_daily.reference_check import fetch_rows
@@ -214,9 +221,13 @@ def operations(last):
     all_ok=all([stamp,u] in data['runo_coverage'] for stamp in call_days for u in UNITS) and all([stamp,u] in data['appointment_coverage'] and [stamp,u] in data['follow_coverage'] for stamp in appt_days for u in UNITS)
     if not data['runo_coverage'] and not data['appointment_coverage']:
         raise ValueError("No fresh operations verified")
+    # A production combined operations manifest date means all three coverage
+    # sets are verified. Do not advance it when any newly requested source fails.
+    if not all_ok:
+        raise ValueError("One or more source dates remain unverified; previous operations snapshot retained")
     absorb(data,base)
+    validate_operations_complete(data,month)
     finish(data,'portal-ops-mtd-data',last)
-    if not all_ok:raise ValueError("One or more source dates remain unverified")
 
 if __name__=='__main__':
     os.umask(0o077)
