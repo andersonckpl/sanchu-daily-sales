@@ -393,6 +393,24 @@ def clinic_list_ready(context,frame,seconds=20):
     return False
 
 
+def session_facts(context,label):
+    # TEST BRANCH ONLY: yes/no facts and counts about the session, no page text.
+    for frame in trusted_frames(context):
+        try:
+            f=frame.evaluate("""()=>{const t=(document.body?document.body.textContent:'');const o=[...document.querySelectorAll('option')].map(x=>x.textContent);
+              return {html:document.documentElement.outerHTML.length,text:t.replace(/\\s+/g,' ').length,links:document.querySelectorAll('a').length,
+              scripts:document.scripts.length,frames:document.querySelectorAll('iframe').length,selects:document.querySelectorAll('select').length,
+              madurai:/madurai/i.test(t),coimbatore:/coimbatore/i.test(t),clinicOption:o.some(x=>/Sanchu Animal Hospital/i.test(x)),
+              chooseClinic:/(select|choose|switch|change)\\s+(your\\s+)?(clinic|location|branch)/i.test(t),
+              otherSession:/(another|other|multiple|already)\\s+(session|device|browser|location|logged)/i.test(t),
+              expired:/(password|licen[cs]e|subscription)[^.]{0,40}(expire|renew)/i.test(t),
+              ip:/(ip address|unauthori[sz]ed (ip|location)|not permitted from)/i.test(t),
+              verify:/(verification code|one.?time|otp)/i.test(t)}}""")
+            name=urlsplit(frame.url).path.rsplit('/',1)[-1]
+            progress(f'facts {label} '+(name if re.fullmatch(r'[a-z_.]{1,40}',name) else 'other')+' '+json.dumps(f))
+        except Exception:continue
+
+
 def open_direct_report(context,tab,seconds=20):
     # The menu can load blank in the cloud browser. Try the full page the menu
     # entry opens, then the report form inside it. The password is never resent.
@@ -468,6 +486,14 @@ def open_report(context, tab, manual=False):
     tab.on('pageerror',lambda _:stats.update(errors=stats['errors']+1))
     frame=find_report(context)
     if frame is not None:return frame
+    # TEST BRANCH ONLY: let home finish, note its errors, then continue as before.
+    home=[]
+    watch_menu(tab,home)
+    tab.reload(wait_until='domcontentloaded',timeout=90000)
+    try:tab.wait_for_load_state('networkidle',timeout=30000)
+    except Exception:progress('home stayed busy')
+    progress('home notes: '+('; '.join(dict.fromkeys(home[:15])) or 'none'))
+    session_facts(context,'home')
     # Business Intelligence may already be visible, otherwise expand Settings.
     progress('opening Business Intelligence menu')
     if not click_menu_text(context,'Business Intelligence',seconds=2):
@@ -480,6 +506,7 @@ def open_report(context, tab, manual=False):
         # Wait for the shell to finish mounting its authenticated modules.
         prior=len(trusted_frames(context))
         prior_matches=sum(f.get_by_text(menu_pattern(label)).count() for f in trusted_frames(context))
+        session_facts(context,'menu')
         progress('menu entry missing; opening the report by its own address')
         frame=open_direct_report(context,tab)
         if frame is not None:return frame
