@@ -52,32 +52,51 @@ def finish(data,branch,expected):
         guard()
         pf.publish(data,branch,allow_public_aggregates=True)
 
-def finance(last):
+def build_finance(lo,hi):
+    # Reuse the existing bounded clean-directory retry path for all finance runs.
+    os.environ["PORTAL_BACKFILL"]="1"
     from sales_mis_portal import verified_snapshot
+    with TemporaryDirectory(prefix="portal-finance-") as folder,open(os.devnull,"w") as quiet:
+        with redirect_stdout(quiet),redirect_stderr(quiet):
+            data=verified_snapshot(Path(folder),lo,hi,include_costs=True,include_billing=True)
+            data['reports']=[]
+            result=pf.feed(data,hi)
+    print("Finance validated",lo,hi,flush=True)
+    return result
+
+def history(last):
+    month=os.environ.get("HISTORY_MONTH","")
+    if not re.fullmatch(r"2026-(0[4-9]|10)",month):
+        raise ValueError("Select a closed April–October 2026 month")
+    first=date.fromisoformat(month+"-01")
+    end=(first.replace(day=28)+timedelta(days=4)).replace(day=1)-DAY
+    if end>=last:raise ValueError("Historical month not closed")
+    finish(build_finance(first,end),"portal-archive-"+month,end)
+
+def finance(last):
     previous=read(pf.BRANCH)
     if not TEST and previous and previous['window'][1]>=str(last):
         print("Finance already current through",previous['window'][1]);return
     # MTD is rebuilt as a whole so original-sale adjustments and linked ABV
     # can be reconciled across 28-day VetBuddy source intervals.
     first=last.replace(day=1)
-    def build(lo,hi):
-        with TemporaryDirectory(prefix="portal-finance-") as folder,open(os.devnull,"w") as quiet:
-            with redirect_stdout(quiet),redirect_stderr(quiet):
-                data=verified_snapshot(Path(folder),lo,hi,include_costs=True,include_billing=True)
-                data['reports']=[]
-                result=pf.feed(data,hi)
-        print("Finance validated",lo,hi,flush=True)
-        return result
     if not TEST and previous and previous['window'][1][:7]!=str(last)[:7]:
         prev_end=first-DAY
         hist="portal-history-"+str(prev_end)[:7]
         old=read(hist)
         if not old or old['window'][1]!=str(prev_end):
-            finish(build(prev_end.replace(day=1),prev_end),hist,prev_end)
-    result=build(first,last)
+            finish(build_finance(prev_end.replace(day=1),prev_end),hist,prev_end)
+    result=build_finance(first,last)
     if (last+DAY).day==1:
         finish(result,"portal-history-"+str(last)[:7],last)
     finish(result,pf.BRANCH,last)
+
+def validate_operations_complete(data,month):
+    expected={(stamp,u) for stamp in month for u in UNITS}
+    for field in ("runo_coverage","appointment_coverage","follow_coverage"):
+        observed={tuple(row) for row in data[field]}
+        if not expected.issubset(observed):
+            raise ValueError("Incomplete combined operations coverage; previous snapshot retained")
 
 def operations(last):
     from runo_daily.api_check import get,users_map,canonical
@@ -202,18 +221,22 @@ def operations(last):
     all_ok=all([stamp,u] in data['runo_coverage'] for stamp in call_days for u in UNITS) and all([stamp,u] in data['appointment_coverage'] and [stamp,u] in data['follow_coverage'] for stamp in appt_days for u in UNITS)
     if not data['runo_coverage'] and not data['appointment_coverage']:
         raise ValueError("No fresh operations verified")
+    # A production combined operations manifest date means all three coverage
+    # sets are verified. Do not advance it when any newly requested source fails.
+    if not all_ok:
+        raise ValueError("One or more source dates remain unverified; previous operations snapshot retained")
     absorb(data,base)
+    validate_operations_complete(data,month)
     finish(data,'portal-ops-mtd-data',last)
-    if not all_ok:raise ValueError("One or more source dates remain unverified")
 
 if __name__=='__main__':
     os.umask(0o077)
     try:
         last=guard()
-        {'finance':finance,'operations':operations}[sys.argv[1]](last)
+        {'finance':finance,'operations':operations,'history':history}[sys.argv[1]](last)
     except Exception as exc:
         print("Refresh held",type(exc).__name__,[(Path(t.filename).name,t.lineno) for t in traceback.extract_tb(exc.__traceback__)[-5:]])
-        if sys.argv[1]=='finance':
+        if sys.argv[1] in ('finance','history'):
             import vetbuddy_download as vb
             print("Last VetBuddy stage",str(vb.CURRENT_STEP)[:160])
         raise SystemExit(1) from None

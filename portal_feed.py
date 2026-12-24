@@ -86,9 +86,19 @@ def validate_public_aggregate(data,branch):
         allowed=common|{"stock"}
     elif branch=="portal-ops-mtd-data":
         allowed=common|operations
-    elif branch==BRANCH or re.fullmatch(r"portal-history-20\d\d-(0[1-9]|1[0-2])",branch):
+    elif branch==BRANCH or re.fullmatch(r"portal-history-20\d\d-(0[1-9]|1[0-2])",branch) or re.fullmatch(r"portal-archive-2026-(0[4-9]|10)",branch):
         allowed=common|finance
     else:raise ValueError("Unapproved aggregate branch")
+    if branch.startswith("portal-archive-"):
+        from datetime import date
+        start=date.fromisoformat(branch.removeprefix("portal-archive-")+"-01")
+        end=(start.replace(day=28)+timedelta(days=4)).replace(day=1)-timedelta(days=1)
+        expected=[str(start+timedelta(days=i)) for i in range(end.day)]
+        if data["window"]!=[str(start),str(end)] or data["coverage"]!=expected or not data["finance"]["includes_costs"]:
+            raise ValueError("Historical replacement must be a fully verified closed month")
+        for unit in ("Madurai","Coimbatore"):
+            if sorted(r[0] for r in data["unit_abv"] if r[1]==unit and r[2] is not None and r[3] is not None)!=expected:
+                raise ValueError("Historical ABV must cover all unit-days")
     if not set(data)<=allowed or data.get("reports"):
         raise ValueError("Unexpected raw or extra data")
     if set(data["units"])!={"Madurai","Coimbatore"}:
