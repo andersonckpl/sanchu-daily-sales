@@ -58,6 +58,22 @@ def prepare_daily_review(records, coverage, day, output, *, review_options=None,
         shutil.copytree(staged, output)
 
 
+def issue_lines(issues, records, day):
+    """Explain a held scorecard using catalogue codes and names only, never client or bill data."""
+    rows = [row for row in records if row['date'] == day]
+    items = sorted({str(row['item']) for row in rows
+                    if row['source'] == 'GoFrugal' and row['category'] == 'Unmapped'})
+    services = sorted({str(row['name']) for row in rows
+                       if row['source'] == 'Vetbuddy' and row['appointment_eligible']
+                       and row['category'].startswith('Other / ')})
+    lines = list(issues)
+    if issues and items:
+        lines.append('Unmapped retail item codes: ' + ', '.join(items[:20]))
+    if issues and services:
+        lines.append('Services needing a category: ' + ', '.join(name[:80] for name in services[:20]))
+    return lines
+
+
 def main():
     os.umask(0o077)
     output = ROOT / 'cloud-output'
@@ -144,6 +160,8 @@ def main():
                 data['targets'].update(dashboard.required_ads(day, data['targets']['current_monthly'],
                                       data['mtd']['revenue'] if data['mtd'] else None))
                 result['issue_count'] = len(data['issues'])
+                for line in issue_lines(data['issues'], records, day):
+                    print('STEP: held by check: ' + line, flush=True)
                 if data.get('ready_for_delivery') is not True or data['issues']:
                     raise RuntimeError('Dashboard business validation requires review.')
                 stage = 'rendering_and_validating_png'
