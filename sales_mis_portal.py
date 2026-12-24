@@ -234,6 +234,42 @@ def doctor_product_rows(rows,reference,roles,unit,first,last,finance):
     return [[d,unit,label,code,name,str(q),str(v)] for (d,label,code,name),(q,v) in sorted(totals.items())]
 
 
+# Doctors who mainly work for Vet on Wheels, as named by the owner on 24 Dec 2026.
+# Aliases are doctor_alias() values of the spellings used in GoFrugal and VetBuddy.
+VOW_DOCTORS={
+    "Madurai":{"P00194":("Dr Jaianusiya S P00194",("jaianushiya","jaianusiya","jaianusiyas"))},
+    "Coimbatore":{"P00185":("Dr Unnimaya T P P00185",("unnimaya","unnimayatp"))},
+}
+
+
+def vow_untagged_rows(rows,reference,unit,first,last):
+    """Retail bills to review: a VOW doctor's bill counted in unit sales, with no VOW
+    tag, on a day that doctor has no clinical line in the unit. A flag, not a finding.
+
+    Zero-value clinical lines such as Prescription Rx count as a visit.
+    """
+    from daily_review_retail import doctor_alias, doctor_id
+    from collections import defaultdict
+    doctors=VOW_DOCTORS.get(unit,{})
+    names={alias:label for label,aliases in doctors.values() for alias in aliases}
+    seen,buckets=set(),defaultdict(list)
+    for row in rows:
+        if row.get("vow_violation") or not first<=row["date"]<=last:continue
+        if row["source"]=="Vetbuddy" and row.get("category")=="Clinical":
+            code=doctor_id(row["doctor"])
+            found={names.get(doctor_alias(name)) for name in (row["doctor"],row.get("raw_doctor")) if name}
+            if code in doctors:found.add(doctors[code][0])
+            seen.update((row["date"],label) for label in found if label)
+        elif row["source"]=="GoFrugal" and not row.get("manual_adjustment"):
+            buckets[row["date"],row["bill"]].append(row)
+    labels,totals={label for label,_ in doctors.values()},defaultdict(lambda:[0,Decimal(0)])
+    for (day,bill),lines in buckets.items():
+        label=bill_label(lines,reference.get((day,bill),[]),names)
+        if label in labels and (day,label) not in seen:
+            t=totals[str(day),label];t[0]+=1;t[1]+=sum(decimal(r["revenue"]) for r in lines)
+    return [[d,unit,"vow_untagged",label,n,str(v)] for (d,label),(n,v) in sorted(totals.items())]
+
+
 def billing_rows(rows,reference,roles,unit,first,last,finance):
     from collections import defaultdict
     names=doctor_labels(rows,roles)
@@ -326,7 +362,7 @@ def verified_snapshot(root, first, last, *, include_costs=False, include_billing
     coimbatore_rows, coimbatore_audit = coimbatore_sources(source_exports, files["GoFrugal_3123_Sales.csv"], masters)
     data["doctors"] = []
     data["unit_abv"] = []
-    data.update(departments=[], bands=[], conversions=[], groom_sales=[], targets={},billing=[],doctor_products=[],wastage=finance.get("wastage",[]))
+    data.update(departments=[], bands=[], conversions=[], groom_sales=[], targets={},billing=[],doctor_products=[],highlights=[],wastage=finance.get("wastage",[]))
     start = first
     while start <= last:
         next_month = (start.replace(day=28) + 4 * DAY).replace(day=1)
@@ -350,6 +386,10 @@ def verified_snapshot(root, first, last, *, include_costs=False, include_billing
             data["billing"].extend(billing_rows(rows,cbe,roles,"Coimbatore",start,end,finance))
             data["doctor_products"].extend(doctor_product_rows(review_rows,mdu,roles,"Madurai",start,end,finance))
             data["doctor_products"].extend(doctor_product_rows(rows,cbe,roles,"Coimbatore",start,end,finance))
+            data["highlights"].extend(vow_untagged_rows(review_rows,mdu,"Madurai",start,end))
+            data["highlights"].extend(vow_untagged_rows(rows,cbe,"Coimbatore",start,end))
+            # Lets the portal tell "nothing to flag" from "not checked".
+            data["highlight_rules"]=["vow_untagged"]
         start = end + DAY
     data["doctor_sources"] = {unit: "VetBuddy and attributed GoFrugal (3123 and 3111)" for unit in UNITS}
     finance["includes_costs"] = include_costs
@@ -409,7 +449,9 @@ def combine_snapshots(parts):
                     "departments", "bands", "conversions", "groom_sales"):
             result[key].extend(part[key])
         result.setdefault("okr_events", []).extend(part.get("okr_events", []))
-        for key in ("billing","doctor_products","wastage"):result.setdefault(key,[]).extend(part.get(key,[]))
+        for key in ("billing","doctor_products","highlights","wastage"):result.setdefault(key,[]).extend(part.get(key,[]))
+        # A rule counts as checked only when every extract ran it.
+        result["highlight_rules"]=[r for r in result.get("highlight_rules",[]) if r in part.get("highlight_rules",[])]
         result["targets"].update(part["targets"])
         if "cost_lines" in finance or "cost_lines" in prior:
             if "cost_lines" not in finance or "cost_lines" not in prior:

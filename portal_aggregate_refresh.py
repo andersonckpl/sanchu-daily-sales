@@ -68,6 +68,8 @@ def build_finance(lo,hi):
     for unit in UNITS:
         rows=[r for r in result.get("doctor_products",[]) if r[1]==unit]
         print("Medicines by doctor",unit,"rows",len(rows),"value",sum((Decimal(r[6]) for r in rows),Decimal(0)),flush=True)
+        rows=[r for r in result.get("highlights",[]) if r[1]==unit and r[2]=="vow_untagged"]
+        print("VOW doctor bills to review",unit,"bills",sum(r[4] for r in rows),"value",sum((Decimal(r[5]) for r in rows),Decimal(0)),flush=True)
     return result
 
 def history_branch(month):
