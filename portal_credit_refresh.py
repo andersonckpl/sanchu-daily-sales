@@ -156,9 +156,13 @@ def export(context,unit,day,destination):
         direct=[]
         for page in context.pages: page.on('download',lambda file:direct.append(file))
         context.on('page',lambda page:page.on('download',lambda file:direct.append(file)))
+        # A "Click here" already on the page belongs to something else. A reloaded page loses this mark.
+        for _,old in v.export_links(context): old.evaluate("el => el.setAttribute('data-before-export','1')")
+        def fresh_links():
+            return [(f,l) for f,l in v.export_links(context) if l.get_attribute('data-before-export') is None]
         tabform.locator('[name=cmdxls]').click()
         v.progress('waiting for the AR workbook')
-        ready=wait_for(lambda:direct or v.export_links(context),180)
+        ready=wait_for(lambda:direct or fresh_links(),180)
         if len(ready)!=1:
             # Fixed marker names and counts only, never page text.
             for f in v.trusted_frames(context):
@@ -168,14 +172,17 @@ def export(context,unit,day,destination):
         def trusted(address):
             url=urlsplit(address.removeprefix('blob:'))
             if url.scheme!='https' or url.hostname!=v.HOST or url.port not in (None,443): raise ValueError('Unexpected download origin')
-        if direct:
-            trusted(direct[0].url)
-            direct[0].save_as(destination)
-        else:
+        if not direct:
             f,link=ready[0]
             trusted(urljoin(f.url,link.get_attribute('href') or ''))
-            with f.page.expect_download(timeout=90000) as pending: link.click()
-            pending.value.save_as(destination)
+            v.progress('opening the AR workbook link')
+            link.click()
+            # The file can arrive through another tab, so watch every page.
+            if not wait_for(lambda:direct,120):
+                print('AR workbook did not download: pages',len(context.pages),'link type',urlsplit(link.get_attribute('href') or '').path.rpartition('.')[2][:5] if link.count() else 'gone')
+                raise ValueError('AR workbook download did not start')
+        trusted(direct[0].url)
+        direct[0].save_as(destination)
         parse(destination,unit,day)
     finally:
         # The menu can open the report in another tab. Close both, so the next hospital starts clean.
