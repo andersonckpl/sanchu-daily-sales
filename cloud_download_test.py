@@ -94,6 +94,8 @@ def run(service):
     except Exception as exc:
         # No raw exceptions, HTML, signed URLs or browser traces in shared logs.
         result.update(status='failed', error_type=type(exc).__name__)
+        # TEST BRANCH ONLY: StopRun texts are fixed messages without page data.
+        if type(exc).__name__ == 'StopRun':result['reason'] = str(exc)[:200]
         if str(exc) == 'Export sidebar control needs one-time mapping. Retry with --login and follow the Export-panel prompt.':
             result['reason'] = 'Normal export panel control needs mapping on the fresh cloud profile.'
         if module:

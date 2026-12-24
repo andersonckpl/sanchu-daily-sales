@@ -18,6 +18,7 @@ HOME_URL = 'https://sanchu.thevetbuddy.com/home_dashboard.html'
 HOST = 'sanchu.thevetbuddy.com'
 REPORT_URL = 'https://'+HOST+'/sanchu/sales_by_planitem.php'
 CLINIC = 'Sanchu Animal Hospital - Madurai (Division of CKR Retail Pvt Ltd)'
+CLINIC_MADURAI = CLINIC  # CLINIC is swapped during Coimbatore exports.
 PRIVATE = ROOT / '.vetbuddy-private'
 OUT = ROOT / 'Downloads' / 'Vetbuddy'
 CURRENT_STEP = 'starting'
@@ -376,13 +377,33 @@ def watch_menu(tab,notes):
     tab.on('response',lambda r:notes.append(f'{r.status} '+file_name(r.url)) if r.status>=400 else None)
 
 
+def clinic_list_ready(context,frame,seconds=20):
+    # The form can appear before its clinic list is usable. Log counts only.
+    count,found,off=0,False,False
+    until=time.monotonic()+seconds
+    while time.monotonic()<until:
+        pump(context)
+        try:
+            count,found,off=frame.locator('select[name=selclinic]').evaluate(
+                "(el,label)=>{const o=[...el.options].filter(x=>x.textContent.replace(/\\s+/g,' ').trim()===label);"
+                "return [el.options.length,o.length===1,el.disabled||(o.length===1&&o[0].disabled)]}",CLINIC_MADURAI,timeout=2000)
+        except Exception:continue
+        if found and not off:return True
+    progress(f'clinic list not usable: {count} entries, Madurai {"present" if found else "missing"}{", disabled" if off else ""}')
+    return False
+
+
 def open_direct_report(context,tab,seconds=20):
     # The menu can load blank in the cloud browser. Try the full page the menu
     # entry opens, then the report form inside it. The password is never resent.
     menu='https://'+HOST+'/business_menu.phtml'
     wrapper='https://'+HOST+'/sales_by_planitem.phtml'
-    for kind,url,referer in (('page',wrapper,menu),('form',REPORT_URL,wrapper)):
+    # Loading the full page first is what lets Vetbuddy accept the form address,
+    # even when that page itself stays blank. Repeat the form once if needed.
+    for kind,url,referer in (('page',wrapper,menu),('form',REPORT_URL,wrapper),('form again',REPORT_URL,wrapper)):
         page=context.new_page()
+        notes=[]
+        if kind=='page':watch_menu(page,notes)
         try:page.goto(url,referer=referer,wait_until='domcontentloaded',timeout=90000)
         except Exception:
             page.close();progress(f'report {kind} did not load');continue
@@ -390,9 +411,13 @@ def open_direct_report(context,tab,seconds=20):
         while time.monotonic()<until:
             frame=find_report(context)
             if frame is not None:
-                progress(f'report {kind} opened');return frame
+                progress(f'report {kind} opened; checking its clinic list')
+                if clinic_list_ready(context,frame):return frame
+                break
             if login_frame(context) is not None:break
-        progress(f'report {kind} '+('asked for sign-in' if login_frame(context) is not None else 'showed no filters'))
+        else:progress(f'report {kind} showed no filters')
+        if login_frame(context) is not None:progress(f'report {kind} asked for sign-in')
+        if notes:progress(f'report {kind} notes: '+'; '.join(dict.fromkeys(notes[:12])))
         page.close()
     return None
 

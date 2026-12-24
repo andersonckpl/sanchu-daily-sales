@@ -47,7 +47,9 @@ class MockSite:
         elif path == '/sanchu/sales_by_planitem.php' and not (self.reports and self.menu):
             body = '' if self.reports and self.menu else LOGIN
         elif path in ('/report.php', '/sanchu/sales_by_planitem.php'):
-            body = '<input id="from"><button name="cmdxls">Go</button>'
+            # The clinic list is filled a moment after the form appears.
+            body = (f'<input id="from"><button name="cmdxls">Go</button><select name="selclinic"></select>'
+                    f'<script>setTimeout(()=>document.querySelector("select").add(new Option("{vb.CLINIC}")),700)</script>')
         elif path.endswith('/datewise_invoice_outstanding.php'):
             body = '<input name="datefrom">' if self.reports else LOGIN
         else:
@@ -92,6 +94,7 @@ class VetBuddyLoginTests(unittest.TestCase):
         result, _ = self.open(MockSite(blank=True))
         self.assertNotIsInstance(result, Exception)
         self.assertEqual(urlsplit(result.url).path, '/sanchu/sales_by_planitem.php')
+        self.assertEqual(result.locator('select[name=selclinic] option').count(), 1)
 
     def test_waits_for_a_delayed_report_session(self):
         site = MockSite(slow=True)
