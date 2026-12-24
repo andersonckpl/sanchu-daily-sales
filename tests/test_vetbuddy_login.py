@@ -18,8 +18,8 @@ class MockSite:
     """slow: the report session needs a second step that finishes after sign-in.
     reject: sign-in never creates a report session, but the home shell opens."""
 
-    def __init__(self, slow=False, reject=False):
-        self.slow, self.reject = slow, reject
+    def __init__(self, slow=False, reject=False, blank=None):
+        self.slow, self.reject, self.blank = slow, reject, blank
         self.home = self.reports = False
         self.submissions = 0
 
@@ -39,7 +39,9 @@ class MockSite:
             body = '<a href="/business_menu.phtml">Business Intelligence</a>' if self.home else LOGIN
         elif path == '/business_menu.phtml':
             body = f'<a href="/report.php">{LABEL}</a>' if self.reports else ''
-        elif path == '/report.php':
+            if self.blank is not None:
+                body = f'<script>missing(); var menu = {self.blank};</script>'
+        elif path in ('/report.php', '/sanchu/goods_usage.php'):
             body = '<input id="from"><button name="cmdxls">Go</button>'
         elif path.endswith('/datewise_invoice_outstanding.php'):
             body = '<input name="datefrom">' if self.reports else LOGIN
@@ -90,6 +92,17 @@ class VetBuddyLoginTests(unittest.TestCase):
         result, _ = self.open(site)
         self.assertNotIsInstance(result, Exception)
         self.assertEqual(site.submissions, 1)
+
+    def test_blank_menu_opens_the_report_named_in_its_source(self):
+        menu = '[{"n":"Other","u":"other.php"},{"n":"Detailed Goods \\u0026 Services usage by Patients","u":"goods_usage.php"}]'
+        result, _ = self.open(MockSite(blank=menu))
+        self.assertNotIsInstance(result, Exception)
+        self.assertEqual(urlsplit(result.url).path, '/sanchu/goods_usage.php')
+
+    def test_blank_menu_without_an_address_stops(self):
+        result, log = self.open(MockSite(blank='[]'))
+        self.assertIsInstance(result, vb.StopRun)
+        self.assertIn('report pages signed out: no', log.getvalue())
 
     def test_refused_report_session_is_named_and_password_sent_once(self):
         site = MockSite(reject=True)
