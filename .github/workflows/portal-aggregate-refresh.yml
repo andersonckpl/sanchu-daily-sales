@@ -9,6 +9,10 @@ on:
     paths: ['portal_aggregate_refresh.py']
   workflow_dispatch:
     inputs:
+      history_month:
+        description: Optional closed month YYYY-MM (2026-04 through 2026-10); rebuild with current ABV logic
+        type: string
+        default: ''
       dry_run:
         description: Verify yesterday’s sources without publishing or sending
         type: boolean
@@ -23,11 +27,11 @@ jobs:
   refresh:
     if: github.repository == 'andersonckpl/sanchu-daily-sales' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        domain: [finance, operations]
+        domain: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.history_month != '' && '["history"]' || '["finance","operations"]') }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -42,6 +46,7 @@ jobs:
       - name: Verify and publish aggregate data only
         env:
           TEST_ONLY: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+          HISTORY_MONTH: ${{ inputs.history_month }}
           GH_TOKEN: ${{ github.token }}
           SANCHU_CLOUD_MASTER_KEY: ${{ secrets.SANCHU_CLOUD_MASTER_KEY }}
           SANCHU_CLOUD_DOWNLOAD_TEST: '1'
