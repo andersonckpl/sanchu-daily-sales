@@ -63,6 +63,19 @@ def run(service):
             try:
                 with redirect_stdout(ProgressLog(sys.stdout)):
                     if service == 'vetbuddy':
+                        # TEST BRANCH ONLY: same clinic switch as coimbatore_sales_pilot.
+                        import re
+                        from coimbatore_sales_pilot import CLINIC
+                        original = module.configure
+                        def configure(page, first, last):
+                            names = [re.sub(r'\s+', ' ', x).strip() for x in page.locator('select[name=selclinic] option').all_text_contents()]
+                            matches = [x for x in names if CLINIC.fullmatch(x)]
+                            if len(matches) != 1:
+                                raise module.StopRun('VetBuddy did not offer a unique Coimbatore clinic.')
+                            module.CLINIC = matches[0]
+                            module.progress('exporting Coimbatore')
+                            original(page, first, last)
+                        module.configure = configure
                         module.run(args, [(day, day)])
                         path = module.OUT / ('Vetbuddy_Madurai_' + str(day) + '_to_' + str(day) + '.xls')
                         details = module.validate_xls(path, day, day)
