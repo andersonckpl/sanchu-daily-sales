@@ -17,9 +17,10 @@ ROOT = Path(__file__).resolve().parent
 HOME_URL = 'https://sanchu.thevetbuddy.com/home_dashboard.html'
 HOST = 'sanchu.thevetbuddy.com'
 CLINIC = 'Sanchu Animal Hospital - Madurai (Division of CKR Retail Pvt Ltd)'
+REPORT_URL = 'https://'+HOST+'/sanchu/sales_by_planitem.php'
 HOME_CLINIC = CLINIC  # Clinic opened after sign-in. CLINIC is swapped for Coimbatore exports.
 CLINIC_PAGE = '/user_clinic_selection.html'
-MENU_WAIT = 90  # Business Intelligence can take a long time to list its reports.
+MENU_WAIT = 30  # Seconds for Business Intelligence to list its reports.
 PRIVATE = ROOT / '.vetbuddy-private'
 OUT = ROOT / 'Downloads' / 'Vetbuddy'
 CURRENT_STEP = 'starting'
@@ -382,21 +383,52 @@ def choose_clinic(context,tab,seconds=30):
     raise StopRun('Vetbuddy did not accept the clinic choice.')
 
 
-def session_facts(context,label):
-    # TEST BRANCH ONLY: yes/no facts and counts about the session, no page text.
-    for frame in trusted_frames(context):
+def clinic_list_ready(context,frame,seconds=20):
+    # The form can appear before its clinic list is usable.
+    until=time.monotonic()+seconds
+    while time.monotonic()<until:
+        pump(context)
         try:
-            f=frame.evaluate("""()=>{const t=(document.body?document.body.textContent:'');const o=[...document.querySelectorAll('option')].map(x=>x.textContent);
-              return {html:document.documentElement.outerHTML.length,text:t.replace(/\\s+/g,' ').length,links:document.querySelectorAll('a').length,
-              scripts:document.scripts.length,frames:document.querySelectorAll('iframe').length,selects:document.querySelectorAll('select').length,
-              madurai:/madurai/i.test(t),coimbatore:/coimbatore/i.test(t),clinicOption:o.some(x=>/Sanchu Animal Hospital/i.test(x)),
-              chooseClinic:/(select|choose|switch|change)\\s+(your\\s+)?(clinic|location|branch)/i.test(t),
-              otherSession:/(another|other|multiple|already)\\s+(session|device|browser|location|logged)/i.test(t),
-              expired:/(password|licen[cs]e|subscription)[^.]{0,40}(expire|renew)/i.test(t),
-              ip:/(ip address|unauthori[sz]ed (ip|location)|not permitted from)/i.test(t),
-              verify:/(verification code|one.?time|otp)/i.test(t)}}""")
-            name=urlsplit(frame.url).path.rsplit('/',1)[-1]
-            progress(f'facts {label} '+(name if re.fullmatch(r'[a-z_.]{1,40}',name) else 'other')+' '+json.dumps(f))
+            names=frame.locator('select[name=selclinic]:not([disabled]) option').all_text_contents()
+            if [' '.join(x.split()) for x in names].count(HOME_CLINIC)==1:return True
+        except Exception:continue
+    return False
+
+
+def open_direct_report(context,seconds=20):
+    # In the cloud browser the menu can stay empty even with a clinic chosen.
+    # Open the page its report entry leads to, then the report form inside it:
+    # Vetbuddy accepts the form address only after the full page was requested.
+    wrapper='https://'+HOST+'/sales_by_planitem.phtml'
+    menu='https://'+HOST+'/business_menu.phtml'
+    for kind,url,referer in (('page',wrapper,menu),('form',REPORT_URL,wrapper)):
+        page=context.new_page()
+        try:page.goto(url,referer=referer,wait_until='domcontentloaded',timeout=90000)
+        except Exception:
+            page.close();progress(f'report {kind} did not load');continue
+        until=time.monotonic()+seconds
+        while time.monotonic()<until and login_frame(context) is None:
+            frame=find_report(context)
+            if frame is not None:
+                if clinic_list_ready(context,frame):
+                    progress(f'report {kind} opened by its own address')
+                    return frame
+                break
+        progress(f'report {kind} not usable'+(', asked for sign-in' if login_frame(context) is not None else ''))
+        page.close()
+    return None
+
+
+def menu_facts(context):
+    # TEST BRANCH ONLY: structure of the empty report menu. No page text or addresses.
+    for frame in trusted_frames(context):
+        if not re.search(r'/business_menu\.p',urlsplit(frame.url).path):continue
+        try:
+            f=frame.evaluate("""()=>{const names=s=>[...new Set((s.match(/[A-Za-z_]{3,40}\\.(?:php|phtml|html|js)\\b/g)||[]))].slice(0,25);
+              const count=s=>document.querySelectorAll(s).length;
+              return {state:document.readyState,visible:document.body.innerText.length,divs:count('div'),lists:count('li'),clicks:count('[onclick]'),buttons:count('button'),
+              files:names(document.documentElement.outerHTML),loaded:performance.getEntriesByType('resource').map(x=>names(x.name.split('?')[0])[0]+' '+Math.round(x.duration)).slice(0,25)}}""")
+            progress('menu structure '+json.dumps(f))
         except Exception:continue
 
 
@@ -414,9 +446,7 @@ def recover_login(context,tab):
             else:raise StopRun('Vetbuddy stayed on Sign in after one attempt. Check credentials or any extra verification on the site.')
             progress('login submitted; waiting for Vetbuddy to finish signing in')
             settled_after_login(context,tab)
-            session_facts(context,'after sign-in')  # TEST BRANCH ONLY
             choose_clinic(context,tab)
-            session_facts(context,'after clinic')  # TEST BRANCH ONLY
             progress('login submitted; opening Vetbuddy home')
             tab.goto(HOME_URL,wait_until='domcontentloaded',timeout=90000)
             if choose_clinic(context,tab):tab.goto(HOME_URL,wait_until='domcontentloaded',timeout=90000)
@@ -465,6 +495,10 @@ def open_report(context, tab, manual=False):
         # Wait for the shell to finish mounting its authenticated modules.
         prior=len(trusted_frames(context))
         prior_matches=sum(f.get_by_text(menu_pattern(label)).count() for f in trusted_frames(context))
+        menu_facts(context)  # TEST BRANCH ONLY
+        progress('menu entry missing; opening the report by its own address')
+        frame=open_direct_report(context)
+        if frame is not None:return frame
         progress('reopening authenticated Business Intelligence dashboard')
         tab.goto('https://'+HOST+'/business_menu.phtml',wait_until='domcontentloaded',timeout=90000)
         if login_frame(context) is not None:

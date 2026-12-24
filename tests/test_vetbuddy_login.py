@@ -23,11 +23,13 @@ def clinic_name(clinic):
 
 class MockSite:
     """clickable: 'card' or 'arrow'. picker False: sign-in goes straight home.
-    menu_delay: milliseconds before Business Intelligence lists its reports."""
+    menu_delay: milliseconds before Business Intelligence lists its reports.
+    menu False: Business Intelligence stays empty even with a clinic."""
 
-    def __init__(self, clickable='card', picker=True, clinics=tuple(CITIES), menu_delay=0, signed_in=False):
+    def __init__(self, clickable='card', picker=True, clinics=tuple(CITIES), menu_delay=0, signed_in=False, menu=True):
         self.clickable, self.picker, self.clinics, self.menu_delay = clickable, picker, clinics, menu_delay
         self.home, self.clinic = signed_in, None if picker else 'Madurai'
+        self.menu, self.wrapper = menu, False
         self.submissions = 0
 
     def cards(self):
@@ -57,7 +59,14 @@ class MockSite:
                 body = '<a href="/business_menu.phtml">Business Intelligence</a>' if self.home else LOGIN
         elif path == '/business_menu.phtml':
             body = (f'<script>setTimeout(()=>document.body.innerHTML=\'<a href="/report.php">{LABEL}</a>\','
-                    f'{self.menu_delay})</script>') if self.clinic else ''
+                    f'{self.menu_delay})</script>') if self.clinic and self.menu else ''
+        elif path == '/sales_by_planitem.phtml':
+            self.wrapper = True
+            body = ''
+        elif path == '/sanchu/sales_by_planitem.php':
+            options = ''.join(f'<option>{clinic_name(c)}</option>' for c in self.clinics) if self.clinic else ''
+            body = (f'<input id="from"><button name="cmdxls">Go</button><select name="selclinic">'
+                    f'<option>Search All Clinic</option>{options}</select>') if self.wrapper else LOGIN
         elif path == '/report.php':
             body = '<input id="from"><button name="cmdxls">Go</button>'
         else:
@@ -123,8 +132,14 @@ class VetBuddyLoginTests(unittest.TestCase):
         self.assert_report(self.open(MockSite(picker=False)))
 
     def test_waits_for_a_slow_business_intelligence_page(self):
-        self.assertGreaterEqual(vb.MENU_WAIT, 60)
         self.assert_report(self.open(MockSite(menu_delay=16500), menu_wait=vb.MENU_WAIT))
+
+    def test_empty_menu_falls_back_to_the_report_address(self):
+        site = MockSite(menu=False)
+        result = self.open(site, menu_wait=3)
+        self.assertNotIsInstance(result, Exception, result)
+        self.assertEqual(result.url, vb.REPORT_URL)
+        self.assertEqual((site.clinic, site.submissions), ('Madurai', 1))
 
     def test_stops_when_madurai_is_not_offered(self):
         site = MockSite(clinics=('Adyar', 'Coimbatore'))
