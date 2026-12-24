@@ -12,8 +12,7 @@ from green_api_daily_sales import (
     DeliveryHold, GITHUB_TOKEN_PATTERN, PHONE_PATTERN, create_tag, endpoint,
     green_request, recipients, setting,
 )
-from runo_daily.mac_download import fetch
-from prepared_whatsapp import wait_for_send
+from prepared_whatsapp import fetch, restore, wait_for_send
 
 RUNO_PRELOAD_TIME = time(6, 20)
 RUNO_SEND_TIME = time(6, 37)
@@ -43,7 +42,7 @@ def main():
     due = now.replace(hour=RUNO_SEND_TIME.hour, minute=RUNO_SEND_TIME.minute, second=0, microsecond=0)
     deadline = monotonic() + 8 * 60 + max(0, (due - now).total_seconds())
     while True:
-        artifact = fetch(report_day, token)
+        artifact = fetch('madurai-runo', report_day, token)
         if artifact is not None:
             break
         if check_only or monotonic() >= deadline or india_now().date() != now.date():
@@ -51,7 +50,10 @@ def main():
         print('Waiting for the verified Runo workbook.', flush=True)
         sleep(30)
 
-    files, _, run_id = artifact
+    sealed, run_id = artifact
+    with TemporaryDirectory() as folder:
+        restore('madurai-runo', report_day, sealed, Path(folder))
+        workbook = (Path(folder) / filename).read_bytes()
     print(f'Validated the {report_day} Runo workbook from Actions run {run_id}.')
     state = green_request(f'{api}/waInstance{instance}/getStateInstance/{credential}')
     if state.get('stateInstance') != 'authorized':
@@ -64,7 +66,7 @@ def main():
     commit = setting('GITHUB_SHA', r'[a-f0-9]{40}')
     with TemporaryDirectory() as folder:
         path = Path(folder) / filename
-        path.write_bytes(files[filename])
+        path.write_bytes(workbook)
         if india_now().date() != now.date():
             raise DeliveryHold('The IST date changed before delivery.')
         require_morning_delivery(india_now())

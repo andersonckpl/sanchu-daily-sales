@@ -64,7 +64,17 @@ def report_file(kind, payload, day):
     if kind.startswith("coimbatore-") and kind.endswith(("-sales", "-review")):
         prefix = "Coimbatore Daily Sales" if kind.endswith("-sales") else "Coimbatore Daily Review Scorecard"
         name = f"{prefix} {day}.png"
-        return name, zip_file(payload, name)
+        from cryptography.fernet import InvalidToken
+        from coimbatore_daily_reports import open_image
+
+        with ZipFile(BytesIO(payload)) as archive:
+            try:
+                body = open_image(archive, kind.removeprefix("coimbatore-"), day)
+            except InvalidToken:
+                raise ValueError("The dated report file could not be opened.") from None
+        if body is None:
+            raise ValueError("The dated report file is missing or invalid.")
+        return name, body
     if kind == "madurai-runo":
         from runo_daily.mac_download import validate
 

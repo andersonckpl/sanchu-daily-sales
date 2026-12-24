@@ -20,6 +20,26 @@ def image_path(folder, report, day):
     return folder / f"{REPORTS[report]} {day}.png"
 
 
+def seal_images(folder, day):
+    """Encrypt each image for the run artifact, which others can download from a public repository."""
+    from prepared_whatsapp import cipher
+
+    for report in REPORTS:
+        path = image_path(folder, report, day)
+        if path.is_file():
+            sealed = cipher(f"coimbatore-daily-{report}", day).encrypt(path.read_bytes())
+            path.with_name(path.name + ".fernet").write_bytes(sealed)
+
+
+def open_image(archive, report, day):
+    from prepared_whatsapp import MAX_SEALED, cipher
+
+    name = image_path(Path(), report, day).name + ".fernet"
+    if name not in archive.namelist() or archive.getinfo(name).file_size > MAX_SEALED:
+        return None
+    return cipher(f"coimbatore-daily-{report}", day).decrypt(archive.read(name))
+
+
 def prepare_review_sources(records, audit, returns, roles, first, report_day, *, require_activity=True, verified_bills=None):
     from daily_review_retail import (doctor_id, eligible_phone_links,
                                      link_retail, verified_doctor_bills)
@@ -102,9 +122,10 @@ def restore_images(delivery_day, token, needed):
     from datetime import datetime
     from io import BytesIO
     from zipfile import BadZipFile, ZipFile
+    from cryptography.fernet import InvalidToken
     from PIL import Image
     from cloud_delivery_policy import IST
-    from github_scorecard import MAX_BYTES, request
+    from github_scorecard import request
 
     workflow = "coimbatore-daily-reports.yml"
     folder = Path(os.environ["RUNNER_TEMP"]) / "coimbatore-reports"
@@ -132,9 +153,9 @@ def restore_images(delivery_day, token, needed):
                         images = {}
                         for report in needed:
                             path = image_path(folder, report, day)
-                            if path.name not in archive.namelist() or archive.getinfo(path.name).file_size > MAX_BYTES:
+                            image = open_image(archive, report, day)
+                            if image is None:
                                 break
-                            image = archive.read(path.name)
                             with Image.open(BytesIO(image)) as png:
                                 if png.format != "PNG":
                                     raise ValueError("Expected a PNG.")
@@ -148,7 +169,7 @@ def restore_images(delivery_day, token, needed):
                                 path.write_bytes(image)
                             print(f"Restored validated Coimbatore images from run {run['id']}.")
                             return set(needed)
-                except (BadZipFile, OSError, ValueError, KeyError):
+                except (BadZipFile, InvalidToken, OSError, ValueError, KeyError):
                     continue
     except (OSError, ValueError, KeyError):
         print("Coimbatore artifact lookup unavailable. Preparing fresh images.")
@@ -239,6 +260,7 @@ def main():
     if operation == "prepare":
         prepare(folder, delivery_day, review=True, review_only=os.environ.get("REVIEW_ONLY") == "true",
                 sales_only=os.environ.get("COIMBATORE_REPORT") == "sales")
+        seal_images(folder, delivery_day - timedelta(days=1))
     elif operation in ("deliver", "verify"):
         send_reports(folder, delivery_day, check_only=operation == "verify")
     else:

@@ -35,6 +35,40 @@ class PreparedWhatsAppTests(TestCase):
             with self.assertRaises(InvalidToken):
                 reports.restore("coimbatore-runo", day, download.getvalue(), output)
 
+    def test_arun_receives_the_encrypted_full_workbook_once(self):
+        import runo_green_api as runo
+
+        now = datetime.combine(date(2026, 12, 25), time(6, 40), reports.IST)
+        day = date(2026, 12, 24)
+        sent = []
+
+        def green(url, arguments=()):
+            if "getStateInstance" in url:
+                return {"stateInstance": "authorized"}
+            sent.append(Path(arguments[3].split("@", 1)[1].split(";")[0]).read_bytes())
+            return {"idMessage": "accepted"}
+
+        with TemporaryDirectory() as folder, patch.dict(
+            os.environ, {"SANCHU_CLOUD_MASTER_KEY": Fernet.generate_key().decode(), "RUNO_CHECK_ONLY": "false"}
+        ):
+            root = Path(folder)
+            (root / reports.file_names("madurai-runo", day)[0]).write_bytes(b"full workbook")
+            reports.pack("madurai-runo", day, root, root / "prepared.fernet")
+            package = io.BytesIO()
+            with ZipFile(package, "w") as archive:
+                archive.write(root / "prepared.fernet", "prepared.fernet")
+            with patch.object(runo, "india_now", return_value=now), patch.object(runo, "pilot_verified", return_value=True), \
+                 patch.object(runo, "wait_for_send"), patch.object(runo, "recipients", return_value=["a", "arun"]), \
+                 patch.object(runo, "setting", side_effect=lambda name, _: "arun" if "ARUN" in name else "x"), \
+                 patch.object(runo, "endpoint", return_value="https://example.invalid"), \
+                 patch.object(runo, "green_request", side_effect=green), \
+                 patch.object(runo, "fetch", return_value=(package.getvalue(), 7)) as find, \
+                 patch.object(runo, "create_tag", side_effect=[True, False]):
+                runo.main()
+                runo.main()
+        find.assert_called_with("madurai-runo", day, "x")
+        self.assertEqual(sent, [b"full workbook"])
+
     def test_wait_ends_at_the_report_due_time_and_refuses_next_day(self):
         delivery_day = date(2026, 12, 12)
         early = datetime.combine(delivery_day, time(5, 12, 45), reports.IST)
