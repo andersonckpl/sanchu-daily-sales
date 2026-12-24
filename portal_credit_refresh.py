@@ -152,20 +152,30 @@ def export(context,unit,day,destination):
         form=tabform.locator('form:has(input[name=datefrom]):has([name=cmdxls])')
         if not form.evaluate("""(f, host) => {const a=new URL(f.action);const b=f.querySelector('[name=cmdxls]');if(a.protocol!=='https:'||a.hostname!==host||a.port||!a.pathname.endsWith('/datewise_invoice_outstanding.php')||f.method.toLowerCase()!=='post'||b.hasAttribute('formaction'))return false; f.target='_self';if(b.hasAttribute('formtarget'))b.formTarget='_self';return true;}""",v.HOST):
             raise ValueError('Unexpected report submission')
+        # VetBuddy either offers a link to the workbook or sends the file straight away.
+        direct=[]
+        for page in context.pages: page.on('download',direct.append)
+        context.on('page',lambda page:page.on('download',direct.append))
         tabform.locator('[name=cmdxls]').click()
-        deadline=time.monotonic()+120
-        while time.monotonic()<deadline:
-            v.pump(context)
-            frames=[f for f in v.trusted_frames(context) if f.get_by_text('XLS file created',exact=True).is_visible()]
-            if len(frames)==1: break
-            if len(frames)>1: raise ValueError('Multiple export responses')
-        else: raise ValueError('AR download link not found')
-        f=frames[0]
-        link=f.get_by_role('link',name='Click Here',exact=True)
-        url=urlsplit(urljoin(f.url,link.get_attribute('href') or ''))
-        if url.scheme!='https' or url.hostname!=v.HOST or url.port not in (None,443): raise ValueError('Unexpected download origin')
-        with f.page.expect_download(timeout=90000) as pending: link.click()
-        pending.value.save_as(destination)
+        v.progress('waiting for the AR workbook')
+        ready=wait_for(lambda:direct or v.export_links(context),180)
+        if len(ready)!=1:
+            # Fixed marker names and counts only, never page text.
+            for f in v.trusted_frames(context):
+                body=f.locator('body').inner_text(timeout=5000).lower()
+                print('AR export page: path',urlsplit(f.url).path,'markers',[m for m in ('xls file created','click here','search result','no record','total accounts receivable','error','please select','loading','sign in') if m in body])
+            raise ValueError('AR download link not found')
+        def trusted(address):
+            url=urlsplit(address.removeprefix('blob:'))
+            if url.scheme!='https' or url.hostname!=v.HOST or url.port not in (None,443): raise ValueError('Unexpected download origin')
+        if direct:
+            trusted(direct[0].url)
+            direct[0].save_as(destination)
+        else:
+            f,link=ready[0]
+            trusted(urljoin(f.url,link.get_attribute('href') or ''))
+            with f.page.expect_download(timeout=90000) as pending: link.click()
+            pending.value.save_as(destination)
         parse(destination,unit,day)
     finally:
         # The menu can open the report in another tab. Close both, so the next hospital starts clean.
@@ -221,6 +231,8 @@ def main():
 if __name__=='__main__':
     try:main()
     except Exception as e:
+        import traceback
+        print('AR refresh stopped at',[(Path(x.filename).name,x.lineno) for x in traceback.extract_tb(e.__traceback__)[-3:]])
         # StopRun messages are fixed wording from vetbuddy_download, never page text.
         reason=': '+str(e)[:160] if type(e).__name__=='StopRun' else ''
         print('AR refresh failed safely ('+type(e).__name__+reason+'); previous snapshot retained.')
