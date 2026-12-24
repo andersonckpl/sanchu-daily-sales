@@ -30,7 +30,7 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install the existing Excel engine dependency
-        run: python -m pip install --disable-pip-version-check 'openpyxl==3.1.5'
+        run: python -m pip install --disable-pip-version-check 'openpyxl==3.1.5' 'Pillow==11.3.0' 'cryptography==50.0.2'
       - name: Check normalization and comparison safeguards
         run: python -m unittest discover -s runo_daily/tests -v
       - name: Build API-derived call analysis
@@ -41,13 +41,28 @@ jobs:
           if [ -n "$REPORT_DATE" ]; then
             python cloud_delivery_policy.py python runo_daily/cloud_build.py --date "$REPORT_DATE"
           else
-            python cloud_delivery_policy.py python runo_daily/cloud_build.py
+            python cloud_delivery_policy.py python runo_daily/cloud_build.py --full-dir "$RUNNER_TEMP/runo-full"
           fi
+      - name: Encrypt the full workbook for WhatsApp delivery
+        id: sealed
+        if: inputs.report_date == ''
+        env:
+          SANCHU_CLOUD_MASTER_KEY: ${{ secrets.SANCHU_CLOUD_MASTER_KEY }}
+        run: |
+          python cloud_delivery_policy.py python prepared_whatsapp.py pack madurai-runo --source "$RUNNER_TEMP/runo-full" --output "$RUNNER_TEMP/prepared.fernet"
+          echo "day=$(TZ=Asia/Kolkata date -d yesterday +%F)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.sealed.outputs.day != ''
+        with:
+          name: whatsapp-prepared-madurai-runo-${{ steps.sealed.outputs.day }}
+          path: ${{ runner.temp }}/prepared.fernet
+          retention-days: 1
+          if-no-files-found: error
       - name: Check the morning window before publishing
         id: publish_window
         if: always()
         run: python cloud_delivery_policy.py
-      - name: Keep private workbook, selected-unit CSV and result for two days
+      - name: Keep masked workbook, call list and result for two days
         if: always() && steps.publish_window.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
