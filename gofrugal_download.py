@@ -675,6 +675,10 @@ def run(args,start,end):
                 if include_returns:
                     import gofrugal_daily_returns
                     gofrugal_daily_returns.download(sys.modules[__name__], context, tab, start, end, OUT)
+                known_items = getattr(args, 'known_items', None)
+                if known_items is not None:
+                    import gofrugal_item_master
+                    gofrugal_item_master.download(sys.modules[__name__], context, tab, target, known_items, OUT)
                 save_cookies(context)
                 print('SAVED:',target);print(json.dumps(details,indent=2))
                 print('Completed. No WhatsApp message sent; no schedule installed.')
