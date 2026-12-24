@@ -89,9 +89,9 @@ def validate_public_aggregate(data,branch):
     elif branch==BRANCH or re.fullmatch(r"portal-history-20\d\d-(0[1-9]|1[0-2])",branch) or re.fullmatch(r"portal-archive-2026-(0[4-9]|10)",branch):
         allowed=common|finance
     else:raise ValueError("Unapproved aggregate branch")
-    if branch.startswith("portal-archive-"):
+    if branch.startswith(("portal-archive-","portal-history-")):
         from datetime import date
-        start=date.fromisoformat(branch.removeprefix("portal-archive-")+"-01")
+        start=date.fromisoformat(branch[-7:]+"-01")
         end=(start.replace(day=28)+timedelta(days=4)).replace(day=1)-timedelta(days=1)
         expected=[str(start+timedelta(days=i)) for i in range(end.day)]
         if data["window"]!=[str(start),str(end)] or data["coverage"]!=expected or not data["finance"]["includes_costs"]:

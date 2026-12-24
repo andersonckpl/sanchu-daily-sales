@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       history_month:
-        description: Optional closed month YYYY-MM (2026-04 through 2026-10); rebuild with current ABV logic
+        description: Optional closed month YYYY-MM (2026-04 through 2026-11); rebuild with current ABV logic
         type: string
         default: ''
       dry_run:
