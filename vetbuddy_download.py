@@ -6,8 +6,11 @@ import hashlib
 import json
 import os
 import re
+import select
+import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -17,7 +20,6 @@ ROOT = Path(__file__).resolve().parent
 HOME_URL = 'https://sanchu.thevetbuddy.com/home_dashboard.html'
 HOST = 'sanchu.thevetbuddy.com'
 CLINIC = 'Sanchu Animal Hospital - Madurai (Division of CKR Retail Pvt Ltd)'
-REPORT_URL = 'https://'+HOST+'/sanchu/sales_by_planitem.php'
 HOME_CLINIC = CLINIC  # Clinic opened after sign-in. CLINIC is swapped for Coimbatore exports.
 CLINIC_PAGE = '/user_clinic_selection.html'
 MENU_WAIT = 60  # Seconds for Business Intelligence to list its reports.
@@ -355,8 +357,6 @@ def choose_clinic(context,tab,seconds=30):
     # has no clinics and an empty Business Intelligence menu. Any clinic opens
     # the reports; each export still sets and verifies its own clinic filter.
     if not on_clinic_page(tab):return False
-    # TEST BRANCH ONLY: same staff account as in the owner's screenshots? Yes/no only.
-    progress('same staff account as the owner: '+('yes' if re.search(r'[?&]staffid=61(?:&|$)',tab.url) else 'no'))
     progress('choosing the current clinic')
     pattern=re.compile(r'^\s*'+r'\s*'.join(map(re.escape,HOME_CLINIC.split()))+r'\s*$',re.I)
     deadline=time.monotonic()+seconds
@@ -381,73 +381,11 @@ def choose_clinic(context,tab,seconds=30):
             if not on_clinic_page(tab):
                 progress('clinic chosen; waiting for the dashboard')
                 settled_after_login(context,tab)
-                progress('dashboard greets the owner by name: '+('yes' if re.search(r'Welcome back,\s*Anderson Finance',tab.locator('body').inner_text(),re.I) else 'no'))  # TEST BRANCH ONLY
                 # Stay on the dashboard Vetbuddy opens, as a person would.
                 if urlsplit(tab.url).path!=urlsplit(HOME_URL).path:
                     tab.goto(HOME_URL,wait_until='domcontentloaded',timeout=90000)
                 return True
     raise StopRun('Vetbuddy did not accept the clinic choice.')
-
-
-def clinic_list_ready(context,frame,seconds=20):
-    # The form can appear before its clinic list is usable.
-    until=time.monotonic()+seconds
-    while time.monotonic()<until:
-        pump(context)
-        try:
-            names=frame.locator('select[name=selclinic]:not([disabled]) option').all_text_contents()
-            if [' '.join(x.split()) for x in names].count(HOME_CLINIC)==1:return True
-        except Exception:continue
-    return False
-
-
-def open_direct_report(context,seconds=20):
-    # In the cloud browser the menu can stay empty even with a clinic chosen.
-    # Open the page its report entry leads to, then the report form inside it:
-    # Vetbuddy accepts the form address only after the full page was requested.
-    wrapper='https://'+HOST+'/sales_by_planitem.phtml'
-    menu='https://'+HOST+'/business_menu.phtml'
-    for kind,url,referer in (('page',wrapper,menu),('form',REPORT_URL,wrapper)):
-        page=context.new_page()
-        try:page.goto(url,referer=referer,wait_until='domcontentloaded',timeout=90000)
-        except Exception:
-            page.close();progress(f'report {kind} did not load');continue
-        until=time.monotonic()+seconds
-        while time.monotonic()<until and login_frame(context) is None:
-            frame=find_report(context)
-            if frame is not None:
-                if clinic_list_ready(context,frame):
-                    progress(f'report {kind} opened by its own address')
-                    return frame
-                break
-        menu_facts(context,'direct '+kind)  # TEST BRANCH ONLY
-        progress(f'report {kind} not usable'+(', asked for sign-in' if login_frame(context) is not None else ''))
-        page.close()
-    return None
-
-
-def menu_facts(context,label):
-    # TEST BRANCH ONLY: wording of the almost empty report menu page (no patient
-    # data there), without digits, addresses or the login name; and clinic counts.
-    name=os.environ.get('VETBUDDY_USERNAME','')
-    def safe(text):
-        if name:text=re.sub(re.escape(name),'[login]',text,flags=re.I)
-        return re.sub(r'\s+',' ',re.sub(r"\S*[@/]\S*|[^A-Za-z .,:;?!'()&-]",' ',text)).strip()[:300]
-    for frame in trusted_frames(context):
-        path=urlsplit(frame.url).path
-        try:
-            if '/business_menu.p' in path:
-                text=frame.evaluate('document.body.innerText')
-                buttons=frame.locator('button,input[type=button],input[type=submit]').evaluate_all('els=>els.map(e=>(e.getClientRects().length?"shown ":"hidden ")+(e.innerText||e.value||e.getAttribute("aria-label")||e.className))')
-                parts=frame.evaluate('[...document.querySelectorAll("[id]")].map(e=>e.id).slice(0,30)')
-                if len(text)<600:progress(f'menu wording {label}: '+json.dumps([len(text),safe(text),[safe(x) for x in buttons[:6]],[safe(x) for x in parts]]))
-                else:progress(f'menu wording {label}: {len(text)} characters, not shown')
-            elif path.endswith('/sales_by_planitem.php'):
-                n=frame.locator('select[name=selclinic] option').count()
-                progress(f'form {label}: {n} clinic entries, from field {frame.locator("#from").count()}, sign-in {frame.locator("input[type=password]").count()}')
-            elif path=='/home_dashboard.html':
-                progress(f'home {label}: names Madurai '+str(bool(re.search('madurai',frame.evaluate('document.body.innerText'),re.I))))
-        except Exception:progress(f'{label}: a frame could not be read')
 
 
 def recover_login(context,tab):
@@ -499,19 +437,6 @@ def open_report(context, tab, manual=False):
     tab.on('pageerror',lambda _:stats.update(errors=stats['errors']+1))
     frame=find_report(context)
     if frame is not None:return frame
-    # TEST BRANCH ONLY: which requests the report menu makes. File names and codes only.
-    seen=[]
-    def name_of(url):
-        parts=urlsplit(url);name=parts.path.rsplit('/',1)[-1]
-        return ('' if parts.hostname==HOST else 'other-site ')+(name if re.fullmatch(r'[A-Za-z_.-]{1,40}',name) else 'unnamed')
-    tab.on('response',lambda r:seen.append(f'{r.status} {r.request.resource_type} {name_of(r.url)}') if r.request.resource_type in ('document','xhr','fetch') or r.status>=400 else None)
-    tab.on('requestfailed',lambda r:seen.append('failed '+name_of(r.url)))
-    tab.on('pageerror',lambda e:seen.append('error '+re.sub(r"https?://\S+|'[^']*'|\"[^\"]*\"|[^A-Za-z .$_()]",'',str(e))[:80]))
-    for frame in trusted_frames(context):
-        try:
-            links=frame.locator('a').evaluate_all("els=>els.filter(e=>/^\\s*(business (intelligence|menu)|settings)\\s*$/i.test(e.textContent)).map(e=>[e.textContent.trim(),e.getAttribute('href')||'',e.getAttribute('target')||'',!!e.getClientRects().length])")
-            progress('menu links: '+json.dumps([[t,name_of('https://'+HOST+'/'+h.split('?')[0]),bool('?' in h),g,v] for t,h,g,v in links][:8]))
-        except Exception:progress('menu links: unreadable')
     # Business Intelligence may already be visible, otherwise expand Settings.
     progress('opening Business Intelligence menu')
     if not click_menu_text(context,'Business Intelligence',seconds=2):
@@ -520,25 +445,15 @@ def open_report(context, tab, manual=False):
                           'Attach Vetbuddy_Menu_Check.json from the scheduled runtime.')
     progress('waiting for BI report link in current or new tab')
     label = 'Detailed Goods & Services usage by Patients'
-    found=False
-    for wait in (5,25,60):  # TEST BRANCH ONLY: note the menu wording as it loads.
-        found=click_menu_text(context,label,seconds=min(wait,MENU_WAIT))
-        if found:break
-        menu_facts(context,f'after {wait}s more')
-    progress('menu requests: '+'; '.join(seen[:40]))  # TEST BRANCH ONLY
-    if not found:
+    if not click_menu_text(context,label,seconds=MENU_WAIT):
         # Wait for the shell to finish mounting its authenticated modules.
         prior=len(trusted_frames(context))
         prior_matches=sum(f.get_by_text(menu_pattern(label)).count() for f in trusted_frames(context))
-        progress('menu entry missing; opening the report by its own address')
-        frame=open_direct_report(context)
-        if frame is not None:return frame
         progress('reopening authenticated Business Intelligence dashboard')
         tab.goto('https://'+HOST+'/business_menu.phtml',wait_until='domcontentloaded',timeout=90000)
         if login_frame(context) is not None:
             raise StopRun('The BI session is no longer signed in.')
         if not click_menu_text(context,label,seconds=16):
-            menu_facts(context,'full page')  # TEST BRANCH ONLY
             frames=trusted_frames(context)
             is_menu=any(urlsplit(f.url).path.endswith('/business_menu.php') for f in frames)
             count=sum(f.get_by_text(menu_pattern(label)).count() for f in frames)
@@ -789,7 +704,41 @@ def export_one(page, start, end, target):
             part.unlink()
 
 
+@contextmanager
+def cloud_screen():
+    # Vetbuddy's Business Intelligence page loads empty in headless Chrome and
+    # normally in a Chrome window. Cloud runners have no monitor, so give Chrome
+    # a virtual one unless the job already runs under xvfb-run.
+    if os.environ.get('SANCHU_CLOUD_DOWNLOAD_TEST')!='1' or os.environ.get('DISPLAY'):
+        yield
+        return
+    reader,writer=os.pipe()
+    screen=None
+    try:
+        try:
+            screen=subprocess.Popen(['Xvfb','-displayfd',str(writer),'-screen','0','1600x1000x24','-nolisten','tcp'],
+                pass_fds=(writer,),stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        except OSError:raise StopRun('Virtual screen is not available on this runner.') from None
+        finally:os.close(writer)
+        ready=select.select([reader],[],[],20)[0]
+        number=os.read(reader,16).decode().strip() if ready else ''
+        if not number:raise StopRun('Virtual screen did not start.')
+        os.environ['DISPLAY']=':'+number
+        yield
+    finally:
+        os.environ.pop('DISPLAY',None)
+        os.close(reader)
+        if screen is not None:
+            screen.terminate()
+            screen.wait(timeout=10)
+
+
 def run(args, ranges):
+    with cloud_screen():
+        download_ranges(args,ranges)
+
+
+def download_ranges(args, ranges):
     os.environ.pop('DEBUG',None)
     os.environ.pop('PWDEBUG',None)
     from playwright.sync_api import sync_playwright
@@ -807,11 +756,11 @@ def run(args, ranges):
             try:
                 if os.environ.get('SANCHU_CLOUD_DOWNLOAD_TEST') == '1':
                     from cloud_credentials import browser_options
-                    sizing = browser_options()
+                    sizing = {**browser_options(),'headless':False}  # See cloud_screen.
                 else:
-                    sizing = {'no_viewport': True}
+                    sizing = {'no_viewport': True,'headless':args.headless}
                 ctx = p.chromium.launch_persistent_context(str(PRIVATE/'chrome-profile'),
-                    channel='chrome',headless=args.headless,accept_downloads=True,**sizing)
+                    channel='chrome',accept_downloads=True,**sizing)
             except Exception:
                 raise StopRun('Could not open the saved browser. Close the setup Chrome window and retry.')
             try:

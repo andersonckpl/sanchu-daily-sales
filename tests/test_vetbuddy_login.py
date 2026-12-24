@@ -1,5 +1,6 @@
 """VetBuddy sign-in and clinic choice against a mocked site. No real network, login or message."""
 import os
+import shutil
 import unittest
 from contextlib import redirect_stdout
 from io import StringIO
@@ -23,13 +24,11 @@ def clinic_name(clinic):
 
 class MockSite:
     """clickable: 'card' or 'arrow'. picker False: sign-in goes straight home.
-    menu_delay: milliseconds before Business Intelligence lists its reports.
-    menu False: Business Intelligence stays empty even with a clinic."""
+    menu_delay: milliseconds before Business Intelligence lists its reports."""
 
-    def __init__(self, clickable='card', picker=True, clinics=tuple(CITIES), menu_delay=0, signed_in=False, menu=True):
+    def __init__(self, clickable='card', picker=True, clinics=tuple(CITIES), menu_delay=0, signed_in=False):
         self.clickable, self.picker, self.clinics, self.menu_delay = clickable, picker, clinics, menu_delay
         self.home, self.clinic = signed_in, None if picker else 'Madurai'
-        self.menu, self.wrapper = menu, False
         self.submissions = 0
 
     def cards(self):
@@ -59,14 +58,7 @@ class MockSite:
                 body = '<a href="/business_menu.phtml">Business Intelligence</a>' if self.home else LOGIN
         elif path == '/business_menu.phtml':
             body = (f'<script>setTimeout(()=>document.body.innerHTML=\'<a href="/report.php">{LABEL}</a>\','
-                    f'{self.menu_delay})</script>') if self.clinic and self.menu else ''
-        elif path == '/sales_by_planitem.phtml':
-            self.wrapper = True
-            body = ''
-        elif path == '/sanchu/sales_by_planitem.php':
-            options = ''.join(f'<option>{clinic_name(c)}</option>' for c in self.clinics) if self.clinic else ''
-            body = (f'<input id="from"><button name="cmdxls">Go</button><select name="selclinic">'
-                    f'<option>Search All Clinic</option>{options}</select>') if self.wrapper else LOGIN
+                    f'{self.menu_delay})</script>') if self.clinic else ''
         elif path == '/report.php':
             body = '<input id="from"><button name="cmdxls">Go</button>'
         else:
@@ -134,19 +126,30 @@ class VetBuddyLoginTests(unittest.TestCase):
     def test_waits_for_a_slow_business_intelligence_page(self):
         self.assert_report(self.open(MockSite(menu_delay=16500), menu_wait=vb.MENU_WAIT))
 
-    def test_empty_menu_falls_back_to_the_report_address(self):
-        site = MockSite(menu=False)
-        result = self.open(site, menu_wait=3)
-        self.assertNotIsInstance(result, Exception, result)
-        self.assertEqual(result.url, vb.REPORT_URL)
-        self.assertEqual((site.clinic, site.submissions), ('Madurai', 1))
-
     def test_stops_when_madurai_is_not_offered(self):
         site = MockSite(clinics=('Adyar', 'Coimbatore'))
         result = self.open(site)
         self.assertIsInstance(result, vb.StopRun)
         self.assertIn('found 0', str(result))
         self.assertIsNone(site.clinic)
+
+
+@unittest.skipUnless(shutil.which('Xvfb'), 'Xvfb is not installed.')
+class CloudScreenTests(unittest.TestCase):
+    def test_starts_a_screen_in_the_cloud_and_removes_it(self):
+        with patch.dict(os.environ, {'SANCHU_CLOUD_DOWNLOAD_TEST': '1'}):
+            os.environ.pop('DISPLAY', None)
+            with vb.cloud_screen():
+                self.assertRegex(os.environ['DISPLAY'], r'^:\d+$')
+            self.assertNotIn('DISPLAY', os.environ)
+
+    def test_keeps_an_existing_screen(self):
+        with patch.dict(os.environ, {'SANCHU_CLOUD_DOWNLOAD_TEST': '1', 'DISPLAY': ':77'}), \
+             patch.object(vb.subprocess, 'Popen') as start:
+            with vb.cloud_screen():
+                self.assertEqual(os.environ['DISPLAY'], ':77')
+            self.assertEqual(os.environ['DISPLAY'], ':77')
+            start.assert_not_called()
 
 
 if __name__ == '__main__':
