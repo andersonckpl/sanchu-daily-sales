@@ -365,24 +365,35 @@ def reports_signed_out(context):
     finally:page.close()
 
 
+def watch_menu(tab,notes):
+    # Why the Business Intelligence page is blank: script file names, status codes
+    # and error text without digits, addresses or quoted values. Never page text.
+    def file_name(url):
+        name=urlsplit(url).path.rsplit('/',1)[-1]
+        return name if re.fullmatch(r'[A-Za-z_.-]{1,40}\.(?:js|php|phtml|html)',name) else 'other'
+    tab.on('pageerror',lambda e:notes.append('error '+re.sub(r"https?://\S+|'[^']*'|\"[^\"]*\"|[^A-Za-z .$_()]",'',str(e))[:90]))
+    tab.on('requestfailed',lambda r:notes.append('failed '+file_name(r.url)))
+    tab.on('response',lambda r:notes.append(f'{r.status} '+file_name(r.url)) if r.status>=400 else None)
+
+
 def open_direct_report(context,tab,seconds=20):
-    # The Business Intelligence menu can load blank in the cloud browser while
-    # the report itself still opens. Vetbuddy sends the report address back to
-    # sign-in until that menu page has been loaded, so load it first, blank or not.
+    # The menu can load blank in the cloud browser. Try the full page the menu
+    # entry opens, then the report form inside it. The password is never resent.
     menu='https://'+HOST+'/business_menu.phtml'
-    for wait in (5,15):
-        try:
-            tab.goto(menu,wait_until='load',timeout=90000)
-            tab.wait_for_timeout(wait*1000)
-            tab.goto(REPORT_URL,referer=menu,wait_until='domcontentloaded',timeout=90000)
-        except Exception:continue
+    wrapper='https://'+HOST+'/sales_by_planitem.phtml'
+    for kind,url,referer in (('page',wrapper,menu),('form',REPORT_URL,wrapper)):
+        page=context.new_page()
+        try:page.goto(url,referer=referer,wait_until='domcontentloaded',timeout=90000)
+        except Exception:
+            page.close();progress(f'report {kind} did not load');continue
         until=time.monotonic()+seconds
         while time.monotonic()<until:
             frame=find_report(context)
-            if frame is not None:return frame
+            if frame is not None:
+                progress(f'report {kind} opened');return frame
             if login_frame(context) is not None:break
-        # Never submit the password again here; only repeat the menu step once.
-        progress('report address '+('asked for sign-in' if login_frame(context) is not None else 'opened without its filters'))
+        progress(f'report {kind} '+('asked for sign-in' if login_frame(context) is not None else 'showed no filters'))
+        page.close()
     return None
 
 
@@ -432,11 +443,6 @@ def open_report(context, tab, manual=False):
     tab.on('pageerror',lambda _:stats.update(errors=stats['errors']+1))
     frame=find_report(context)
     if frame is not None:return frame
-    progress('opening the report by its own address')
-    frame=open_direct_report(context,tab)
-    if frame is not None:return frame
-    progress('report address did not load; returning to Vetbuddy home')
-    tab.goto(HOME_URL,wait_until='domcontentloaded',timeout=90000)
     # Business Intelligence may already be visible, otherwise expand Settings.
     progress('opening Business Intelligence menu')
     if not click_menu_text(context,'Business Intelligence',seconds=2):
@@ -449,6 +455,11 @@ def open_report(context, tab, manual=False):
         # Wait for the shell to finish mounting its authenticated modules.
         prior=len(trusted_frames(context))
         prior_matches=sum(f.get_by_text(menu_pattern(label)).count() for f in trusted_frames(context))
+        progress('menu entry missing; opening the report by its own address')
+        frame=open_direct_report(context,tab)
+        if frame is not None:return frame
+        notes=[]
+        watch_menu(tab,notes)
         progress('reopening authenticated Business Intelligence dashboard')
         tab.goto('https://'+HOST+'/business_menu.phtml',wait_until='domcontentloaded',timeout=90000)
         if login_frame(context) is not None:
@@ -460,6 +471,7 @@ def open_report(context, tab, manual=False):
             body=tab.locator('body').inner_text(timeout=3000).lower()
             flags=[term for term in ('access denied','not authorized','invalid','expired','login','maintenance','forbidden','sign in','permission','loading','security','error','captcha','settings','business intelligence','password','blocked','server') if term in body]
             progress(f'frames {prior}/{len(frames)}, matches {prior_matches}/{count}, HTTP {stats["responses"][-7:]}, errors {stats["errors"]}, visible {len(body)}, markers {flags}')
+            progress('menu page notes: '+('; '.join(dict.fromkeys(notes[:12])) or 'none'))
             refused=reports_signed_out(context)
             progress(CURRENT_STEP+', report pages signed out: '+{True:'yes',False:'no',None:'unknown'}[refused])
             if refused:raise StopRun('Vetbuddy home opened but its report pages still ask for sign-in.')

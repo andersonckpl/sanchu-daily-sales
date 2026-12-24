@@ -18,8 +18,8 @@ class MockSite:
     """slow: the report session needs a second step that finishes after sign-in.
     reject: sign-in never creates a report session, but the home shell opens."""
 
-    def __init__(self, slow=False, reject=False, blank=False, direct=True):
-        self.slow, self.reject, self.blank, self.direct = slow, reject, blank, direct
+    def __init__(self, slow=False, reject=False, blank=False):
+        self.slow, self.reject, self.blank = slow, reject, blank
         self.home = self.reports = self.menu = False
         self.submissions = 0
 
@@ -42,7 +42,9 @@ class MockSite:
             body = f'<a href="/report.php">{LABEL}</a>' if self.reports else ''
             if self.blank:
                 body = '<script>missing();</script>'
-        elif path == '/sanchu/sales_by_planitem.php' and not (self.reports and self.menu and self.direct):
+        elif path == '/sales_by_planitem.phtml':
+            body = '<iframe src="/sanchu/sales_by_planitem.php"></iframe>'
+        elif path == '/sanchu/sales_by_planitem.php' and not (self.reports and self.menu):
             body = '' if self.reports and self.menu else LOGIN
         elif path in ('/report.php', '/sanchu/sales_by_planitem.php'):
             body = '<input id="from"><button name="cmdxls">Go</button>'
@@ -86,8 +88,7 @@ class VetBuddyLoginTests(unittest.TestCase):
             except vb.StopRun as exc:
                 return exc, log
 
-    def test_blank_menu_page_is_loaded_before_the_report_address(self):
-        # The mock, like the live site, refuses the address until the menu page loads.
+    def test_blank_menu_falls_back_to_the_report_page(self):
         result, _ = self.open(MockSite(blank=True))
         self.assertNotIsInstance(result, Exception)
         self.assertEqual(urlsplit(result.url).path, '/sanchu/sales_by_planitem.php')
@@ -98,10 +99,8 @@ class VetBuddyLoginTests(unittest.TestCase):
         self.assertNotIsInstance(result, Exception)
         self.assertEqual(site.submissions, 1)
 
-    def test_menu_is_still_used_when_the_direct_address_fails(self):
-        with patch.object(vb, 'open_direct_report', return_value=None):
-            result, _ = self.open(MockSite(direct=False))
-        self.assertNotIsInstance(result, Exception)
+    def test_working_menu_is_used_first(self):
+        result, _ = self.open(MockSite())
         self.assertEqual(urlsplit(result.url).path, '/report.php')
 
     def test_refused_report_session_is_named_and_password_sent_once(self):
