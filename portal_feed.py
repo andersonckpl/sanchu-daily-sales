@@ -28,7 +28,7 @@ def feed(data, last):
         "traffic", "missing_visits", "items", "doctors", "services", "categories", "vet_finance",
         "grooming", "vow_reviews", "unit_abv", "departments", "bands", "conversions", "groom_sales")}
     result["okr_events"] = scoped(data.get("okr_events", []))
-    for key in ("billing","wastage"):
+    for key in ("billing","doctor_products","wastage"):
         if key in data:result[key]=scoped(data[key])
     for unit in data["units"]:
         if sorted(row[0] for row in result["unit_abv"] if row[1] == unit) != expected:
@@ -80,7 +80,7 @@ def validate_public_aggregate(data,branch):
     # Only already-approved aggregate schemas. No reports, links, customer IDs,
     # phone numbers, message contents, names of clients, or raw workbooks.
     common={"window","coverage","units"}
-    finance={"version","traffic","missing_visits","items","doctors","services","categories","vet_finance","grooming","vow_reviews","unit_abv","departments","bands","conversions","groom_sales","okr_events","targets","doctor_sources","reports","finance","billing","wastage"}
+    finance={"version","traffic","missing_visits","items","doctors","services","categories","vet_finance","grooming","vow_reviews","unit_abv","departments","bands","conversions","groom_sales","okr_events","targets","doctor_sources","reports","finance","billing","doctor_products","wastage"}
     operations={"runo","runo_coverage","appointments","appointment_coverage","follow","follow_coverage"}
     if branch=="portal-stock-current":
         allowed=common|{"stock"}

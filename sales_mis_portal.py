@@ -168,7 +168,11 @@ def shared_bills(root, first, last):
     return result
 
 
-def billing_rows(rows,reference,roles,unit,first,last,finance):
+MEDICINE_GROUPS={"MEDICINE","INTERNAL MEDICINE"}
+
+
+def doctor_labels(rows,roles):
+    """Names that identify exactly one doctor on a 3111 bill."""
     from daily_review_retail import doctor_alias, doctor_id
     from collections import defaultdict
     names={doctor_alias(src):display for src,(display,role) in roles.items() if role=="Doctor"}
@@ -184,6 +188,55 @@ def billing_rows(rows,reference,roles,unit,first,last,finance):
                 if name and (alias:=doctor_alias(name)):staff[alias].add(code)
     for alias,found in staff.items():
         if len(found)==1:names.setdefault(alias,codes[next(iter(found))])
+    return names
+
+
+def bill_label(lines,ref,names):
+    gross=sum(decimal(r["revenue"]) for r in lines)
+    qty=sum(decimal(r["qty"]) for r in lines)
+    if not ref or abs(gross-sum(v for _,v,_ in ref))>Decimal(".01") or qty!=sum(q for _,_,q in ref):return "Unreconciled"
+    aliases={n for n,_,_ in ref}
+    if len(aliases)>1:return "Mixed doctors"
+    name=next(iter(aliases))
+    if name=="walkin":return "Walk-in"
+    return "Unassigned" if name in ("","0","doctor") else names.get(name,"Unmapped doctor")
+
+
+def doctor_product_rows(rows,reference,roles,unit,first,last,finance):
+    """Medicines billed per doctor label: quantity and value before GST and returns.
+
+    Uses the same bill check as billing_rows, so a product is credited to a doctor
+    only when 3111 and 3123 agree on the whole bill. Nothing else is guessed.
+    """
+    from collections import defaultdict
+    names=doctor_labels(rows,roles)
+    medicines={r[4] for r in finance.get("cost_lines",[]) if r[2]=="Product" and r[3] in MEDICINE_GROUPS}
+    # Coimbatore rows carry the item code only, so take the name from the same 3123 lines.
+    titles={r[2]:r[3] for r in finance.get("product_sales",[])}
+    buckets=defaultdict(list)
+    for row in rows:
+        if (row["source"]=="GoFrugal" and not row.get("vow_violation") and not row.get("manual_adjustment")
+                and first<=row["date"]<=last):
+            buckets[row["date"],row["bill"]].append(row)
+    totals=defaultdict(lambda:[Decimal(0),Decimal(0)])
+    for (day,bill),lines in buckets.items():
+        label=bill_label(lines,reference.get((day,bill),[]),names)
+        for row in lines:
+            if str(row["item"]) in medicines:
+                t=totals[str(day),label,str(row["item"]),titles.get(str(row["item"]),"")]
+                t[0]+=decimal(row["qty"]);t[1]+=decimal(row["revenue"])
+    # Hold the whole list if any medicine sold that day is missing from it.
+    sold=defaultdict(Decimal)
+    for day,u,code,_,_,value in finance.get("product_sales",[]):
+        if u==unit and code in medicines and str(first)<=day<=str(last):sold[day]+=decimal(value)
+    for (day,*_),(_,value) in totals.items():sold[day]-=value
+    if any(abs(v)>Decimal(".01") for v in sold.values()):return []
+    return [[d,unit,label,code,name,str(q),str(v)] for (d,label,code,name),(q,v) in sorted(totals.items())]
+
+
+def billing_rows(rows,reference,roles,unit,first,last,finance):
+    from collections import defaultdict
+    names=doctor_labels(rows,roles)
     buckets=defaultdict(list)
     totals=defaultdict(lambda:[0,Decimal(0)])
     for row in rows:
@@ -193,15 +246,7 @@ def billing_rows(rows,reference,roles,unit,first,last,finance):
         else:buckets[row["date"],row["bill"]].append(row)
     for (day,bill),lines in buckets.items():
         gross=sum(decimal(r["revenue"]) for r in lines)
-        qty=sum(decimal(r["qty"]) for r in lines)
-        ref=reference.get((day,bill),[])
-        label="Unreconciled"
-        if ref and abs(gross-sum(v for _,v,_ in ref))<=Decimal(".01") and qty==sum(q for _,_,q in ref):
-            aliases={n for n,_,_ in ref}
-            if len(aliases)>1: label="Mixed doctors"
-            else:
-                name=next(iter(aliases))
-                label="Walk-in" if name=="walkin" else ("Unassigned" if name in ("","0","doctor") else names.get(name,"Unmapped doctor"))
+        label=bill_label(lines,reference.get((day,bill),[]),names)
         t=totals[str(day),label];t[0]+=1;t[1]+=gross
     for stamp,u,gross,ret in finance["daily"]:
         if u!=unit or not str(first)<=stamp<=str(last):continue
@@ -281,7 +326,7 @@ def verified_snapshot(root, first, last, *, include_costs=False, include_billing
     coimbatore_rows, coimbatore_audit = coimbatore_sources(source_exports, files["GoFrugal_3123_Sales.csv"], masters)
     data["doctors"] = []
     data["unit_abv"] = []
-    data.update(departments=[], bands=[], conversions=[], groom_sales=[], targets={},billing=[],wastage=finance.get("wastage",[]))
+    data.update(departments=[], bands=[], conversions=[], groom_sales=[], targets={},billing=[],doctor_products=[],wastage=finance.get("wastage",[]))
     start = first
     while start <= last:
         next_month = (start.replace(day=28) + 4 * DAY).replace(day=1)
@@ -303,6 +348,8 @@ def verified_snapshot(root, first, last, *, include_costs=False, include_billing
         if include_billing:
             data["billing"].extend(billing_rows(review_rows,mdu,roles,"Madurai",start,end,finance))
             data["billing"].extend(billing_rows(rows,cbe,roles,"Coimbatore",start,end,finance))
+            data["doctor_products"].extend(doctor_product_rows(review_rows,mdu,roles,"Madurai",start,end,finance))
+            data["doctor_products"].extend(doctor_product_rows(rows,cbe,roles,"Coimbatore",start,end,finance))
         start = end + DAY
     data["doctor_sources"] = {unit: "VetBuddy and attributed GoFrugal (3123 and 3111)" for unit in UNITS}
     finance["includes_costs"] = include_costs
@@ -362,7 +409,7 @@ def combine_snapshots(parts):
                     "departments", "bands", "conversions", "groom_sales"):
             result[key].extend(part[key])
         result.setdefault("okr_events", []).extend(part.get("okr_events", []))
-        for key in ("billing","wastage"):result.setdefault(key,[]).extend(part.get(key,[]))
+        for key in ("billing","doctor_products","wastage"):result.setdefault(key,[]).extend(part.get(key,[]))
         result["targets"].update(part["targets"])
         if "cost_lines" in finance or "cost_lines" in prior:
             if "cost_lines" not in finance or "cost_lines" not in prior:

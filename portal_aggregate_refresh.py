@@ -63,6 +63,10 @@ def build_finance(lo,hi):
             data['reports']=[]
             result=pf.feed(data,hi)
     print("Finance validated",lo,hi,flush=True)
+    # Counts only, so a held medicine list is visible in the log.
+    for unit in UNITS:
+        rows=[r for r in result.get("doctor_products",[]) if r[1]==unit]
+        print("Medicines by doctor",unit,"rows",len(rows),"value",sum((Decimal(r[6]) for r in rows),Decimal(0)),flush=True)
     return result
 
 def history_branch(month):
@@ -229,6 +233,9 @@ def operations(last):
                     if sheet.nrows>=65536 or not found or int(found[1])!=sheet.nrows-7:
                         raise ValueError("Appointment export truncated")
                     c={n:i for i,n in enumerate(sheet.row_values(6))}
+                    if TEST and requested==appt_days[-1]:
+                        # Column titles only, to see whether a provider is available.
+                        print("Appointment columns",[str(n)[:40] for n in c],flush=True)
                     for i in range(7,sheet.nrows):
                         row=sheet.row_values(i);m=CLINICS.fullmatch(row[c['Clinic']].strip())
                         if not m:continue
