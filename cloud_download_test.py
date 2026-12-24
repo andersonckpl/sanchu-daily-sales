@@ -44,7 +44,8 @@ def run(service):
     module = None
     code = 1
     try:
-        if not START <= today <= END:
+        # TEST BRANCH ONLY: owner approved one VetBuddy download on 24 Dec 2026.
+        if str(today) != '2026-12-24' or service != 'vetbuddy':
             raise RuntimeError('Outside authorized window.')
         # Check availability before opening a browser. Never print secret values.
         secret = credentials(service.upper())
@@ -65,7 +66,7 @@ def run(service):
                         module.run(args, [(day, day)])
                         path = module.OUT / ('Vetbuddy_Madurai_' + str(day) + '_to_' + str(day) + '.xls')
                         details = module.validate_xls(path, day, day)
-                        result['transaction_lines'] = details['transaction_lines']
+                        assert details['transaction_lines'] > 0
                     else:
                         module.run(args, day, day)
                         manifest = module.OUT / ('GoFrugal_3123_' + str(day) + '_to_' + str(day) + '.json')

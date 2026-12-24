@@ -60,18 +60,3 @@ jobs:
           VETBUDDY_USERNAME: ${{ secrets.VETBUDDY_USERNAME }}
           VETBUDDY_PASSWORD: ${{ secrets.VETBUDDY_PASSWORD }}
         run: python cloud_download_test.py vetbuddy
-      - name: GoFrugal fresh login and validated CSV
-        if: always() && steps.browser.outcome == 'success'
-        env:
-          SANCHU_CLOUD_DOWNLOAD_TEST: '1'
-          GOFRUGAL_USERNAME: ${{ secrets.GOFRUGAL_USERNAME }}
-          GOFRUGAL_PASSWORD: ${{ secrets.GOFRUGAL_PASSWORD }}
-        run: python cloud_download_test.py gofrugal
-      - name: Save small validation summaries for one day
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: cloud-download-results
-          path: cloud-check/*-download.json
-          retention-days: 1
-          if-no-files-found: ignore
