@@ -132,7 +132,7 @@ def load(hospital_path, retail_rows, start, end, *, review_audit=None):
     return split(hospital_groups(hospital_path), retail_groups(retail_rows), start, end, review_audit=review_audit)
 
 
-def download(root, start, end, *, retail_returns=None, review_audit=None):
+def download(root, start, end, *, retail_returns=None, review_audit=None, item_master=None):
     import gofrugal_download as gf
     import vetbuddy_download as vb
 
@@ -158,6 +158,8 @@ def download(root, start, end, *, retail_returns=None, review_audit=None):
 
     args = SimpleNamespace(headless=True, login=False, refresh=True, test_relogin=False,
                            diagnose=False, include_returns=retail_returns is not None)
+    if item_master is not None:
+        args.known_items = set(rules.read_master(item_master))
     for module in (vb, gf):
         print(f"Downloading Coimbatore inputs from {module.__name__}.", flush=True)
         try:
@@ -172,6 +174,11 @@ def download(root, start, end, *, retail_returns=None, review_audit=None):
                     gf.run(args, start, end)
         except Exception as error:
             raise RuntimeError(f"{module.__name__} export failed ({type(error).__name__}).") from None
+    if item_master is not None:
+        import gofrugal_item_master
+
+        for line in gofrugal_item_master.adopt(gf.OUT, item_master):
+            print("Coimbatore " + line + ".", flush=True)
     vb_path = next(vb.OUT.glob("*.xls"))
     meta = json.loads((gf.OUT / f"GoFrugal_3123_{start}_to_{end}.json").read_text())
     filename = meta["file_name"]
@@ -263,16 +270,19 @@ def prepare(folder, delivery_day, *, review=False, review_only=False, sales_only
             source = root / start.isoformat()
             if review:
                 try:
-                    rows, vow, sources = download(source, start, end, retail_returns=returns, review_audit=audit)
+                    rows, vow, sources = download(source, start, end, retail_returns=returns, review_audit=audit,
+                                                   item_master=masters / "item_master.csv")
                 except RuntimeError as error:
                     if str(error) not in ("vetbuddy_download export failed (Error).",
                                           "vetbuddy_download export failed (TimeoutError).",
                                           "gofrugal_download export failed (TimeoutError)."):
                         raise
                     print("Retrying the trading period in a fresh browser session.", flush=True)
-                    rows, vow, sources = download(source / "retry", start, end, retail_returns=returns, review_audit=audit)
+                    rows, vow, sources = download(source / "retry", start, end, retail_returns=returns, review_audit=audit,
+                                                   item_master=masters / "item_master.csv")
             else:
-                rows, vow, sources = download(source, start, end, retail_returns=returns)
+                rows, vow, sources = download(source, start, end, retail_returns=returns,
+                                                   item_master=masters / "item_master.csv")
             regular.extend(rows)
             excluded.extend(vow)
             provenance.extend(sources)

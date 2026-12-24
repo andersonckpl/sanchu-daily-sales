@@ -16,6 +16,7 @@ from zipfile import ZIP_STORED, ZipFile
 from zoneinfo import ZoneInfo
 
 import daily_sales_rules as rules
+import gofrugal_item_master
 from openpyxl import load_workbook
 import service_self_check
 
@@ -50,12 +51,13 @@ def vetbuddy_ranges(start, end):
         start = cutoff + DAY
 
 
-def download_month(root, start, end):
+def download_month(root, start, end, item_master):
     import gofrugal_download as gf
     import vetbuddy_download as vb
 
     args = SimpleNamespace(headless=True, login=False, refresh=True,
-                           test_relogin=False, diagnose=False)
+                           test_relogin=False, diagnose=False,
+                           known_items=set(rules.read_master(item_master)))
     for module, name in ((vb, "vetbuddy"), (gf, "gofrugal")):
         module.ROOT = root
         module.PRIVATE = root / f"{name}-profile"
@@ -68,6 +70,8 @@ def download_month(root, start, end):
     with open(os.devnull, "w") as silent, redirect_stdout(silent), redirect_stderr(silent):
         vb.run(args, ranges)
         gf.run(args, start, end)
+    for line in gofrugal_item_master.adopt(gf.OUT, item_master):
+        print("Madurai " + line + ".", flush=True)
 
     manifest = gf.OUT / f"GoFrugal_3123_{start}_to_{end}.json"
     info = json.loads(manifest.read_text(encoding="utf-8"))
@@ -204,7 +208,7 @@ def main():
             ranges.append((mtd[2], mtd[3]))
         months = {}
         for start, end in ranges:
-            hospital, retail = download_month(root, start, end)
+            hospital, retail = download_month(root, start, end, masters / "item_master.csv")
             months[start] = parse_month(hospital, retail, masters, start, end)
 
         build_workbook(root / LAST_MONTH, closed, months, masters, reference, "last_month")

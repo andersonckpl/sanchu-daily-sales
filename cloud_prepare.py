@@ -109,6 +109,8 @@ def main():
             from playwright.sync_api import TimeoutError as BrowserTimeout
             args = SimpleNamespace(headless=True, login=False, refresh=True,
                                    test_relogin=False, diagnose=False, include_returns=True)
+            from daily_sales_rules import read_master
+            args.known_items = set(read_master(root / 'Masters/item_master.csv'))
             for module, name in ((vb, 'Vetbuddy'), (gf, 'GoFrugal')):
                 module.ROOT = root
                 module.PRIVATE = root / (name.lower() + '-private')
@@ -145,6 +147,9 @@ def main():
                     raise ValueError('Unexpected CSV filename.')
                 gf_files = [gf.OUT / filename]
                 stage = 'building_scorecard_with_existing_business_rules'
+                import gofrugal_item_master
+                for line in gofrugal_item_master.adopt(gf.OUT, root / 'Masters/item_master.csv'):
+                    print('STEP: ' + line, flush=True)
                 import daily_sales_dashboard as dashboard
                 dashboard.ROOT = root
                 dashboard.MASTERS = root / 'Masters'
