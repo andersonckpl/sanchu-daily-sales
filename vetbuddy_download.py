@@ -16,9 +16,10 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parent
 HOME_URL = 'https://sanchu.thevetbuddy.com/home_dashboard.html'
 HOST = 'sanchu.thevetbuddy.com'
-REPORT_URL = 'https://'+HOST+'/sanchu/sales_by_planitem.php'
 CLINIC = 'Sanchu Animal Hospital - Madurai (Division of CKR Retail Pvt Ltd)'
-CLINIC_MADURAI = CLINIC  # CLINIC is swapped during Coimbatore exports.
+HOME_CLINIC = CLINIC  # Clinic opened after sign-in. CLINIC is swapped for Coimbatore exports.
+CLINIC_PAGE = '/user_clinic_selection.html'
+MENU_WAIT = 90  # Business Intelligence can take a long time to list its reports.
 PRIVATE = ROOT / '.vetbuddy-private'
 OUT = ROOT / 'Downloads' / 'Vetbuddy'
 CURRENT_STEP = 'starting'
@@ -329,9 +330,8 @@ def automatic_login(frame):
 
 
 def settled_after_login(context,tab,quiet=3,limit=30):
-    # The sign-in form disappears before Vetbuddy finishes its own redirects and
-    # session requests. Leaving early can cancel them, so wait until the page
-    # stays on the same address, loaded, without a sign-in form.
+    # The sign-in form disappears before Vetbuddy finishes its own redirects.
+    # Leaving early skips its clinic page, so wait until the address stays put.
     deadline=time.monotonic()+limit
     since,last=time.monotonic(),None
     while time.monotonic()<deadline:
@@ -344,53 +344,42 @@ def settled_after_login(context,tab,quiet=3,limit=30):
     return False
 
 
-def signed_out(context,seconds=5):
-    # The home shell can load first and show the sign-in form a moment later.
-    until=time.monotonic()+seconds
-    while time.monotonic()<until:
+def on_clinic_page(tab):
+    url=urlsplit(tab.url)
+    return url.scheme=='https' and url.hostname==HOST and url.path==CLINIC_PAGE
+
+
+def choose_clinic(context,tab,seconds=30):
+    # After sign-in Vetbuddy asks for the current clinic. Without one the session
+    # has no clinics and an empty Business Intelligence menu. Any clinic opens
+    # the reports; each export still sets and verifies its own clinic filter.
+    if not on_clinic_page(tab):return False
+    progress('choosing the current clinic')
+    pattern=re.compile(r'^\s*'+r'\s*'.join(map(re.escape,HOME_CLINIC.split()))+r'\s*$',re.I)
+    deadline=time.monotonic()+seconds
+    names=[]
+    while time.monotonic()<deadline and not names:
         pump(context)
-        if login_frame(context) is not None:return True
-    return False
-
-
-def reports_signed_out(context):
-    # Read-only check with a report page whose address is already used by
-    # portal_credit_refresh. Returns a yes/no answer; page text is never logged.
-    page=context.new_page()
-    try:
-        page.goto('https://'+HOST+'/sanchu/datewise_invoice_outstanding.php',
-                  referer='https://'+HOST+'/business_menu.phtml',wait_until='domcontentloaded',timeout=30000)
-        if page.locator('input[name=datefrom]').count():return False
-        return True if page.locator('input[type=password]').count() else None
-    except Exception:return None
-    finally:page.close()
-
-
-def watch_menu(tab,notes):
-    # Why the Business Intelligence page is blank: script file names, status codes
-    # and error text without digits, addresses or quoted values. Never page text.
-    def file_name(url):
-        name=urlsplit(url).path.rsplit('/',1)[-1]
-        return name if re.fullmatch(r'[A-Za-z_.-]{1,40}\.(?:js|php|phtml|html)',name) else 'other'
-    tab.on('pageerror',lambda e:notes.append('error '+re.sub(r"https?://\S+|'[^']*'|\"[^\"]*\"|[^A-Za-z .$_()]",'',str(e))[:90]))
-    tab.on('requestfailed',lambda r:notes.append('failed '+file_name(r.url)))
-    tab.on('response',lambda r:notes.append(f'{r.status} '+file_name(r.url)) if r.status>=400 else None)
-
-
-def clinic_list_ready(context,frame,seconds=20):
-    # The form can appear before its clinic list is usable. Log counts only.
-    count,found,off=0,False,False
-    until=time.monotonic()+seconds
-    while time.monotonic()<until:
-        pump(context)
-        try:
-            count,found,off=frame.locator('select[name=selclinic]').evaluate(
-                "(el,label)=>{const o=[...el.options].filter(x=>x.textContent.replace(/\\s+/g,' ').trim()===label);"
-                "return [el.options.length,o.length===1,el.disabled||(o.length===1&&o[0].disabled)]}",CLINIC_MADURAI,timeout=2000)
-        except Exception:continue
-        if found and not off:return True
-    progress(f'clinic list not usable: {count} entries, Madurai {"present" if found else "missing"}{", disabled" if off else ""}')
-    return False
+        names=[x for x in tab.get_by_text(pattern).all() if x.is_visible()]
+    if len(names)!=1:raise StopRun(f'Expected one Madurai clinic on the Vetbuddy clinic page, found {len(names)}.')
+    # The whole card may be clickable, or only its arrow. The arrow is used only
+    # when it belongs to a card that names this one clinic.
+    arrow=names[0].locator("xpath=ancestor::*[.//button or .//a or .//*[@onclick] or .//*[@role='button']][1]")
+    def click_arrow():
+        if arrow.count()!=1 or len(re.findall(r'Animal\s+Hospital\s*-',arrow.inner_text(),re.I))!=1:return
+        control=arrow.locator('button,a,[onclick],[role=button]')
+        if control.count()==1:control.click(timeout=10000)
+    for click in (lambda:names[0].click(timeout=10000),click_arrow):
+        try:click()
+        except Exception:pass  # The page can leave while the click is finishing.
+        until=time.monotonic()+seconds/2
+        while time.monotonic()<until:
+            pump(context)
+            if not on_clinic_page(tab):
+                progress('clinic chosen; waiting for the dashboard')
+                settled_after_login(context,tab)
+                return True
+    raise StopRun('Vetbuddy did not accept the clinic choice.')
 
 
 def session_facts(context,label):
@@ -411,35 +400,6 @@ def session_facts(context,label):
         except Exception:continue
 
 
-def open_direct_report(context,tab,seconds=20):
-    # The menu can load blank in the cloud browser. Try the full page the menu
-    # entry opens, then the report form inside it. The password is never resent.
-    menu='https://'+HOST+'/business_menu.phtml'
-    wrapper='https://'+HOST+'/sales_by_planitem.phtml'
-    # Loading the full page first is what lets Vetbuddy accept the form address,
-    # even when that page itself stays blank. Repeat the form once if needed.
-    for kind,url,referer in (('page',wrapper,menu),('form',REPORT_URL,wrapper),('form again',REPORT_URL,wrapper)):
-        page=context.new_page()
-        notes=[]
-        if kind=='page':watch_menu(page,notes)
-        try:page.goto(url,referer=referer,wait_until='domcontentloaded',timeout=90000)
-        except Exception:
-            page.close();progress(f'report {kind} did not load');continue
-        until=time.monotonic()+seconds
-        while time.monotonic()<until:
-            frame=find_report(context)
-            if frame is not None:
-                progress(f'report {kind} opened; checking its clinic list')
-                if clinic_list_ready(context,frame):return frame
-                break
-            if login_frame(context) is not None:break
-        else:progress(f'report {kind} showed no filters')
-        if login_frame(context) is not None:progress(f'report {kind} asked for sign-in')
-        if notes:progress(f'report {kind} notes: '+'; '.join(dict.fromkeys(notes[:12])))
-        page.close()
-    return None
-
-
 def recover_login(context,tab):
     deadline=time.monotonic()+25
     while time.monotonic()<deadline:
@@ -453,10 +413,17 @@ def recover_login(context,tab):
                 if login_frame(context) is None:break
             else:raise StopRun('Vetbuddy stayed on Sign in after one attempt. Check credentials or any extra verification on the site.')
             progress('login submitted; waiting for Vetbuddy to finish signing in')
-            if not settled_after_login(context,tab):progress('sign-in page did not settle; continuing to home')
+            settled_after_login(context,tab)
+            session_facts(context,'after sign-in')  # TEST BRANCH ONLY
+            choose_clinic(context,tab)
+            session_facts(context,'after clinic')  # TEST BRANCH ONLY
             progress('login submitted; opening Vetbuddy home')
             tab.goto(HOME_URL,wait_until='domcontentloaded',timeout=90000)
-            if signed_out(context):raise StopRun('Vetbuddy returned to login. Check saved credentials; no retry attempted.')
+            if choose_clinic(context,tab):tab.goto(HOME_URL,wait_until='domcontentloaded',timeout=90000)
+            if login_frame(context) is not None:raise StopRun('Vetbuddy returned to login. Check saved credentials; no retry attempted.')
+            return
+        if choose_clinic(context,tab):  # A saved login can also stop at the clinic page.
+            tab.goto(HOME_URL,wait_until='domcontentloaded',timeout=90000)
             return
         for page in trusted_frames(context):
             if page.get_by_text('Settings',exact=True).first.is_visible() or page.get_by_text('Business Intelligence',exact=True).first.is_visible():return
@@ -486,14 +453,6 @@ def open_report(context, tab, manual=False):
     tab.on('pageerror',lambda _:stats.update(errors=stats['errors']+1))
     frame=find_report(context)
     if frame is not None:return frame
-    # TEST BRANCH ONLY: let home finish, note its errors, then continue as before.
-    home=[]
-    watch_menu(tab,home)
-    tab.reload(wait_until='domcontentloaded',timeout=90000)
-    try:tab.wait_for_load_state('networkidle',timeout=30000)
-    except Exception:progress('home stayed busy')
-    progress('home notes: '+('; '.join(dict.fromkeys(home[:15])) or 'none'))
-    session_facts(context,'home')
     # Business Intelligence may already be visible, otherwise expand Settings.
     progress('opening Business Intelligence menu')
     if not click_menu_text(context,'Business Intelligence',seconds=2):
@@ -502,16 +461,10 @@ def open_report(context, tab, manual=False):
                           'Attach Vetbuddy_Menu_Check.json from the scheduled runtime.')
     progress('waiting for BI report link in current or new tab')
     label = 'Detailed Goods & Services usage by Patients'
-    if not click_menu_text(context,label,seconds=15):
+    if not click_menu_text(context,label,seconds=MENU_WAIT):
         # Wait for the shell to finish mounting its authenticated modules.
         prior=len(trusted_frames(context))
         prior_matches=sum(f.get_by_text(menu_pattern(label)).count() for f in trusted_frames(context))
-        session_facts(context,'menu')
-        progress('menu entry missing; opening the report by its own address')
-        frame=open_direct_report(context,tab)
-        if frame is not None:return frame
-        notes=[]
-        watch_menu(tab,notes)
         progress('reopening authenticated Business Intelligence dashboard')
         tab.goto('https://'+HOST+'/business_menu.phtml',wait_until='domcontentloaded',timeout=90000)
         if login_frame(context) is not None:
@@ -523,10 +476,6 @@ def open_report(context, tab, manual=False):
             body=tab.locator('body').inner_text(timeout=3000).lower()
             flags=[term for term in ('access denied','not authorized','invalid','expired','login','maintenance','forbidden','sign in','permission','loading','security','error','captcha','settings','business intelligence','password','blocked','server') if term in body]
             progress(f'frames {prior}/{len(frames)}, matches {prior_matches}/{count}, HTTP {stats["responses"][-7:]}, errors {stats["errors"]}, visible {len(body)}, markers {flags}')
-            progress('menu page notes: '+('; '.join(dict.fromkeys(notes[:12])) or 'none'))
-            refused=reports_signed_out(context)
-            progress(CURRENT_STEP+', report pages signed out: '+{True:'yes',False:'no',None:'unknown'}[refused])
-            if refused:raise StopRun('Vetbuddy home opened but its report pages still ask for sign-in.')
             raise StopRun('BI report unavailable.')
     progress('report link clicked; waiting for report filters')
     deadline = time.monotonic()+60
