@@ -81,7 +81,7 @@ def validate_public_aggregate(data,branch):
     # phone numbers, message contents, names of clients, or raw workbooks.
     common={"window","coverage","units"}
     finance={"version","traffic","missing_visits","items","doctors","services","categories","vet_finance","grooming","vow_reviews","unit_abv","departments","bands","conversions","groom_sales","okr_events","targets","doctor_sources","reports","finance","billing","doctor_products","wastage"}
-    operations={"runo","runo_coverage","appointments","appointment_coverage","follow","follow_coverage"}
+    operations={"runo","runo_coverage","appointments","appointment_coverage","follow","follow_coverage","appointment_lines","appointment_lines_coverage"}
     if branch=="portal-stock-current":
         allowed=common|{"stock"}
     elif branch=="portal-ops-mtd-data":

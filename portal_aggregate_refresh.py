@@ -10,6 +10,7 @@ from urllib.error import HTTPError
 from concurrent.futures import ThreadPoolExecutor
 import portal_feed as pf
 from portal_feed import IST
+from appointment_providers import UNCLEAR,groomer_names,provider_kind,provider_lines,shape
 
 UNITS=("Madurai","Coimbatore")
 DAY=timedelta(days=1)
@@ -145,19 +146,73 @@ def validate_operations_complete(data,month):
         if not expected.issubset(observed):
             raise ValueError("Incomplete combined operations coverage; previous snapshot retained")
 
+PROVIDERS_FROM=date(2026,11,1)
+BACKFILL_DAYS=8
+
+def appointment_rows(folder,requested,seen):
+    """One day of the All Clinics export, by unit and day. None when VetBuddy did not deliver it."""
+    import subprocess
+    import xlrd
+    from vetbuddy_appointments_export import validate,CLINICS
+    day=date.fromisoformat(requested)
+    file=Path(folder)/f'{day}.xls'
+    result=subprocess.run([sys.executable,'vetbuddy_appointments_export.py',str(file),'--date',str(day),'--daily-only'],capture_output=True,text=True,timeout=240)
+    if result.returncode:
+        for line in result.stdout.splitlines():
+            if line.startswith('Appointment export failed ('):
+                print(line[:220],flush=True)
+        return None
+    validate(file,day,day,allow_extra_days=True)
+    groups=defaultdict(list)
+    wb=xlrd.open_workbook(file,on_demand=True)
+    try:
+        sheet=wb.sheet_by_name('Sheet1')
+        found=re.search(r'\((\d+)\)',sheet.cell_value(5,0))
+        if sheet.nrows>=65536 or not found or int(found[1])!=sheet.nrows-7:
+            raise ValueError("Appointment export truncated")
+        c={n:i for i,n in enumerate(sheet.row_values(6))}
+        for i in range(7,sheet.nrows):
+            row=sheet.row_values(i);m=CLINICS.fullmatch(row[c['Clinic']].strip())
+            if not m:continue
+            stamp=datetime.strptime(row[c['Appointment Time']][:11],'%b %d %Y').date().isoformat()
+            if stamp!=requested:continue
+            aid=str(row[c['Appointment ID']])
+            if aid in seen:raise ValueError("Duplicate appointment")
+            seen.add(aid);groups[m[1].title(),stamp].append((row,c))
+    finally:wb.release_resources()
+    return groups
+
+def fill_providers(data,last,groomers):
+    """Add the clinical or grooming split to a few earlier days per run. Returns the days added."""
+    first=max(PROVIDERS_FROM,(last.replace(day=1)-DAY).replace(day=1))
+    covered={tuple(r) for r in data['appointment_lines_coverage']}
+    waiting=[d for d in reversed(dates(first,last)) if any((d,u) not in covered for u in UNITS)]
+    added=0
+    try:
+        with TemporaryDirectory(prefix='portal-providers-') as folder:
+            for requested in waiting[:BACKFILL_DAYS]:
+                rows=appointment_rows(folder,requested,set())
+                if rows is None:break
+                for u in UNITS:
+                    if (requested,u) in covered:continue
+                    data['appointment_lines']+=provider_lines(requested,u,rows[u,requested],groomers)
+                    data['appointment_lines_coverage'].append([requested,u])
+                added+=1
+    except Exception as exc:
+        print("Provider split held",type(exc).__name__,flush=True)
+    print("Provider split added for days",added,"of",len(waiting),"waiting",flush=True)
+    return added
+
 def operations(last):
     from runo_daily.api_check import get,users_map,canonical
     from runo_daily.reference_check import fetch_rows
     from runo_daily.cloud_build import phone_calls
     from appointment_noshow_match import summarize
-    from vetbuddy_appointments_export import validate,CLINICS
-    import xlrd
-    import subprocess
     first=last.replace(day=1)
     prior=read('portal-ops-mtd-data')
     seed=read('portal-fy-supplement-20261222')
-    base=dict(window=[str(first),str(last)],coverage=dates(first,last),units=list(UNITS),runo=[],runo_coverage=[],appointments=[],appointment_coverage=[],follow=[],follow_coverage=[])
-    fields=[('runo','runo_coverage'),('appointments','appointment_coverage'),('follow','follow_coverage')]
+    base=dict(window=[str(first),str(last)],coverage=dates(first,last),units=list(UNITS),runo=[],runo_coverage=[],appointments=[],appointment_coverage=[],follow=[],follow_coverage=[],appointment_lines=[],appointment_lines_coverage=[])
+    fields=[('runo','runo_coverage'),('appointments','appointment_coverage'),('appointment_lines','appointment_lines_coverage'),('follow','follow_coverage')]
     def absorb(target,source):
         if not source:return
         for field,coverage in fields:
@@ -177,8 +232,11 @@ def operations(last):
     # Obtain fresh calls again for dates whose appointment follow-up may need reconciliation.
     call_days=sorted(set(call_days+appt_days))
     if not call_days and not appt_days:
-        print("Operations already current");return
-    data=dict(window=[str(first),str(last)],coverage=month,units=list(UNITS),runo=[],runo_coverage=[],appointments=[],appointment_coverage=[],follow=[],follow_coverage=[])
+        print("Operations already current")
+        if fill_providers(base,last,groomer_names(read(pf.BRANCH))):finish(base,'portal-ops-mtd-data',last)
+        return
+    groomers=groomer_names(read(pf.BRANCH))
+    data=dict(window=[str(first),str(last)],coverage=month,units=list(UNITS),runo=[],runo_coverage=[],appointments=[],appointment_coverage=[],follow=[],follow_coverage=[],appointment_lines=[],appointment_lines_coverage=[])
     out=defaultdict(list)
     keys={canonical(f'Sanchu {u}{suffix}'):(u,f'Sanchu {u}{suffix}') for u in UNITS for suffix in ('',' Petstore')}
     api_key=os.environ.get('RUNO_API_KEY','').strip()
@@ -217,34 +275,9 @@ def operations(last):
         with TemporaryDirectory(prefix='portal-appointments-') as folder:
             groups=defaultdict(list);seen=set()
             for requested in appt_days:
-                lo=hi=date.fromisoformat(requested)
-                file=Path(folder)/f'{lo}.xls'
-                result=subprocess.run([sys.executable,'vetbuddy_appointments_export.py',str(file),'--date',str(lo),'--daily-only'],capture_output=True,text=True,timeout=240)
-                if result.returncode:
-                    for line in result.stdout.splitlines():
-                        if line.startswith('Appointment export failed ('):
-                            print(line[:220],flush=True)
-                    continue
-                validate(file,lo,hi,allow_extra_days=True)
-                wb=xlrd.open_workbook(file,on_demand=True)
-                try:
-                    sheet=wb.sheet_by_name('Sheet1')
-                    found=re.search(r'\((\d+)\)',sheet.cell_value(5,0))
-                    if sheet.nrows>=65536 or not found or int(found[1])!=sheet.nrows-7:
-                        raise ValueError("Appointment export truncated")
-                    c={n:i for i,n in enumerate(sheet.row_values(6))}
-                    if TEST and requested==appt_days[-1]:
-                        # Column titles only, to see whether a provider is available.
-                        print("Appointment columns",[str(n)[:40] for n in c],flush=True)
-                    for i in range(7,sheet.nrows):
-                        row=sheet.row_values(i);m=CLINICS.fullmatch(row[c['Clinic']].strip())
-                        if not m:continue
-                        stamp=datetime.strptime(row[c['Appointment Time']][:11],'%b %d %Y').date().isoformat()
-                        if stamp!=requested:continue
-                        aid=str(row[c['Appointment ID']])
-                        if aid in seen:raise ValueError("Duplicate appointment")
-                        seen.add(aid);groups[m[1].title(),stamp].append((row,c))
-                finally:wb.release_resources()
+                rows=appointment_rows(folder,requested,seen)
+                if rows is None:continue
+                groups.update(rows)
                 for stamp in [requested]:
                     for u in UNITS:
                         counts=defaultdict(Counter);ns=[]
@@ -259,6 +292,16 @@ def operations(last):
                             n=sum(v.values());done=v['check out / completed'];absent=v['no show'];cancel=v['cancel']
                             data['appointments'].append([stamp,u,kind,n,done,absent,cancel,n-done-absent-cancel])
                         data['appointment_coverage'].append([stamp,u])
+                        lines=provider_lines(stamp,u,groups[u,stamp],groomers)
+                        data['appointment_lines']+=lines
+                        data['appointment_lines_coverage'].append([stamp,u])
+                        if TEST:
+                            # Counts and hidden layouts only. The staff field is never printed.
+                            tally=Counter()
+                            for r in lines:tally[r[2],r[3]]+=r[4]
+                            print("Provider split",stamp,u,dict(tally),flush=True)
+                            unclear=Counter(shape(row[c['Resource Details']]) for row,c in groups[u,stamp] if provider_kind(row[c['Resource Details']],groomers)==UNCLEAR)
+                            print("Unclear layouts",unclear.most_common(8),flush=True)
                         if [stamp,u] in data['runo_coverage']:
                             calls=out[u,stamp];src={k:([],0,'Runo') for k in UNITS};src[u]=(calls,len(calls),'Runo')
                             res=summarize(ns,date.fromisoformat(stamp),src)['customers']
@@ -278,6 +321,8 @@ def operations(last):
     absorb(data,base)
     validate_operations_complete(data,month)
     finish(data,'portal-ops-mtd-data',last)
+    # The day itself is published first, so a slow or failed catch-up never holds it back.
+    if not TEST and fill_providers(data,last,groomers):finish(data,'portal-ops-mtd-data',last)
 
 if __name__=='__main__':
     os.umask(0o077)
