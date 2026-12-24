@@ -248,7 +248,7 @@ def build_scorecard(day, regular, excluded, covered, provenance, masters, *, ret
 def prepare(folder, delivery_day, *, review=False, review_only=False, sales_only=False):
     from PIL import Image
     from cloud_master_config import decrypt_bundle
-    from daily_sales_image import render
+    from daily_sales_image import image_notes, render
 
     report_day = delivery_day - timedelta(days=1)
     first = report_day.replace(day=1)
@@ -296,8 +296,9 @@ def prepare(folder, delivery_day, *, review=False, review_only=False, sales_only
                 if png.format != "PNG":
                     raise ValueError("Expected a PNG scorecard.")
                 png.verify()
-            print(f"Coimbatore scorecard for {report_day} passed export and image checks. "
-                  f"Review notes on the image: {len(data['issues'])}.", flush=True)
+            print(f"Coimbatore scorecard for {report_day} passed export and image checks.", flush=True)
+            for note in image_notes(data):
+                print("Check, not shown on the image: " + note, flush=True)
         if review and not sales_only:
             from coimbatore_daily_reports import render_review
 

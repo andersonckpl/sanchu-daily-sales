@@ -17,6 +17,7 @@ CODE = [
     'daily_delivery.py', 'whatsapp_image_test.py', 'automation_policy.py',
     'install_delivery_schedule.py', 'run_daily_sales.py', 'run_daily_sales.sh',
     'daily_sales_dashboard.py', 'daily_sales_image.py', 'daily_sales_rules.py',
+    'report_design.py',
     'service_self_check.py', 'vetbuddy_download.py', 'vetbuddy_keychain.py',
     'download_vetbuddy.sh', 'gofrugal_download.py', 'sales_keychain.py',
     'download_gofrugal.sh',
