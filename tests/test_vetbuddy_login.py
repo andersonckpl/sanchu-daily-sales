@@ -20,7 +20,7 @@ class MockSite:
 
     def __init__(self, slow=False, reject=False, blank=False, direct=True):
         self.slow, self.reject, self.blank, self.direct = slow, reject, blank, direct
-        self.home = self.reports = False
+        self.home = self.reports = self.menu = False
         self.submissions = 0
 
     def handle(self, route):
@@ -38,11 +38,12 @@ class MockSite:
         elif path == '/home_dashboard.html':
             body = '<a href="/business_menu.phtml">Business Intelligence</a>' if self.home else LOGIN
         elif path == '/business_menu.phtml':
+            self.menu = True
             body = f'<a href="/report.php">{LABEL}</a>' if self.reports else ''
             if self.blank:
                 body = '<script>missing();</script>'
-        elif path == '/sanchu/sales_by_planitem.php' and not (self.reports and self.direct):
-            body = '' if self.reports else LOGIN
+        elif path == '/sanchu/sales_by_planitem.php' and not (self.reports and self.menu and self.direct):
+            body = '' if self.reports and self.menu else LOGIN
         elif path in ('/report.php', '/sanchu/sales_by_planitem.php'):
             body = '<input id="from"><button name="cmdxls">Go</button>'
         elif path.endswith('/datewise_invoice_outstanding.php'):
@@ -85,7 +86,8 @@ class VetBuddyLoginTests(unittest.TestCase):
             except vb.StopRun as exc:
                 return exc, log
 
-    def test_blank_menu_does_not_matter_when_the_report_opens_directly(self):
+    def test_blank_menu_page_is_loaded_before_the_report_address(self):
+        # The mock, like the live site, refuses the address until the menu page loads.
         result, _ = self.open(MockSite(blank=True))
         self.assertNotIsInstance(result, Exception)
         self.assertEqual(urlsplit(result.url).path, '/sanchu/sales_by_planitem.php')

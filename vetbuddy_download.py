@@ -367,15 +367,22 @@ def reports_signed_out(context):
 
 def open_direct_report(context,tab,seconds=20):
     # The Business Intelligence menu can load blank in the cloud browser while
-    # the report itself still opens. This is the address the menu entry uses.
-    try:
-        tab.goto(REPORT_URL,referer='https://'+HOST+'/business_menu.phtml',wait_until='domcontentloaded',timeout=90000)
-    except Exception:return None
-    until=time.monotonic()+seconds
-    while time.monotonic()<until:
-        frame=find_report(context)
-        if frame is not None:return frame
-        if login_frame(context) is not None:return None
+    # the report itself still opens. Vetbuddy sends the report address back to
+    # sign-in until that menu page has been loaded, so load it first, blank or not.
+    menu='https://'+HOST+'/business_menu.phtml'
+    for wait in (5,15):
+        try:
+            tab.goto(menu,wait_until='load',timeout=90000)
+            tab.wait_for_timeout(wait*1000)
+            tab.goto(REPORT_URL,referer=menu,wait_until='domcontentloaded',timeout=90000)
+        except Exception:continue
+        until=time.monotonic()+seconds
+        while time.monotonic()<until:
+            frame=find_report(context)
+            if frame is not None:return frame
+            if login_frame(context) is not None:break
+        # Never submit the password again here; only repeat the menu step once.
+        progress('report address '+('asked for sign-in' if login_frame(context) is not None else 'opened without its filters'))
     return None
 
 
