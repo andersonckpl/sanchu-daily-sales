@@ -46,20 +46,12 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install dependencies
-        run: python -m pip install --disable-pip-version-check -r requirements.txt
+        run: python -m pip install --disable-pip-version-check -r requirements-cloud.txt
       - name: Check code and credential boundaries
         run: python -m unittest discover -s tests -v
       - name: Install Chrome
         id: browser
         run: python -m playwright install --with-deps chrome
-      - name: Vetbuddy fresh login and validated XLS
-        # Vetbuddy already passed on the PR; manual full tests still run both.
-        if: success() && github.event_name == 'workflow_dispatch'
-        env:
-          SANCHU_CLOUD_DOWNLOAD_TEST: '1'
-          VETBUDDY_USERNAME: ${{ secrets.VETBUDDY_USERNAME }}
-          VETBUDDY_PASSWORD: ${{ secrets.VETBUDDY_PASSWORD }}
-        run: python cloud_download_test.py vetbuddy
       - name: GoFrugal fresh login and validated CSV
         if: always() && steps.browser.outcome == 'success'
         env:

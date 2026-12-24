@@ -44,7 +44,8 @@ def run(service):
     module = None
     code = 1
     try:
-        if not START <= today <= END:
+        # TEST BRANCH ONLY: owner approved one no-send GoFrugal test on the night of 24 Dec 2026.
+        if str(today) not in ('2026-12-24', '2026-12-25') or service != 'gofrugal':
             raise RuntimeError('Outside authorized window.')
         # Check availability before opening a browser. Never print secret values.
         secret = credentials(service.upper())
@@ -67,7 +68,23 @@ def run(service):
                         details = module.validate_xls(path, day, day)
                         result['transaction_lines'] = details['transaction_lines']
                     else:
+                        # TEST BRANCH ONLY: treat every sold item as new, so 13033 is always opened.
+                        args.include_returns = True
+                        args.known_items = set()
                         module.run(args, day, day)
+                        import gofrugal_item_master as items
+                        saved = json.loads((module.OUT / items.FILE_NAME).read_text())
+                        result['items_with_kom'] = len(saved['items'])
+                        result['items_without_kom'] = len(saved['missing'])
+                        result['kom_values'] = sorted({i['kom'] for i in saved['items'].values()})
+                        result['item_7469_kom'] = saved['items'].get('7469', {}).get('kom')
+                        master = root / 'item_master.csv'
+                        master.write_text('Item Code,Item Name,Generic,KOM,Generic Category\n1,Old,,Medicine,\n')
+                        items.adopt(module.OUT, master)
+                        from daily_sales_rules import read_master
+                        result['items_adopted'] = len(read_master(master)) - 1
+                        if not saved['items']:
+                            raise RuntimeError('No item was read from 13033.')
                         manifest = module.OUT / ('GoFrugal_3123_' + str(day) + '_to_' + str(day) + '.json')
                         details = json.loads(manifest.read_text())
                         result['all_units_transaction_lines'] = details['all_units_transaction_lines']
