@@ -326,6 +326,44 @@ def automatic_login(frame):
     finally:secret.clear()
 
 
+def settled_after_login(context,tab,quiet=3,limit=30):
+    # The sign-in form disappears before Vetbuddy finishes its own redirects and
+    # session requests. Leaving early can cancel them, so wait until the page
+    # stays on the same address, loaded, without a sign-in form.
+    deadline=time.monotonic()+limit
+    since,last=time.monotonic(),None
+    while time.monotonic()<deadline:
+        pump(context)
+        try:state=(tab.url,tab.evaluate('document.readyState'))
+        except Exception:state=None  # A navigation is in progress.
+        if state is None or state[1]!='complete' or state!=last or login_frame(context) is not None:
+            since,last=time.monotonic(),state
+        elif time.monotonic()-since>=quiet:return True
+    return False
+
+
+def signed_out(context,seconds=5):
+    # The home shell can load first and show the sign-in form a moment later.
+    until=time.monotonic()+seconds
+    while time.monotonic()<until:
+        pump(context)
+        if login_frame(context) is not None:return True
+    return False
+
+
+def reports_signed_out(context):
+    # Read-only check with a report page whose address is already used by
+    # portal_credit_refresh. Returns a yes/no answer; page text is never logged.
+    page=context.new_page()
+    try:
+        page.goto('https://'+HOST+'/sanchu/datewise_invoice_outstanding.php',
+                  referer='https://'+HOST+'/business_menu.phtml',wait_until='domcontentloaded',timeout=30000)
+        if page.locator('input[name=datefrom]').count():return False
+        return True if page.locator('input[type=password]').count() else None
+    except Exception:return None
+    finally:page.close()
+
+
 def recover_login(context,tab):
     deadline=time.monotonic()+25
     while time.monotonic()<deadline:
@@ -338,9 +376,11 @@ def recover_login(context,tab):
                 pump(context)
                 if login_frame(context) is None:break
             else:raise StopRun('Vetbuddy stayed on Sign in after one attempt. Check credentials or any extra verification on the site.')
+            progress('login submitted; waiting for Vetbuddy to finish signing in')
+            if not settled_after_login(context,tab):progress('sign-in page did not settle; continuing to home')
             progress('login submitted; opening Vetbuddy home')
             tab.goto(HOME_URL,wait_until='domcontentloaded',timeout=90000)
-            if login_frame(context) is not None:raise StopRun('Vetbuddy returned to login. Check saved credentials; no retry attempted.')
+            if signed_out(context):raise StopRun('Vetbuddy returned to login. Check saved credentials; no retry attempted.')
             return
         for page in trusted_frames(context):
             if page.get_by_text('Settings',exact=True).first.is_visible() or page.get_by_text('Business Intelligence',exact=True).first.is_visible():return
@@ -393,6 +433,9 @@ def open_report(context, tab, manual=False):
             body=tab.locator('body').inner_text(timeout=3000).lower()
             flags=[term for term in ('access denied','not authorized','invalid','expired','login','maintenance','forbidden','sign in','permission','loading','security','error','captcha','settings','business intelligence','password','blocked','server') if term in body]
             progress(f'frames {prior}/{len(frames)}, matches {prior_matches}/{count}, HTTP {stats["responses"][-7:]}, errors {stats["errors"]}, visible {len(body)}, markers {flags}')
+            refused=reports_signed_out(context)
+            progress(CURRENT_STEP+', report pages signed out: '+{True:'yes',False:'no',None:'unknown'}[refused])
+            if refused:raise StopRun('Vetbuddy home opened but its report pages still ask for sign-in.')
             raise StopRun('BI report unavailable.')
     progress('report link clicked; waiting for report filters')
     deadline = time.monotonic()+60
