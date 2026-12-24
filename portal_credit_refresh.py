@@ -154,8 +154,8 @@ def export(context,unit,day,destination):
             raise ValueError('Unexpected report submission')
         # VetBuddy either offers a link to the workbook or sends the file straight away.
         direct=[]
-        for page in context.pages: page.on('download',direct.append)
-        context.on('page',lambda page:page.on('download',direct.append))
+        for page in context.pages: page.on('download',lambda file:direct.append(file))
+        context.on('page',lambda page:page.on('download',lambda file:direct.append(file)))
         tabform.locator('[name=cmdxls]').click()
         v.progress('waiting for the AR workbook')
         ready=wait_for(lambda:direct or v.export_links(context),180)
