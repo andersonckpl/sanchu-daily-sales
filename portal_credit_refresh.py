@@ -109,38 +109,38 @@ def export(context,unit,day,destination):
     import vetbuddy_download as v
     import time
     tab=context.new_page()
+    def forms():
+        return [f for f in v.trusted_frames(context) if f.locator('input[name=datefrom]').count()==1]
+    def wait_for(find,seconds):
+        until=time.monotonic()+seconds
+        while time.monotonic()<until:
+            v.pump(context)
+            found=find()
+            if found:return found
+        return []
+    def links():
+        return [l for f in v.trusted_frames(context) for l in f.locator('[data-ajax-url*="datewise_invoice_outstanding.php"]').all()]
     try:
         tab.goto(v.HOME_URL,wait_until='domcontentloaded',timeout=90000)
         v.recover_login(context,tab)
-        # Establish the authenticated Business Intelligence shell first, as in the observed
-        # signed-in browser. Use the exact report link if mounted, otherwise the verified URL.
-        v.progress('opening authenticated AR report')
-        menu='https://'+v.HOST+'/business_menu.phtml'
-        target='https://'+v.HOST+'/sanchu/datewise_invoice_outstanding.php'
-        response=tab.goto(menu,wait_until='domcontentloaded',timeout=90000)
-        v.pump(context)
-        if v.login_frame(context) is not None: raise ValueError('VetBuddy session expired')
-        frames=v.trusted_frames(context)
-        links=[f.locator('[data-ajax-url="datewise_invoice_outstanding.php"]') for f in frames]
-        links=[l for l in links if l.count()==1 and l.is_visible()]
-        if len(links)==1:
-            links[0].click(timeout=15000)
-            until=time.monotonic()+15
-            while time.monotonic()<until:
-                v.pump(context)
-                candidates=[f for f in v.trusted_frames(context) if f.locator('input[name=datefrom]').count()==1]
-                if len(candidates)==1:break
-            else:candidates=[]
-        else:candidates=[]
+        tab.wait_for_load_state('load',timeout=30000)
+        # VetBuddy signs a direct report address out. Go through its own menu, as the daily sales download does.
+        v.progress('opening Business Intelligence menu')
+        if not v.click_menu_text(context,'Business Intelligence',seconds=2):
+            if not v.click_menu_text(context,'Settings') or not v.click_menu_text(context,'Business Intelligence'):
+                raise ValueError('Business Intelligence menu unavailable')
+        v.progress('waiting for the AR report link')
+        found=wait_for(links,45)
+        candidates=[]
+        if found:
+            v.progress('opening the AR report')
+            # The link can sit in a closed menu section, so use its own click handler.
+            found[-1].evaluate('el => el.click()')
+            candidates=wait_for(forms,60)
         if not candidates:
-            res=tab.goto(target,referer=menu,wait_until='domcontentloaded',timeout=90000)
-            v.pump(context)
-            candidates=[f for f in v.trusted_frames(context) if f.locator('input[name=datefrom]').count()==1]
-            if not candidates:
-                # Log only benign diagnostic counters and fixed marker names, never source text.
-                body=tab.locator('body').inner_text(timeout=5000).lower()
-                markers=[m for m in ('access denied','not authorized','forbidden','login','sign in','error','permission','not found','captcha','maintenance','business intelligence') if m in body]
-                print(f'AR report unavailable: HTTP {res.status if res else 0}; frames {len(v.trusted_frames(context))}; markers {markers}')
+            # Fixed marker names and counts only, never page text.
+            frames=v.trusted_frames(context)
+            print(f'AR report unavailable: links {len(found)}; frames {len(frames)}; menu {any(urlsplit(f.url).path.endswith("/business_menu.php") for f in frames)}; signed out {v.login_frame(context) is not None}')
         if len(candidates)!=1:raise ValueError('AR report form unavailable')
         tabform=candidates[0]
         v.set_text(tabform,'input[name=datefrom]',f'{FIRST:%m/%d/%Y}','AR opening date')
@@ -167,7 +167,9 @@ def export(context,unit,day,destination):
         with f.page.expect_download(timeout=90000) as pending: link.click()
         pending.value.save_as(destination)
         parse(destination,unit,day)
-    finally: tab.close()
+    finally:
+        # The menu can open the report in another tab. Close both, so the next hospital starts clean.
+        for page in list(context.pages): page.close()
 
 def publish(summary, names=None):
     from portal_feed import api
