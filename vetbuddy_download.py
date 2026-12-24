@@ -355,6 +355,8 @@ def choose_clinic(context,tab,seconds=30):
     # has no clinics and an empty Business Intelligence menu. Any clinic opens
     # the reports; each export still sets and verifies its own clinic filter.
     if not on_clinic_page(tab):return False
+    # TEST BRANCH ONLY: same staff account as in the owner's screenshots? Yes/no only.
+    progress('same staff account as the owner: '+('yes' if re.search(r'[?&]staffid=61(?:&|$)',tab.url) else 'no'))
     progress('choosing the current clinic')
     pattern=re.compile(r'^\s*'+r'\s*'.join(map(re.escape,HOME_CLINIC.split()))+r'\s*$',re.I)
     deadline=time.monotonic()+seconds
@@ -379,6 +381,7 @@ def choose_clinic(context,tab,seconds=30):
             if not on_clinic_page(tab):
                 progress('clinic chosen; waiting for the dashboard')
                 settled_after_login(context,tab)
+                progress('dashboard greets the owner by name: '+('yes' if re.search(r'Welcome back,\s*Anderson Finance',tab.locator('body').inner_text(),re.I) else 'no'))  # TEST BRANCH ONLY
                 # Stay on the dashboard Vetbuddy opens, as a person would.
                 if urlsplit(tab.url).path!=urlsplit(HOME_URL).path:
                     tab.goto(HOME_URL,wait_until='domcontentloaded',timeout=90000)
