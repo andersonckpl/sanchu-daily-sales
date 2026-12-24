@@ -18,8 +18,8 @@ class MockSite:
     """slow: the report session needs a second step that finishes after sign-in.
     reject: sign-in never creates a report session, but the home shell opens."""
 
-    def __init__(self, slow=False, reject=False, blank=None):
-        self.slow, self.reject, self.blank = slow, reject, blank
+    def __init__(self, slow=False, reject=False, blank=False, direct=True):
+        self.slow, self.reject, self.blank, self.direct = slow, reject, blank, direct
         self.home = self.reports = False
         self.submissions = 0
 
@@ -39,9 +39,11 @@ class MockSite:
             body = '<a href="/business_menu.phtml">Business Intelligence</a>' if self.home else LOGIN
         elif path == '/business_menu.phtml':
             body = f'<a href="/report.php">{LABEL}</a>' if self.reports else ''
-            if self.blank is not None:
-                body = f'<script>missing(); var menu = {self.blank};</script>'
-        elif path in ('/report.php', '/sanchu/goods_usage.php'):
+            if self.blank:
+                body = '<script>missing();</script>'
+        elif path == '/sanchu/sales_by_planitem.php' and not (self.reports and self.direct):
+            body = '' if self.reports else LOGIN
+        elif path in ('/report.php', '/sanchu/sales_by_planitem.php'):
             body = '<input id="from"><button name="cmdxls">Go</button>'
         elif path.endswith('/datewise_invoice_outstanding.php'):
             body = '<input name="datefrom">' if self.reports else LOGIN
@@ -83,9 +85,10 @@ class VetBuddyLoginTests(unittest.TestCase):
             except vb.StopRun as exc:
                 return exc, log
 
-    def test_normal_sign_in_opens_the_report(self):
-        result, _ = self.open(MockSite())
-        self.assertEqual(urlsplit(result.url).path, '/report.php')
+    def test_blank_menu_does_not_matter_when_the_report_opens_directly(self):
+        result, _ = self.open(MockSite(blank=True))
+        self.assertNotIsInstance(result, Exception)
+        self.assertEqual(urlsplit(result.url).path, '/sanchu/sales_by_planitem.php')
 
     def test_waits_for_a_delayed_report_session(self):
         site = MockSite(slow=True)
@@ -93,16 +96,11 @@ class VetBuddyLoginTests(unittest.TestCase):
         self.assertNotIsInstance(result, Exception)
         self.assertEqual(site.submissions, 1)
 
-    def test_blank_menu_opens_the_report_named_in_its_source(self):
-        menu = '[{"n":"Other","u":"other.php"},{"n":"Detailed Goods \\u0026 Services usage by Patients","u":"goods_usage.php"}]'
-        result, _ = self.open(MockSite(blank=menu))
+    def test_menu_is_still_used_when_the_direct_address_fails(self):
+        with patch.object(vb, 'open_direct_report', return_value=None):
+            result, _ = self.open(MockSite(direct=False))
         self.assertNotIsInstance(result, Exception)
-        self.assertEqual(urlsplit(result.url).path, '/sanchu/goods_usage.php')
-
-    def test_blank_menu_without_an_address_stops(self):
-        result, log = self.open(MockSite(blank='[]'))
-        self.assertIsInstance(result, vb.StopRun)
-        self.assertIn('report pages signed out: no', log.getvalue())
+        self.assertEqual(urlsplit(result.url).path, '/report.php')
 
     def test_refused_report_session_is_named_and_password_sent_once(self):
         site = MockSite(reject=True)

@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parent
 HOME_URL = 'https://sanchu.thevetbuddy.com/home_dashboard.html'
 HOST = 'sanchu.thevetbuddy.com'
+REPORT_URL = 'https://'+HOST+'/sanchu/sales_by_planitem.php'
 CLINIC = 'Sanchu Animal Hospital - Madurai (Division of CKR Retail Pvt Ltd)'
 PRIVATE = ROOT / '.vetbuddy-private'
 OUT = ROOT / 'Downloads' / 'Vetbuddy'
@@ -364,45 +365,17 @@ def reports_signed_out(context):
     finally:page.close()
 
 
-def report_file(texts,label):
-    # The Business Intelligence page can arrive with its menu entries in the
-    # source yet fail to draw them. Take the report file named nearest to the
-    # exact label; never guess when two different files are equally close.
-    words=[r'(?:&amp;|&|\\u0026|and)' if w=='&' else re.escape(w) for w in label.split()]
-    wanted=re.compile(r'\s+'.join(words),re.I)
-    best={}
-    for text in texts:
-        for hit in wanted.finditer(text):
-            start=max(0,hit.start()-400)
-            for name in re.finditer(r'(?<![\w.-])([A-Za-z0-9_]+\.php)\b',text[start:hit.end()+400]):
-                at,end=start+name.start(1),start+name.end(1)
-                gap=hit.start()-end if end<=hit.start() else at-hit.end()
-                best[name[1]]=min(gap,best.get(name[1],gap))
-    ranked=sorted(best.items(),key=lambda x:x[1])
-    if not ranked or (len(ranked)>1 and ranked[0][1]==ranked[1][1]):return None
-    return ranked[0][0]
-
-
-def page_sources(responses):
-    # Same-host page, script and data sources of the menu only. Kept in memory.
-    texts=[]
-    for response in responses:
-        try:
-            if response.request.resource_type in ('document','script','xhr','fetch'):texts.append(response.text())
-        except Exception:continue
-    return texts
-
-
-def open_named_report(context,tab,responses,label):
-    name=report_file(page_sources(responses),label)
-    progress('report address in menu source: '+(name or 'not found'))
-    if name is None:return None
-    tab.goto('https://'+HOST+'/sanchu/'+name,referer='https://'+HOST+'/business_menu.phtml',
-             wait_until='domcontentloaded',timeout=90000)
-    until=time.monotonic()+20
+def open_direct_report(context,tab,seconds=20):
+    # The Business Intelligence menu can load blank in the cloud browser while
+    # the report itself still opens. This is the address the menu entry uses.
+    try:
+        tab.goto(REPORT_URL,referer='https://'+HOST+'/business_menu.phtml',wait_until='domcontentloaded',timeout=90000)
+    except Exception:return None
+    until=time.monotonic()+seconds
     while time.monotonic()<until:
         frame=find_report(context)
         if frame is not None:return frame
+        if login_frame(context) is not None:return None
     return None
 
 
@@ -452,6 +425,11 @@ def open_report(context, tab, manual=False):
     tab.on('pageerror',lambda _:stats.update(errors=stats['errors']+1))
     frame=find_report(context)
     if frame is not None:return frame
+    progress('opening the report by its own address')
+    frame=open_direct_report(context,tab)
+    if frame is not None:return frame
+    progress('report address did not load; returning to Vetbuddy home')
+    tab.goto(HOME_URL,wait_until='domcontentloaded',timeout=90000)
     # Business Intelligence may already be visible, otherwise expand Settings.
     progress('opening Business Intelligence menu')
     if not click_menu_text(context,'Business Intelligence',seconds=2):
@@ -465,8 +443,6 @@ def open_report(context, tab, manual=False):
         prior=len(trusted_frames(context))
         prior_matches=sum(f.get_by_text(menu_pattern(label)).count() for f in trusted_frames(context))
         progress('reopening authenticated Business Intelligence dashboard')
-        seen=[]
-        tab.on('response',lambda r:seen.append(r) if urlsplit(r.url).hostname==HOST else None)
         tab.goto('https://'+HOST+'/business_menu.phtml',wait_until='domcontentloaded',timeout=90000)
         if login_frame(context) is not None:
             raise StopRun('The BI session is no longer signed in.')
@@ -477,10 +453,6 @@ def open_report(context, tab, manual=False):
             body=tab.locator('body').inner_text(timeout=3000).lower()
             flags=[term for term in ('access denied','not authorized','invalid','expired','login','maintenance','forbidden','sign in','permission','loading','security','error','captcha','settings','business intelligence','password','blocked','server') if term in body]
             progress(f'frames {prior}/{len(frames)}, matches {prior_matches}/{count}, HTTP {stats["responses"][-7:]}, errors {stats["errors"]}, visible {len(body)}, markers {flags}')
-            detail=CURRENT_STEP
-            frame=open_named_report(context,tab,seen,label)
-            if frame is not None:return frame
-            progress(detail+', '+CURRENT_STEP)
             refused=reports_signed_out(context)
             progress(CURRENT_STEP+', report pages signed out: '+{True:'yes',False:'no',None:'unknown'}[refused])
             if refused:raise StopRun('Vetbuddy home opened but its report pages still ask for sign-in.')
