@@ -1,114 +1,147 @@
-"""Compact, data-driven 30-second sales scorecard; no AI or browser renderer."""
-from datetime import date,datetime,timedelta
-from pathlib import Path
-from PIL import Image,ImageDraw,ImageFont
+"""Phone-first daily sales image. Data only: working notes go to the run log through image_notes."""
+import calendar
+from datetime import date
+
+from report_design import LEFT, MARGIN, RIGHT, WIDTH, Sheet, inr, lakh, signed
+
+ACTIVITY = (
+    ('Pet walk-ins', 'walkins'), ('Consultations and reviews', 'consultations'), ('Grooming', 'grooming'),
+    ('Pet store bills', 'pet_store_bills'), ('Boarding', 'boarding'), ('Vaccinations', 'vaccination'),
+    ('Night visits', 'night'), ('Day care', 'daycare'),
+)
 
 
-def render(data,target):
-    from daily_sales_dashboard import money,number,delta
-    scale=2
-    canvas=Image.new('RGB',(2400,4200),'#eef3f5');draw=ImageDraw.Draw(canvas)
-    regular=next((x for x in ['/System/Library/Fonts/Supplemental/Arial.ttf','/Library/Fonts/Arial.ttf','/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'] if Path(x).exists()),None)
-    bold=next((x for x in ['/System/Library/Fonts/Supplemental/Arial Bold.ttf','/Library/Fonts/Arial Bold.ttf','/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'] if Path(x).exists()),regular)
-    if not regular:raise RuntimeError('Arial or DejaVu Sans font is required.')
-    fonts={}
-    def font(size,heavy=False):
-        if (size,heavy) not in fonts:fonts[(size,heavy)]=ImageFont.truetype(bold if heavy else regular,size*scale)
-        return fonts[(size,heavy)]
-    def box(x,y,w,h,fill,radius=0):
-        draw.rounded_rectangle((x*scale,y*scale,(x+w)*scale,(y+h)*scale),radius=radius*scale,fill=fill)
-    def text(x,y,value,size=21,fill='#19333e',heavy=False,right=False,width=None):
-        value=str(value).replace('\u20b9','Rs. ');f=font(size,heavy)
-        if width:
-            while draw.textlength(value,font=f)>width*scale and size>13:size-=1;f=font(size,heavy)
-            if draw.textlength(value,font=f)>width*scale:raise ValueError('Scorecard text too wide: '+value)
-        if right:x-=draw.textlength(value,font=f)/scale
-        draw.text((int(x*scale),int(y*scale)),value,font=f,fill=fill)
-    def note(value,y,colour='#5b727d'):
-        line=''
-        for word in value.split():
-            trial=(line+' '+word).strip()
-            if line and draw.textlength(trial,font=font(13))>1110*scale:
-                text(42,y,line,13,colour);y+=20;line=word
-            else:line=trial
-        if line:text(42,y,line,13,colour);y+=20
-        return y
-    day=date.fromisoformat(data['date']);left=34;right=1166;edges=[34,470,702,934,1166]
-    box(left,28,1132,117,'#153643',17)
-    text(58,47,'30-SEC SALE REVIEW',31,'#ffffff',True)
-    text(58,94,data.get('unit_label','MADURAI'),22,'#9bd9d1',True)
-    text(1140,58,day.strftime('%d %B %Y'),24,'#ffffff',right=True)
-    text(1140,99,'Sales before GST',15,'#bdd1d8',right=True)
-    y=165
-    box(left,y,1132,70,'#dfeaec',10)
-    text(54,y+25,data.get('unit_label','MADURAI'),21,heavy=True)
-    labels=['Yesterday','Previous day sale','Previous weekday sale']
-    for i,column in enumerate(data['daily_comparison']):
-        when=date.fromisoformat(column['date'])
-        text(edges[i+2]-17,y+12,labels[i],16,'#4f6873',True,True,width=210)
-        stamp=when.strftime('%a %d %b %Y') if i==2 else when.strftime('%d %b %Y')
-        text(edges[i+2]-17,y+39,stamp,17,right=True,width=210)
-    y+=76
-    row_index=0
-    def row(label,values,y,kind='number',emphasis=False,target_row=False,compact=False):
-        nonlocal row_index
-        height=49 if emphasis or target_row else 42
-        fill='#dfeeea' if emphasis or target_row else '#ffffff' if row_index%2==0 else '#f7fafb'
-        box(left,y,1132,height,fill)
-        text(54,y+12,label,21,heavy=emphasis or target_row,width=315 if compact else 400)
-        positions=[600,810,960,1166] if compact else edges[2:]
-        for i,value in enumerate(values):
-            formatted=money(value) if kind=='money' else number(value) if kind=='number' else value
-            text(positions[i]-17,y+12,formatted,20 if compact else 22,heavy=emphasis or target_row,right=True,width=(135 if i==2 else 190) if compact else 210)
-        row_index+=1
-        return y+height
-    def daily_values(key):return [column['metrics'][key] if column['metrics'] is not None else None for column in data['daily_comparison']]
-    y=row('Total Sales',daily_values('revenue'),y,'money',True)
-    y=row('Vetbuddy',daily_values('hospital_revenue'),y,'money')
-    vaccine_violations=data.get('vetbuddy_vow_vaccine_violations',0)
-    if vaccine_violations:
-        label='bill' if vaccine_violations==1 else 'bills'
-        y=note(f'VetBuddy VOW Violation - {vaccine_violations} {label} excluded. Nobivac DHPPI+L+ARV billed without Mobile Veterinary or Home Visit.', y+4, '#8c6527')
-    review=data.get('vetbuddy_vow_review',{})
+def image_notes(data):
+    """Checks that used to be printed on the image. Counts only: the run log is public."""
+    notes = []
+    for key, label in (
+        ('vetbuddy_vow_vaccine_violations', 'VetBuddy bills excluded for a vaccine billed without a home visit'),
+        ('gofrugal_vow_violation_bills', 'GoFrugal bills excluded for a missing VOW tag'),
+        ('gofrugal_unmatched_return_lines_mtd', 'GoFrugal return lines this month without a matching bill'),
+    ):
+        if data.get(key):
+            notes.append(f'{data[key]} {label}.')
+    review = data.get('vetbuddy_vow_review', {})
     if review.get('bills'):
-        count=review['bills']
-        label='bill' if count==1 else 'bills'
-        services=review['services']
-        names=', '.join(name if len(name)<=48 else name[:45]+'...' for name in services[:3])
-        if len(services)>3:
-            names+=f' (+{len(services)-3} more)'
-        y=note(f'VetBuddy VOW review - {count} {label}: {names}. Check Home Visit billing.', y+4, '#8c6527')
-    y=row('GoFrugal (Unit)',daily_values('retail_revenue'),y,'money')
-    violations=data.get('gofrugal_vow_violation_bills',0)
-    if violations:
-        label='Bill' if violations==1 else 'Bills'
-        y+=4
-        y=note(f'VOW Violations - {violations} {label} excluded. Enter VOW in the GoFrugal PO No column.', y, '#8c6527')
-    y+=10;y=row('Pet Walk-ins',daily_values('walkins'),y,emphasis=True)
-    y+=12;box(left,y,1132,37,'#dae6eb');text(54,y+8,'Category-wise Activity',19,heavy=True);y+=37
-    for label,key in [('Consultation / Review (incl. Night)','consultations'),('Vaccination Walk-ins','vaccination'),('Grooming Walk-ins','grooming'),('Boarding Count','boarding'),('Day-Care Count','daycare'),('Pet Store Bills (Nos)','pet_store_bills'),('Night Walk-ins','night')]:
-        y=row(label,daily_values(key),y)
-    y+=19
-    box(left,y,1132,69,'#dfeaec',10)
-    text(54,y+24,'MTD Data',22,heavy=True)
-    targets=data.get('targets',{});remaining=targets.get('remaining_days',0)
-    remaining_label=(day+timedelta(days=1)).strftime('%d')+'–'+str(day.day+remaining)+' '+day.strftime('%b') if remaining else 'Month closed'
-    for i,(label,value) in enumerate([('MTD',data['aligned_current_period']),('LMTD',data['aligned_previous_period']),('Change',''),('Required ADS',remaining_label)]):
-        edge=[600,810,960,1166][i]
-        text(edge-17,y+10,label,16,heavy=True,right=True,width=190)
-        if value:text(edge-17,y+39,value,13,'#526d77',right=True,width=190)
-    y+=74
-    cur=data['aligned_current'];prev=data['aligned_previous'];days=data['aligned_days']
-    for label,key in [('Revenue','revenue'),('ADS','ads'),('Walk-ins','walkins')]:
-        a=(cur['revenue']/days if key=='ads' else cur[key]) if cur else None
-        b=(prev['revenue']/days if key=='ads' else prev[key]) if prev else None
-        values=[money(a),money(b),delta(a,b)] if key!='walkins' else [number(a),number(b),delta(a,b)]
-        y=row(label,values+[''],y,'text',label=='Revenue',compact=True)
-    y+=8
-    y=row('Monthly Revenue Target',[money(targets.get('current_monthly')),money(targets.get('previous_monthly')),'',''],y,'text',target_row=True,compact=True)
-    y=row('MTD ADS – Target',[money(targets.get('current_ads')),money(targets.get('previous_ads')),'—',money(targets.get('required_ads'))],y,'text',target_row=True,compact=True)
-    unmatched=data.get('gofrugal_unmatched_return_lines_mtd',0)
-    if unmatched:
-        y=note(f'MTD includes {unmatched} GoFrugal return lines whose original bills could not be matched.', y+8, '#8c6527')
-    for issue in data['issues']:y=note('Review: '+issue,y,'#8c6527')
-    canvas.crop((0,0,2400,int((y+19)*scale))).save(target,optimize=True)
+        notes.append(f"{review['bills']} VetBuddy bills carry a VOW service that needs a Home Visit check.")
+    return notes + list(data['issues'])
+
+
+def count(value):
+    if value is None:
+        return '—'
+    return format(int(value), ',') if value == int(value) else f'{value:,.1f}'
+
+
+def render(data, output):
+    day = date.fromisoformat(data['date'])
+    sheet = Sheet(data.get('unit_label', 'MADURAI').title(), 'Daily sales', day)
+    comparison = [(date.fromisoformat(item['date']), item['metrics']) for item in data['daily_comparison']]
+    draw_yesterday(sheet, comparison)
+    draw_month(sheet, data, day)
+    draw_activity(sheet, comparison)
+
+    current, previous = data['aligned_current'], data['aligned_previous']
+    if current and previous:
+        sheet.y += 8
+        sheet.text(LEFT, sheet.y, f"Sales over the same days last month: {lakh(previous['revenue'])}", 26, 'muted')
+        change = f" ({signed((current['walkins'] / previous['walkins'] - 1) * 100)})" if previous['walkins'] else ''
+        sheet.text(LEFT, sheet.y + 36, f"Walk-ins this month: {count(current['walkins'])} vs "
+                   f"{count(previous['walkins'])} last month{change}", 26, 'muted')
+        sheet.y += 66
+    return sheet.save(output)
+
+
+def draw_yesterday(sheet, comparison):
+    today = comparison[0][1]
+    top = sheet.card(330)
+    sheet.text(LEFT, top + 46, "Yesterday's sales", 28, 'muted', 'Medium')
+    sheet.text(LEFT, top + 116, inr(today['revenue']), 84, weight='Bold', max_width=410)
+    table = 516
+    sheet.rect(table, top + 22, RIGHT + 12, top + 168, 'bg', 20)
+    sheet.rect(table + 20, top + 94, RIGHT - 8, top + 96, 'line')
+    for index, (label, (when, metrics)) in enumerate(zip(('Day before', 'Week ago'), comparison[1:])):
+        middle = top + 59 + 72 * index
+        sheet.text(table + 20, middle - 14, label, 25, weight='Medium')
+        sheet.text(table + 20, middle + 16, f'{when:%a} {when.day} {when:%b}', 24, 'muted')
+        value = metrics['revenue'] if metrics else None
+        sheet.text(RIGHT - 114, middle, inr(value), 30, weight='SemiBold', align='r')
+        if value and value > 0:
+            change = (today['revenue'] / value - 1) * 100
+            up = change >= 0
+            sheet.text(RIGHT - 8, middle, f"{'▲' if up else '▼'} {abs(change):.0f}%", 25,
+                       'good_ink' if up else 'warn_ink', 'SemiBold', 'r', max_width=98)
+
+    hospital, store = today['hospital_revenue'], today['retail_revenue']
+    if hospital > 0 and store > 0:
+        split = LEFT + (RIGHT - LEFT) * hospital / (hospital + store)
+        sheet.rect(LEFT, top + 188, max(LEFT + 6, split - 2), top + 216, sheet.theme['mark'], 8)
+        sheet.rect(min(RIGHT - 6, split + 2), top + 188, RIGHT, top + 216, 'store', 8)
+    else:
+        fill = sheet.theme['mark'] if hospital > 0 else 'store' if store > 0 else 'track'
+        sheet.rect(LEFT, top + 188, RIGHT, top + 216, fill, 8)
+    sheet.text(LEFT, top + 252, 'Hospital (VetBuddy)', 26, 'muted')
+    sheet.text(LEFT, top + 290, inr(hospital), 32, weight='SemiBold')
+    sheet.text(RIGHT, top + 252, 'Pet store (GoFrugal)', 26, 'muted', align='r')
+    sheet.text(RIGHT, top + 290, inr(store), 32, weight='SemiBold', align='r')
+
+
+def draw_month(sheet, data, day):
+    targets, month = data.get('targets', {}), data['mtd']
+    revenue, target = month['revenue'] if month else None, targets.get('current_monthly')
+    days = calendar.monthrange(day.year, day.month)[1]
+    measured = revenue is not None and target is not None
+    top = sheet.card(400 if measured else 280)
+    sheet.text(LEFT, top + 46, 'Month so far', 28, 'muted', 'Medium')
+    sheet.text(LEFT, top + 112, lakh(revenue), 60, weight='Bold')
+    if measured:
+        if revenue >= target:
+            status, kind = '✓ Target reached', 'good'
+        elif day.day == days:
+            status, kind = '! Target missed', 'warn'
+        elif revenue / target >= day.day / days:
+            status, kind = '✓ On pace for target', 'good'
+        else:
+            status, kind = '! Behind target pace', 'warn'
+        sheet.pill(top + 50, status, kind, RIGHT)
+        sheet.text(RIGHT, top + 118, f'of {lakh(target)} target', 30, 'muted', align='r')
+        sheet.rect(LEFT, top + 168, RIGHT, top + 200, 'track', 16)
+        reached = min(1, max(0, revenue / target))
+        if reached:
+            sheet.rect(LEFT, top + 168, LEFT + max(32, (RIGHT - LEFT) * reached), top + 200, sheet.theme['mark'], 16)
+        marker = LEFT + (RIGHT - LEFT) * day.day / days
+        sheet.rect(marker - 2, top + 158, marker + 2, top + 210, 'ink', 2)
+        sheet.text(LEFT, top + 236, f'{revenue / target:.0%} of target reached', 26, 'muted')
+        sheet.text(RIGHT, top + 236, f'line = {day.day / days:.0%} of month gone', 26, 'muted', align='r')
+        top += 120
+    sheet.rect(LEFT, top + 148, RIGHT, top + 150, 'line')
+    current, previous = data['aligned_current'], data['aligned_previous']
+    change = (signed((current['revenue'] / previous['revenue'] - 1) * 100)
+              if current and previous and previous['revenue'] else '—')
+    figures = (
+        (LEFT, 'l', 'Daily average', inr(revenue / day.day if revenue is not None else None)),
+        (LEFT + 262, 'l', 'Needed per day now', inr(targets.get('required_ads'))),
+        (RIGHT, 'r', 'vs same days last month', change),
+    )
+    for x, align, label, value in figures:
+        sheet.text(x, top + 188, label, 26, 'muted', align=align)
+        sheet.text(x, top + 234, value, 36, weight='SemiBold', align=align)
+
+
+def draw_activity(sheet, comparison):
+    top = sheet.card(118 + 62 * len(ACTIVITY))
+    columns = (740, 880, RIGHT)
+    sheet.text(LEFT, top + 54, 'Activity', 34, weight='SemiBold')
+    for index, (x, (when, _)) in enumerate(zip(columns, comparison)):
+        sheet.text(x, top + 54, f'{when.day} {when:%b}' if index else 'Yesterday', 25, 'muted', 'Medium', 'r')
+    top += 98
+    for index, (label, key) in enumerate(ACTIVITY):
+        if index == 0:
+            sheet.rect(MARGIN + 16, top, WIDTH - MARGIN - 16, top + 62, sheet.theme['tint'], 16)
+        elif index > 1:
+            sheet.rect(LEFT, top, RIGHT, top + 2, 'line')
+        sheet.text(LEFT, top + 31, label, 30, weight='SemiBold' if index == 0 else 'Regular')
+        for column, (x, (_, metrics)) in enumerate(zip(columns, comparison)):
+            sheet.text(x, top + 31, count(metrics[key] if metrics else None), 28 if column else 32,
+                       'muted' if column else 'ink', 'Regular' if column else 'SemiBold', 'r')
+        top += 62
