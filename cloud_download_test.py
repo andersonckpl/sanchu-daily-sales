@@ -58,8 +58,9 @@ def run(service):
             module.OUT = root / 'downloads'
             # A deliberately empty profile proves a fresh login with Actions secrets.
             (module.PRIVATE / 'chrome-profile').mkdir(parents=True, mode=0o700)
-            args = SimpleNamespace(headless=True, login=False, refresh=True,
+            args = SimpleNamespace(headless=os.environ.get('TEST_WINDOW') != 'normal', login=False, refresh=True,
                                    test_relogin=False, diagnose=False)
+            result['window'] = os.environ.get('TEST_WINDOW', 'hidden')
             try:
                 with redirect_stdout(ProgressLog(sys.stdout)):
                     if service == 'vetbuddy':
@@ -71,6 +72,29 @@ def run(service):
                         # TEST BRANCH ONLY: treat every sold item as new, so 13033 is always opened.
                         args.include_returns = True
                         args.known_items = set()
+                        # TEST BRANCH ONLY: fixed keywords and counts, never page text or figures.
+                        def diagnose(context):
+                            pages = []
+                            for tab in context.pages:
+                                for frame in tab.frames:
+                                    try:
+                                        state = frame.evaluate('''() => {
+                                            const text = document.body ? document.body.innerText : '';
+                                            const words = ['maintenance', 'session', 'expired', 'already logged', 'licence',
+                                                'license', 'error', 'loading', 'unauthori', 'password', 'browser',
+                                                'not supported', 'unavailable', 'captcha', 'blocked', 'upgrade', 'otp'];
+                                            const shown = q => [...document.querySelectorAll(q)].filter(e => e.getClientRects().length).length;
+                                            return {ready: document.readyState, chars: text.length,
+                                                keywords: words.filter(w => text.toLowerCase().includes(w)),
+                                                inputs: shown('input'), nav: shown('nav,[role=navigation]'),
+                                                dialogs: shown('[role=dialog],.modal')};
+                                        }''')
+                                    except Exception as error:
+                                        state = {'unreadable': type(error).__name__}
+                                    from urllib.parse import urlsplit
+                                    pages.append(dict(state, host=urlsplit(frame.url).hostname, path=urlsplit(frame.url).path))
+                            result['page_state'] = pages
+                        module.diagnostic = diagnose
                         module.run(args, day, day)
                         import gofrugal_item_master as items
                         saved = json.loads((module.OUT / items.FILE_NAME).read_text())
@@ -120,7 +144,7 @@ def run(service):
     finally:
         folder = Path('cloud-check')
         folder.mkdir(exist_ok=True)
-        (folder / (service + '-download.json')).write_text(json.dumps(result, indent=2) + '\n')
+        (folder / (service + os.environ.get('TEST_WINDOW', 'hidden') + '-download.json')).write_text(json.dumps(result, indent=2) + '\n')
         print(json.dumps(result, indent=2))
     return code
 

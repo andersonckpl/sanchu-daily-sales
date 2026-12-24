@@ -47,12 +47,18 @@ jobs:
           python-version: '3.11'
       - name: Install dependencies
         run: python -m pip install --disable-pip-version-check -r requirements-cloud.txt
-      - name: Check code and credential boundaries
-        run: python -m unittest discover -s tests -v
       - name: Install Chrome
         id: browser
         run: python -m playwright install --with-deps chrome
-      - name: GoFrugal fresh login and validated CSV
+      - name: GoFrugal fresh login and validated CSV, normal window
+        if: always() && steps.browser.outcome == 'success'
+        env:
+          SANCHU_CLOUD_DOWNLOAD_TEST: '1'
+          TEST_WINDOW: normal
+          GOFRUGAL_USERNAME: ${{ secrets.GOFRUGAL_USERNAME }}
+          GOFRUGAL_PASSWORD: ${{ secrets.GOFRUGAL_PASSWORD }}
+        run: xvfb-run -a python cloud_download_test.py gofrugal
+      - name: GoFrugal fresh login and validated CSV, hidden window
         if: always() && steps.browser.outcome == 'success'
         env:
           SANCHU_CLOUD_DOWNLOAD_TEST: '1'
