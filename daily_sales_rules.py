@@ -116,6 +116,12 @@ def period_vb(rows):
     return tuple(datetime.strptime(x,'%b %d, %Y').date() for x in m.groups())
 
 
+# Items sold before the encrypted item master includes them. The master always wins.
+ITEM_KOM_ADDITIONS = {
+    '7469': 'MEDICINE',  # DOCMYCIN - L 100 MG TAB 10S, first held the 23 Dec 2026 scorecard.
+}
+
+
 def read_master(path):
     result={}
     with path.open(encoding='utf-8-sig',newline='') as f:
@@ -125,6 +131,10 @@ def read_master(path):
             k=text(r['Item Code']);v=(text(r['Generic']),text(r['KOM']),text(r['Generic Category']))
             if k in result and result[k]!=v:raise ValueError('Conflicting item master code: '+k)
             result[k]=v
+    # The master's own spelling is reused. Without a matching KOM the item stays unmapped and is held.
+    spelling={canonical(kom):kom for _,kom,_ in result.values()}
+    for k,kom in ITEM_KOM_ADDITIONS.items():
+        if k not in result and canonical(kom) in spelling:result[k]=('',spelling[canonical(kom)],'')
     return result
 
 
