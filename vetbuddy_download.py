@@ -499,6 +499,19 @@ def open_report(context, tab, manual=False):
     tab.on('pageerror',lambda _:stats.update(errors=stats['errors']+1))
     frame=find_report(context)
     if frame is not None:return frame
+    # TEST BRANCH ONLY: which requests the report menu makes. File names and codes only.
+    seen=[]
+    def name_of(url):
+        parts=urlsplit(url);name=parts.path.rsplit('/',1)[-1]
+        return ('' if parts.hostname==HOST else 'other-site ')+(name if re.fullmatch(r'[A-Za-z_.-]{1,40}',name) else 'unnamed')
+    tab.on('response',lambda r:seen.append(f'{r.status} {r.request.resource_type} {name_of(r.url)}') if r.request.resource_type in ('document','xhr','fetch') or r.status>=400 else None)
+    tab.on('requestfailed',lambda r:seen.append('failed '+name_of(r.url)))
+    tab.on('pageerror',lambda e:seen.append('error '+re.sub(r"https?://\S+|'[^']*'|\"[^\"]*\"|[^A-Za-z .$_()]",'',str(e))[:80]))
+    for frame in trusted_frames(context):
+        try:
+            links=frame.locator('a').evaluate_all("els=>els.filter(e=>/^\\s*(business (intelligence|menu)|settings)\\s*$/i.test(e.textContent)).map(e=>[e.textContent.trim(),e.getAttribute('href')||'',e.getAttribute('target')||'',!!e.getClientRects().length])")
+            progress('menu links: '+json.dumps([[t,name_of('https://'+HOST+'/'+h.split('?')[0]),bool('?' in h),g,v] for t,h,g,v in links][:8]))
+        except Exception:progress('menu links: unreadable')
     # Business Intelligence may already be visible, otherwise expand Settings.
     progress('opening Business Intelligence menu')
     if not click_menu_text(context,'Business Intelligence',seconds=2):
@@ -512,6 +525,7 @@ def open_report(context, tab, manual=False):
         found=click_menu_text(context,label,seconds=min(wait,MENU_WAIT))
         if found:break
         menu_facts(context,f'after {wait}s more')
+    progress('menu requests: '+'; '.join(seen[:40]))  # TEST BRANCH ONLY
     if not found:
         # Wait for the shell to finish mounting its authenticated modules.
         prior=len(trusted_frames(context))
