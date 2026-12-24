@@ -1,13 +1,10 @@
-"""Render Madurai's daily Doctors’ ABV and Groomers’ Combo Conversion."""
+"""Summarize and draw each unit's doctor ABV and groomer combo image."""
 from collections import Counter, defaultdict
 from decimal import Decimal, ROUND_HALF_UP
-from functools import lru_cache
-from pathlib import Path
 import re
 
-from PIL import Image, ImageDraw, ImageFont
-
 from daily_sales_rules import canonical
+from report_design import LEFT, MARGIN, RIGHT, WIDTH, Sheet, inr
 
 PAISE = Decimal('0.01')
 DOCTORS = {
@@ -152,28 +149,7 @@ def pet_day_abv(subtotals):
     return count, sum(subtotals) / count if count else None
 
 
-SCALE = 2
-WIDTH, HEIGHT = 1260, 1516
-PALETTE = {
-    'bg': '#FFFCF3', 'white': '#FFFFFF', 'ink': '#172938', 'muted': '#405265',
-    'dark': '#172938', 'light_green': '#FFEFAE', 'mint': '#B5DECC',
-    'green': '#21463C', 'line': '#D6E0E8', 'pale': '#EEF3F9', 'soft': '#F1F5F8',
-    'cream': '#FFEFAE', 'amber': '#6A340D', 'inverse': '#172938',
-    'salvia': '#97ACC8', 'orange': '#F37420',
-}
-FONTS = Path('/usr/share/fonts/truetype/open-sans')
-
-
-@lru_cache
-def font(size, weight, currency=False):
-    if currency:
-        suffix = '' if weight == 'Regular' else '-Bold'
-        return ImageFont.truetype(f'/usr/share/fonts/truetype/dejavu/DejaVuSans{suffix}.ttf', size * SCALE)
-    candidate = FONTS / f'OpenSans-{weight.capitalize()}.ttf'
-    if candidate.exists():
-        return ImageFont.truetype(str(candidate), size * SCALE)
-    suffix = '' if weight == 'Regular' else '-Bold'
-    return ImageFont.truetype(f'/usr/share/fonts/truetype/dejavu/DejaVuSans{suffix}.ttf', size * SCALE)
+SHORT_LIST_ABOVE = 8
 
 
 def grooming_identity(row):
@@ -184,237 +160,180 @@ def grooming_identity(row):
     return name[:match.end() - 1].strip().upper() if match else canonical(name)
 
 
+def person(name):
+    """Drop staff codes and job titles that VetBuddy stores inside names."""
+    name = re.sub(r'^[A-Z]\d+\s*[-–]\s*|\s+P\d+$', '', str(name).strip())
+    title = r'(?:VA|Vet Assistant|Bather|Groomer|(?:Pet )?Hair ?Stylist|Bath\s*&\s*Haircut|Haircut\s*&\s*Bath|Customer Obsess.*)'
+    name = re.sub(rf'(?<=\S)(?:\s+{title})+$', '', name, flags=re.I)
+    return name.title() if name.isupper() and len(name) > 6 else name
+
+
+def percent(converted, visits):
+    return Decimal(100 * converted) / visits if visits else None
+
+
+def pets(count):
+    return f'{count:,} pet' + ('' if count == 1 else 's')
+
+
+def draw_people(sheet, title, subtitle, rows, total, show, extra=()):
+    """Rows are (name, style, daily value, daily detail, month value, month detail)."""
+    daily_x = 710
+    row_height = 76
+    top = sheet.card(118 + row_height * len(rows) + 98 + (48 + 36 * len(extra) if extra else 0))
+    sheet.text(LEFT, top + 46, title, 34, weight='SemiBold')
+    sheet.text(LEFT, top + 86, subtitle, 25, 'muted', max_width=440)
+    for x, heading in ((daily_x, 'Yesterday'), (RIGHT, 'Month so far')):
+        sheet.text(x, top + 66, heading, 25, 'muted', 'Medium', 'r')
+    top += 114
+    for index, (name, style, daily, daily_detail, month, month_detail) in enumerate([*rows, total]):
+        is_total = index == len(rows)
+        ink, soft = (sheet.theme['ink'],) * 2 if is_total else ('ink', 'muted')
+        if is_total:
+            top += 8
+            sheet.rect(MARGIN + 16, top, WIDTH - MARGIN - 16, top + 80, sheet.theme['tint'], 18)
+        elif index:
+            sheet.rect(LEFT, top, RIGHT, top + 2, 'line')
+        indent = 28 if style == 'sub' else 0
+        sheet.text(LEFT + indent, top + 39, name, 30, ink, 'SemiBold' if is_total or style == 'group' else 'Regular',
+                   max_width=440 - indent)
+        for x, value, detail in ((daily_x, daily, daily_detail), (RIGHT, month, month_detail)):
+            if value is None:
+                sheet.text(x, top + 39, '–', 30, 'muted', align='r')
+            else:
+                sheet.text(x, top + 25, show(value), 31, ink, 'SemiBold', 'r')
+                sheet.text(x, top + 58, detail, 24, soft, align='r')
+        top += row_height
+    if extra:
+        top += 40
+        sheet.text(LEFT, top, 'Others, no combos yet (yesterday / month)', 25, weight='SemiBold')
+        for line in extra:
+            top += 36
+            sheet.text(LEFT, top, line, 25, 'muted', max_width=RIGHT - LEFT)
+
+
+def wrap(sheet, parts, size, width):
+    lines = []
+    for part in parts:
+        if lines and sheet.width(f'{lines[-1]} · {part}', size) <= width:
+            lines[-1] += f' · {part}'
+        else:
+            lines.append(part)
+    return lines
+
+
+def draw_bill_sizes(sheet, review):
+    """Month-to-date bill sizes and conversions, one compact row per doctor with clinical activity."""
+    bands, boarding = review['bands']['mtd'], review['doctor_boarding']['mtd']
+    store = review['doctor_retail_conversion']['mtd']
+    doctors = [(code, person(name)) for code, name in review['band_doctors'].items()
+               if sum(bands[code]) or boarding[code][1] or store[code][1]]
+    if not doctors:
+        return
+    top = sheet.card(134 + 112 * len(doctors))
+    sheet.text(LEFT, top + 46, 'Bills by size, month so far', 34, weight='SemiBold')
+    x = LEFT
+    for color, label in zip(sheet.theme['ramp'], ('Consult only', 'to ₹1k', '₹1k–2k', '₹2k–4k', 'over ₹4k')):
+        sheet.rect(x, top + 84, x + 26, top + 110, color, 6)
+        sheet.text(x + 38, top + 97, label, 25, 'muted')
+        x += 66 + sheet.width(label, 25)
+    top += 130
+    start = 390
+    for index, (code, name) in enumerate(doctors):
+        if index:
+            sheet.rect(LEFT, top, RIGHT, top + 2, 'line')
+        values, total = bands[code], sum(bands[code])
+        sheet.text(LEFT, top + 36, name, 28, max_width=start - LEFT - 20)
+        sheet.text(LEFT, top + 76, f'{total:,} bill' + ('' if total == 1 else 's'), 24, 'muted')
+        filled = [(color, value) for color, value in zip(sheet.theme['ramp'], values) if value]
+        if filled:
+            # Every non-empty band keeps room for its count.
+            least = 42
+            spare = RIGHT - start - least * len(filled)
+            x = start
+            for color, value in filled:
+                width = least + spare * value / total
+                sheet.rect(x, top + 16, x + width - 3, top + 56, color, 8)
+                sheet.text(x + width / 2 - 1, top + 36, str(value), 24, align='m')
+                x += width
+        else:
+            sheet.rect(start, top + 16, RIGHT, top + 56, 'track', 8)
+        for x, align, label, (converted, eligible) in ((start, 'l', 'Boarding', boarding[code]),
+                                                       (RIGHT, 'r', 'Pet store', store[code])):
+            share = f'{percent(converted, eligible):.0f}% ({converted} of {eligible})' if eligible else '–'
+            sheet.text(x, top + 82, f'{label} {share}', 24, 'muted', align=align, max_width=300)
+        top += 112
+
+
+def review_notes(review_metrics):
+    """Attribution gaps that used to be printed on the image. Counts only: the run log is public."""
+    if not review_metrics or 'doctor_retail_conversion' not in review_metrics:
+        return []
+    daily, month = (review_metrics['doctor_retail_conversion'][scope]['unassigned'][1] for scope in ('daily', 'mtd'))
+    return [f'{daily} clinical invoices yesterday and {month} this month have no single doctor.'] if daily or month else []
+
+
 def render(records, report_day, output, *, retail=None, hidden_doctors=(), review_metrics=None,
            unit='Madurai', roster=None):
     _, groomers_roster, night_doctors = roster if roster is not None else (DOCTORS, GROOMERS, NIGHT_DOCTORS)
-    day = summarize(records, report_day, report_day, retail=retail, roster=roster)
-    mtd = summarize(records, report_day.replace(day=1), report_day, retail=retail, roster=roster)
+    daily = summarize(records, report_day, report_day, retail=retail, roster=roster)
+    month = summarize(records, report_day.replace(day=1), report_day, retail=retail, roster=roster)
+    daily_doctors, daily_abv, daily_groomers, daily_combo, _, _ = daily
+    month_doctors, month_abv, month_groomers, month_combo, _, names = month
+    names = {code: name for code, name in names.items() if code not in hidden_doctors}
+    night = [code for code in night_doctors if code in names]
+    order = [(code, '') for code in names if code not in night]
+    if night:
+        order += [(NIGHT_TOTAL, 'group'), *((code, 'sub') for code in night)]
+
+    sheet = Sheet(unit, 'Doctors and groomers', report_day)
+    day_pets, day_abv = daily_abv['Clinical']
+    all_pets, all_abv = month_abv['Clinical']
+    half = (WIDTH - 2 * MARGIN - 20) / 2
+    combo_rate = f' ({rate(month_combo[1], month_combo[0])})' if month_combo[0] else ''
+    for index, (title, value, detail) in enumerate((
+        ('Average bill (ABV)', inr(day_abv), f'{pets(day_pets)} · {inr(all_abv)} this month'),
+        ('Grooming combos', f'{daily_combo[1]} of {daily_combo[0]}',
+         f'{month_combo[1]} of {month_combo[0]} this month{combo_rate}'),
+    )):
+        left = MARGIN + index * (half + 20)
+        sheet.rect(left, sheet.y, left + half, sheet.y + 184, 'card', 32)
+        sheet.text(left + 36, sheet.y + 42, title, 27, 'muted', 'Medium')
+        sheet.text(left + 36, sheet.y + 98, value, 58, weight='Bold', max_width=half - 60)
+        sheet.text(left + 36, sheet.y + 150, detail, 26, 'muted', max_width=half - 60)
+    sheet.y += 208
+
     sections = ('Clinical',) if retail is not None else ABV_SECTIONS
-    doctor_names = {code: name for code, name in mtd[-1].items() if code not in hidden_doctors}
-    displayed_night = [code for code in night_doctors if code in doctor_names]
-    doctor_rows = [code for code in doctor_names if code not in displayed_night]
-    if displayed_night:
-        doctor_rows.extend([NIGHT_TOTAL, *displayed_night])
-    extra = 44 * (len(doctor_rows) - 6)
-    groomer_extra = 46 * (len(groomers_roster) - len(GROOMERS))
-    panel_step = 513 + extra
-    offset = 0
-    doctor_conversions = review_metrics is not None and 'doctor_boarding' in review_metrics
-    unassigned_daily = unassigned_mtd = 0
-    if doctor_conversions:
-        unassigned_daily = review_metrics['doctor_retail_conversion']['daily']['unassigned'][1]
-        unassigned_mtd = review_metrics['doctor_retail_conversion']['mtd']['unassigned'][1]
-    attribution_note_height = 28 if unassigned_daily or unassigned_mtd else 0
-    review_step = 611 + attribution_note_height if doctor_conversions else 516
-    review_groups = []
+    for section in sections:
+        rows = []
+        for code, style in order:
+            day_count, day_value = daily_doctors[section].get(code, (0, None))
+            count, value = month_doctors[section][code]
+            rows.append(('Night doctors' if code == NIGHT_TOTAL else person(names[code]), style,
+                         day_value, pets(day_count), value, pets(count)))
+        day_count, day_value = daily_abv[section]
+        count, value = month_abv[section]
+        draw_people(sheet, 'Average bill' if section == 'Clinical' else 'Vaccination bill',
+                    'ABV with pet store' if retail is not None else 'ABV per pet', rows,
+                    ('Whole clinic', '', day_value, pets(day_count), value, pets(count)), inr)
+
     if review_metrics is not None:
-        keys = list(review_metrics['band_doctors'])
-        review_groups = [keys[i:i + 5] for i in range(0, len(keys), 5)] or [[]]
-    review_height = review_step * len(review_groups)
-    image = Image.new('RGB', (WIDTH * SCALE, (HEIGHT + extra + groomer_extra + (len(sections) - 1) * panel_step + review_height) * SCALE), PALETTE['bg'])
-    draw = ImageDraw.Draw(image)
+        draw_bill_sizes(sheet, review_metrics)
 
-    def rect(x1, y1, x2, y2, fill, radius=0):
-        draw.rounded_rectangle(tuple(v * SCALE for v in (x1, y1 + offset, x2, y2 + offset)), radius * SCALE, fill=PALETTE[fill])
-
-    def line(x1, y1, x2, y2, fill='line'):
-        draw.line(tuple(v * SCALE for v in (x1, y1 + offset, x2, y2 + offset)), fill=PALETTE[fill], width=SCALE)
-
-    def text(x, y, value, size, color='ink', weight='Regular', align='l', max_width=None, ellipsis=False):
-        f = font(size, weight, '₹' in value)
-        if max_width is not None:
-            while size > 15 and draw.textlength(value, font=f) > max_width * SCALE:
-                size -= 1
-                f = font(size, weight, '₹' in value)
-            if ellipsis and draw.textlength(value, font=f) > max_width * SCALE:
-                while value and draw.textlength(value + '…', font=f) > max_width * SCALE:
-                    value = value[:-1]
-                value = value.rstrip() + '…'
-            if draw.textlength(value, font=f) > max_width * SCALE:
-                raise ValueError('Scorecard text exceeds the column width.')
-        draw.text((x * SCALE, (y + offset) * SCALE), value, font=f, fill=PALETTE[color], anchor=align + 'm')
-
-    rect(42, 38, 1218, 204, 'salvia', 24)
-    text(76, 79, f'SANCHU ANIMAL HOSPITAL  /  {unit.upper()}', 23, 'ink', 'Bold')
-    text(73, 141, 'Daily Review Scorecard', 64, 'ink', 'Bold', max_width=820)
-    rect(961, 73, 1187, 120, 'light_green', 12)
-    date_label = report_day.strftime('%d %b').upper()
-    text(1074, 96, report_day.strftime('%d %b %Y').upper(), 23, 'dark', 'Bold', align='m')
-    text(1183, 150, f'MTD 1–{report_day.day} {report_day:%b}'.upper(), 21, 'inverse', 'SemiBold', align='r')
-
-    daily_doctors, daily_abv, daily_groomers, daily_combo, daily_unit_pets, _ = day
-    mtd_doctors, mtd_abv, mtd_groomers, mtd_combo, _, _ = mtd
-    cards = [
-        *((42 + i * 398, ('Combined Clinical ABV' if retail is not None else f'{section} ABV'), money(daily_abv[section][1]),
-           f'{daily_abv[section][0]} eligible pets', 'mint', 'green')
-          for i, section in enumerate(sections)),
-        ((639 if retail is not None else 838), 'Grooming combo conversion', rate(daily_combo[1], daily_combo[0]),
-         f'{daily_combo[1]} of {daily_combo[0]} roster visits', 'cream', 'amber'),
-    ]
-    card_width = 579 if retail is not None else 380
-    for x, title, value, detail, background, foreground in cards:
-        rect(x, 226, x + card_width, 365, background, 20)
-        text(x + 24, 254, title, 25, foreground, 'Bold', max_width=card_width-48)
-        text(x + 24, 299, value, 45, foreground, 'Bold', max_width=card_width-48)
-        text(x + 24, 340, detail, 21, foreground, 'SemiBold', max_width=card_width-48)
-
-    cols = (560, 765, 919, 1168)
-    for panel, section in enumerate(sections):
-        offset = panel * panel_step
-        rect(42, 386, 1218, 879 + extra, 'white', 23)
-        text(72, 425, f'{section} ABV', 39, weight='Bold')
-        text(1181, 427, ('VetBuddy + matched GoFrugal net sales' if retail is not None else 'Net sales per billed pet per day'), 23, 'muted', 'SemiBold', align='r')
-        rect(64, 462, 1196, 540, 'pale', 10)
-        rect(439, 466, 796, 536, 'mint', 8)
-        text(77, 513, 'Doctor', 24, weight='Bold')
-        text(619, 483, date_label, 19, 'green', 'Bold', align='m')
-        text(991, 483, 'MTD', 19, 'green', 'Bold', align='m')
-        for x, label in zip(cols, ('Pet-days', 'ABV', 'Pet-days', 'ABV')):
-            text(x, 517, label, 22, 'muted', 'SemiBold', align='r')
-        for i, code in enumerate(doctor_rows):
-            top = 545 + i * 44
-            subtotal = code == NIGHT_TOTAL
-            if subtotal or i % 2:
-                rect(65, top, 1195, top + 43, 'mint' if subtotal else 'pale', 5)
-            name = NIGHT_TOTAL if subtotal else doctor_names[code]
-            x = 103 if code in displayed_night else 77
-            text(x, top + 21, name, 25, 'green' if subtotal else 'ink',
-                 'Bold' if subtotal else 'SemiBold', max_width=320, ellipsis=roster is not None)
-            previous = daily_doctors[section].get(code, (0, None))
-            current = mtd_doctors[section][code]
-            for x, value in zip(cols, (str(previous[0]), money(previous[1]), str(current[0]), money(current[1]))):
-                text(x, top + 21, value, 25, 'green' if subtotal else 'ink', 'SemiBold', align='r')
-        offset += extra
-        rect(65, 813, 1195, 861, 'mint', 8)
-        text(77, 837, 'Unit total', 27, 'green', 'Bold')
-        previous, current = daily_abv[section], mtd_abv[section]
-        for x, value in zip(cols, (str(previous[0]), money(previous[1]), str(current[0]), money(current[1]))):
-            text(x, 837, value, 27, 'green', 'Bold', align='r')
-
-    for group_index, group in enumerate(review_groups):
-        offset = extra + (len(sections) - 1) * panel_step + group_index * review_step
-        rect(42, 899, 1218, 1396 + (95 if doctor_conversions else 0) + attribution_note_height, 'white', 23)
-        text(72, 940, 'Clinical invoice mix', 37, weight='Bold')
-        text(1176, 942, 'Invoice count  ·  Daily / MTD', 21, 'muted', 'SemiBold', align='r')
-        rect(64, 970, 1196, 1021, 'pale', 8)
-        text(78, 997, 'VetBuddy invoice band', 21, 'muted', 'Bold', max_width=292)
-        centres = (449, 612, 778, 940, 1101)
-        labels = {code: review_metrics['band_doctors'][code] for code in group}
-        for x, label in zip(centres, labels.values()):
-            title, _, name = label.partition(' ')
-            if roster is not None and len(name) > 16:
-                name = name[:15].rstrip() + '…'
-            text(x, 984, title, 15, 'muted', 'SemiBold', align='m')
-            text(x, 1006, name, 17, 'green', 'Bold', align='m', max_width=156, ellipsis=roster is not None)
-        bands = review_metrics['bands']
-        for index, label in enumerate(review_metrics['band_labels']):
-            top = 1026 + index * 40
-            if index % 2 == 0:
-                rect(65, top, 1195, top + 39, 'pale', 5)
-            text(78, top + 20, label, 22, weight='SemiBold', max_width=300)
-            for x, code in zip(centres, labels):
-                daily_n = bands['daily'][code][index]
-                mtd_n = bands['mtd'][code][index]
-                text(x, top + 20, f'{daily_n} / {mtd_n}', 22, weight='SemiBold', align='m')
-        if not doctor_conversions:
-            line(67, 1241, 1193, 1241)
-            text(78, 1268, 'Clinical conversions', 24, weight='Bold')
-            text(776, 1269, date_label, 19, 'green', 'Bold', align='r')
-            text(1170, 1269, 'MTD', 19, 'green', 'Bold', align='r')
-            for i, (label, key) in enumerate((('To IP Boarding', 'boarding'), ('To GoFrugal', 'retail_conversion'))):
-                y = 1311 + i * 42
-                rect(65, y - 18, 1195, y + 18, 'pale', 6)
-                text(78, y, label, 22, weight='SemiBold')
-                for x, scope in ((776, 'daily'), (1170, 'mtd')):
-                    numerator, denominator = review_metrics[key][scope]
-                    text(x, y, f'{numerator}/{denominator} · {rate(numerator, denominator)}', 22,
-                         'green', 'Bold', align='r')
-
-        if doctor_conversions:
-            line(67, 1241, 1193, 1241)
-            text(78, 1266, 'Clinical conversions by doctor', 24, weight='Bold')
-            rect(64, 1286, 1196, 1328, 'pale', 8)
-            text(78, 1307, 'Converted / eligible', 17, 'muted', 'SemiBold')
-            for x, label in zip(centres, labels.values()):
-                _, _, surname = label.partition(' ')
-                if roster is not None and len(surname) > 16:
-                    surname = surname[:15].rstrip() + '…'
-                text(x, 1307, surname, 17, 'green', 'Bold', align='m', max_width=155, ellipsis=roster is not None)
-            rows = (
-                ('IP Boarding · daily', 'doctor_boarding', 'daily'),
-                ('IP Boarding · MTD', 'doctor_boarding', 'mtd'),
-                ('GoFrugal · daily', 'doctor_retail_conversion', 'daily'),
-                ('GoFrugal · MTD', 'doctor_retail_conversion', 'mtd'),
-            )
-            for i, (label, key, scope) in enumerate(rows):
-                y = 1345 + i * 37
-                if i % 2 == 0:
-                    rect(65, y - 16, 1195, y + 18, 'pale', 5)
-                text(78, y, label, 20, weight='SemiBold')
-                for x, code in zip(centres, labels):
-                    numerator, denominator = review_metrics[key][scope][code]
-                    value = f'{numerator}/{denominator} · {rate(numerator, denominator)}' if denominator else '—'
-                    text(x, y, value, 17, 'green', 'SemiBold', align='m', max_width=155)
-
-            if attribution_note_height and group_index == len(review_groups) - 1:
-                rect(70, 1491, 79, 1500, 'orange', 4)
-                text(92, 1495,
-                     f'Doctor attribution violation: {unassigned_daily} unassigned invoices daily · {unassigned_mtd} MTD.',
-                     15, 'amber', 'SemiBold', max_width=1100)
-
-    offset = extra + (len(sections) - 1) * panel_step + review_height
-    rect(42, 899, 1218, 1326 + groomer_extra, 'white', 23)
-    text(72, 939, 'Groomers’ Combo Conversion', 37, weight='Bold', max_width=750)
-    text(1181, 942, 'Pet visits', 22, 'muted', 'SemiBold', align='r')
-    rect(64, 975, 1196, 1055, 'pale', 10)
-    rect(383, 979, 790, 1051, 'mint', 8)
-    text(77, 1032, 'Groomer', 24, weight='Bold')
-    text(587, 996, date_label, 19, 'green', 'Bold', align='m')
-    text(991, 996, 'MTD', 19, 'green', 'Bold', align='m')
-    cols = (493, 636, 768, 909, 1055, 1171)
-    for x, label in zip(cols, ('Groomed', 'Converted', 'Rate', 'Groomed', 'Converted', 'Rate')):
-        text(x, 1031, label, 21, 'muted', 'SemiBold', align='r', max_width=135)
-    for i, (code, name) in enumerate(groomers_roster.items()):
-        top = 1060 + i * 46
-        if i % 2:
-            rect(65, top, 1195, top + 45, 'pale', 5)
-        text(77, top + 22, name, 27, weight='SemiBold', max_width=302, ellipsis=roster is not None)
-        previous, current = daily_groomers[code], mtd_groomers[code]
-        values = (str(previous[0]), str(previous[1]), rate(previous[1], previous[0]),
-                  str(current[0]), str(current[1]), rate(current[1], current[0]))
-        for x, value in zip(cols, values):
-            text(x, top + 22, value, 25, weight='SemiBold', align='r')
-    offset += groomer_extra
-    rect(65, 1248, 1195, 1304, 'mint', 8)
-    text(77, 1276, 'Team', 27, 'green', 'Bold')
-    values = (str(daily_combo[0]), str(daily_combo[1]), rate(daily_combo[1], daily_combo[0]),
-              str(mtd_combo[0]), str(mtd_combo[1]), rate(mtd_combo[1], mtd_combo[0]))
-    for x, value in zip(cols, values):
-        text(x, 1276, value, 27, 'green', 'Bold', align='r')
-
-    text(53, 1354, f'{report_day:%d %b} grooming walk-ins  {daily_unit_pets} unit-wide · {daily_combo[0]} on roster · {daily_unit_pets - daily_combo[0]} outside roster',
-         23, 'green', 'Bold', max_width=1154)
-    line(53, 1377, 1207, 1377)
-    if retail is None:
-        text(53, 1400, 'Clinical includes diagnostics. Vaccination includes cold-chain and disposable charges on vaccine bills.',
-             19, 'muted', max_width=1154)
-        text(53, 1426, 'ABV is before GST, net of returns, and excludes registration fees and zero-net pet-days.',
-             19, 'muted', max_width=1154)
-    else:
-        daily_retail = sum((value for (_, day, _), value in retail.items() if day == report_day), Decimal(0))
-        mtd_retail = sum(retail.values(), Decimal(0))
-        text(53, 1400, f'GoFrugal net sales linked to clinical pet-days: {money(daily_retail)} daily | {money(mtd_retail)} MTD.',
-             19, 'muted', max_width=1154)
-        text(53, 1426, 'Clinical includes diagnostics. ABV is before GST, net of returns. Unlinked retail sales are excluded.',
-             19, 'muted', max_width=1154)
-    text(53, 1452, 'Each ABV section counts one pet per day per doctor. Night and unit totals deduplicate shared pets.',
-         19, 'muted', max_width=1154)
-    text(53, 1478, 'Grooming deduplicates pets daily per groomer and for the team. Exact Combo item only. Vet on Wheels excluded.',
-         19, 'muted', max_width=1154)
-
-    image.save(output, format='PNG', optimize=True)
-    with Image.open(output) as saved:
-        if saved.format != 'PNG' or saved.size != image.size:
-            raise ValueError('Daily Review output is not the expected PNG.')
-        saved.verify()
-    return list(image.size)
+    team = percent(month_combo[1], month_combo[0])
+    ranked = sorted(groomers_roster, key=lambda code: -month_groomers[code][0])
+    # A long roster keeps occasional groomers without a combo in a short list below the team total.
+    brief = [code for code in ranked if len(ranked) > SHORT_LIST_ABOVE and not month_groomers[code][1]
+             and month_groomers[code][0] * 20 < month_combo[0]]
+    rows = []
+    for code in ranked:
+        if code not in brief:
+            (day_visits, day_sold), (visits, sold) = daily_groomers[code], month_groomers[code]
+            rows.append((person(groomers_roster[code]), '', percent(day_sold, day_visits), f'{day_sold} of {day_visits}',
+                         percent(sold, visits), f'{sold} of {visits}'))
+    extra = wrap(sheet, [f'{person(groomers_roster[code])} {daily_groomers[code][0]}/{month_groomers[code][0]}'
+                         for code in brief], 25, RIGHT - LEFT)
+    draw_people(sheet, 'Combos sold', 'Share of groomed pets', rows,
+                ('Team', '', percent(daily_combo[1], daily_combo[0]), f'{daily_combo[1]} of {daily_combo[0]}',
+                 team, f'{month_combo[1]} of {month_combo[0]}'), lambda value: f'{value:.1f}%', extra)
+    return sheet.save(output)

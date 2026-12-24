@@ -78,7 +78,7 @@ def prepare_review_sources(records, audit, returns, roles, first, report_day, *,
 
 def render_review(records, audit, returns, masters, report_day, folder):
     from daily_review_retail import invoice_mix_and_conversions
-    from daily_review_scorecard import render
+    from daily_review_scorecard import render, review_notes
     from daily_sales_rules import roles_file
 
     roles = roles_file(masters / "doctor_master.csv")
@@ -89,6 +89,8 @@ def render_review(records, audit, returns, masters, report_day, folder):
                                          band_doctors=roster[0])
     render(rows, report_day, image_path(folder, "review", report_day), retail=linked,
            review_metrics=review, unit="Coimbatore", roster=roster)
+    for note in review_notes(review):
+        print("Check, not shown on the image: " + note, flush=True)
 
 
 def attempt_tag(report, day):

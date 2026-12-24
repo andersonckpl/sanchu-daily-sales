@@ -165,10 +165,12 @@ def main():
                 if data.get('ready_for_delivery') is not True or data['issues']:
                     raise RuntimeError('Dashboard business validation requires review.')
                 stage = 'rendering_and_validating_png'
-                from daily_sales_image import render
+                from daily_sales_image import image_notes, render
                 from PIL import Image
                 image = root / ('Daily Sales Madurai ' + str(day) + '.png')
                 render(data, image)
+                for note in image_notes(data):
+                    print('STEP: check, not shown on the image: ' + note, flush=True)
                 if image.stat().st_size > 10_000_000:
                     raise ValueError('Scorecard image exceeds the output limit.')
                 with Image.open(image) as png:
@@ -209,6 +211,9 @@ def main():
                                          review_options=review_options, retail_audit=retail_stats)
                     if allowed_day(datetime.now(ZoneInfo('Asia/Kolkata')).date(), pilot_delivered) != day:
                         raise RuntimeError('India date changed during the Daily Review build.')
+                    from daily_review_scorecard import review_notes
+                    for note in review_notes(review_options.get('review_metrics')):
+                        print('STEP: check, not shown on the image: ' + note, flush=True)
                     print('Daily Review scorecard prepared and validated.')
                 except Exception as exc:
                     shutil.rmtree(review_output, ignore_errors=True)
