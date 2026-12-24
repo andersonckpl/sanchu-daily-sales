@@ -1,4 +1,8 @@
-"""Validate both VetBuddy AR workbooks, send named rows only to owner-private Site; publish anonymous totals only."""
+"""Validate both VetBuddy AR workbooks and send named rows to the owner-private Site.
+
+The public feed gets totals, plus a first name and amount per debtor (owner's decision, 24 December 2026).
+Family names, phone numbers and email addresses are never published.
+"""
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 import json
@@ -6,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import tempfile
+import unicodedata
 from urllib.parse import urlsplit, urljoin
 from urllib.error import HTTPError
 from zoneinfo import ZoneInfo
@@ -56,6 +61,25 @@ def parse(path, unit, day):
             raise ValueError('Receivables do not reconcile')
         return rows
     finally: b.release_resources()
+
+TITLES = {'mr', 'mrs', 'ms', 'miss', 'dr', 'sri', 'smt', 'master', 'baby'}
+NO_NAME = 'Name not recorded'
+
+def first_name(first, last=''):
+    """One word from the name, without titles, initials or anything holding a digit."""
+    for part in re.split(r'[\s.,()/&@_-]+', unicodedata.normalize('NFKC', f'{first} {last}')):
+        word = ''.join(c for c in part if unicodedata.category(c)[0] in 'LM' or c == "'")
+        if len(word) >= 2 and not re.search(r'\d', part) and word.casefold() not in TITLES:
+            return word[:20]
+    return NO_NAME
+
+def public_names(detail):
+    """Unit rows of first name and amount, largest first. Stops if anything else would get out."""
+    units = {u: sorted(([first_name(r[0], r[1]), r[2]] for r in detail['units'][u]), key=lambda r: -Decimal(r[1])) for u in UNITS}
+    for name, due in (r for u in UNITS for r in units[u]):
+        if name != NO_NAME and not re.fullmatch(r"[^\W\d_][^\d\s@._-]{1,19}", name) or not re.fullmatch(r'\d{1,12}\.\d{2}', due):
+            raise ValueError('Name is not masked')
+    return {'through': detail['through'], 'units': units}
 
 def prepare(paths, day):
     detail={u:parse(paths[u],u,day) for u in UNITS}
@@ -145,7 +169,7 @@ def export(context,unit,day,destination):
         parse(destination,unit,day)
     finally: tab.close()
 
-def publish(summary):
+def publish(summary, names=None):
     from portal_feed import api
     if os.environ['GITHUB_REPOSITORY']!=REPO: raise ValueError('Unexpected repository')
     parent=api('/git/ref/heads/'+BRANCH)['object']['sha']
@@ -154,6 +178,9 @@ def publish(summary):
     if prev.split()[-1]>=summary['through']:
         print('A snapshot at least as recent is already published.');return
     files={'summary.json':summary}
+    if names:
+        if names['through']!=summary['through']: raise ValueError('Names and totals are from different days')
+        files['names.json']=names
     tree=api('/git/trees',{'tree':[dict(path=k,mode='100644',type='blob',content=json.dumps(v,separators=(',',':'))) for k,v in files.items()]})
     commit=api('/git/commits',{'message':'Verified AR '+summary['through'],'tree':tree['sha'],'parents':[parent]})
     api('/git/refs/heads/'+BRANCH,{'sha':commit['sha'],'force':False},'PATCH')
@@ -180,11 +207,13 @@ def main():
             summary,detail=prepare(paths,day)
         finally: browser.close()
     print('Both clinics reconciled for '+day.isoformat())
+    masked=public_names(detail)
+    print('Masked debtor rows '+', '.join(f"{u} {len(masked['units'][u])}" for u in UNITS))
     if not test:
         saved=private_site('/api/refresh',detail)
         if saved!=summary or private_site('/api/status')!=summary:
             raise ValueError('Restricted write/readback mismatch')
-        publish(summary)
+        publish(summary,masked)
     else: print('Dry run; nothing published.')
 
 if __name__=='__main__':
