@@ -171,7 +171,15 @@ def shared_bills(root, first, last):
 MEDICINE_GROUPS={"MEDICINE","INTERNAL MEDICINE"}
 
 
-def doctor_labels(rows,roles):
+# GoFrugal 3111 spellings that neither the doctor master nor VetBuddy resolves,
+# matched by code to the provisional upload. Keys are doctor_alias() values. Labels only: ABV is unchanged.
+RETAIL_DOCTOR_NAMES={
+    "Madurai":{"jaianushiya":"Dr Jaianusiya S P00194"},
+    "Coimbatore":{"unnimaya":"Dr Unnimaya T P P00185","akhil":"Dr Akhil P00092"},
+}
+
+
+def doctor_labels(rows,roles,unit):
     """Names that identify exactly one doctor on a 3111 bill."""
     from daily_review_retail import doctor_alias, doctor_id
     from collections import defaultdict
@@ -188,6 +196,7 @@ def doctor_labels(rows,roles):
                 if name and (alias:=doctor_alias(name)):staff[alias].add(code)
     for alias,found in staff.items():
         if len(found)==1:names.setdefault(alias,codes[next(iter(found))])
+    names.update(RETAIL_DOCTOR_NAMES.get(unit,{}))
     return names
 
 
@@ -209,7 +218,7 @@ def doctor_product_rows(rows,reference,roles,unit,first,last,finance):
     only when 3111 and 3123 agree on the whole bill. Nothing else is guessed.
     """
     from collections import defaultdict
-    names=doctor_labels(rows,roles)
+    names=doctor_labels(rows,roles,unit)
     medicines={r[4] for r in finance.get("cost_lines",[]) if r[2]=="Product" and r[3] in MEDICINE_GROUPS}
     # Coimbatore rows carry the item code only, so take the name from the same 3123 lines.
     titles={r[2]:r[3] for r in finance.get("product_sales",[])}
@@ -272,7 +281,7 @@ def vow_untagged_rows(rows,reference,unit,first,last):
 
 def billing_rows(rows,reference,roles,unit,first,last,finance):
     from collections import defaultdict
-    names=doctor_labels(rows,roles)
+    names=doctor_labels(rows,roles,unit)
     buckets=defaultdict(list)
     totals=defaultdict(lambda:[0,Decimal(0)])
     for row in rows:
