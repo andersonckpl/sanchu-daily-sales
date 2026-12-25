@@ -173,6 +173,21 @@ def required_ads(asof,monthly_target,mtd_revenue):
         'status':'target_achieved' if gap==0 else 'month_closed' if remaining==0 else 'target_missing' if monthly_target is None else 'data_missing' if mtd_revenue is None else 'open'}
 
 
+def month_estimate(records,coverage,asof):
+    """Month-to-date sales plus a weekday average for every date still to come.
+
+    Each weekday's average is its last four dates up to asof, a day without sales
+    counting as zero. Early in a month these reach into the previous month.
+    """
+    remaining=calendar.monthrange(asof.year,asof.month)[1]-asof.day
+    first,recent=asof.replace(day=1),asof-timedelta(days=27)
+    if not remaining or not covered(coverage,min(first,recent),asof):return None
+    history=select(records,recent,asof)
+    averages=[rules.total([r for r in history if r['date'].weekday()==weekday])/4 for weekday in range(7)]
+    return rules.total(select(records,first,asof))+sum(
+        averages[(asof+timedelta(days=n)).weekday()] for n in range(1,remaining+1))
+
+
 def build(records,coverage,asof,flags,provenance,*,retail_vow=(), retail_returns=None):
     if not covered(coverage,asof,asof):raise ValueError('Both sources must cover the report date.')
     pa,pb,ca,cb=rules.previous_range(asof)
@@ -265,7 +280,7 @@ def build(records,coverage,asof,flags,provenance,*,retail_vow=(), retail_returns
     assert abs(sum(x['revenue'] for x in categories)-current['hospital_revenue'])<0.011
     assert abs(sum(x['revenue'] for x in retail)-current['retail_revenue'])<0.011
     assert abs(sum(x['revenue'] for x in doctors)-current['hospital_revenue'])<0.011
-    return {'date':str(asof),'walkins_rule':rules.WALKINS_RULE_VERSION,'daily':current,'mtd':mtd,'mtd_start':str(full_start),
+    return {'date':str(asof),'walkins_rule':rules.WALKINS_RULE_VERSION,'daily':current,'mtd':mtd,'month_estimate':month_estimate(records,coverage,asof),'mtd_start':str(full_start),
         'aligned_current':cur,'aligned_previous':prev,'aligned_current_period':period(ca,cb),'aligned_previous_period':period(pa,pb),
         'categories':categories,'clinical_vaccination_union':clinical_vax,'retail':retail,'doctors':doctors,
         'trend':trend,'previous_weekday':previous_weekday,'previous_weekday_date':str(weekday),

@@ -5,6 +5,7 @@ from unittest.mock import patch
 import unittest
 
 import daily_review_scorecard as review
+import daily_sales_dashboard as dashboard
 import daily_sales_image as sales
 import report_design
 
@@ -61,9 +62,51 @@ class DailySalesImageTests(unittest.TestCase):
             self.assertIn(status, text)
             self.assertIn('−₹6', text)
 
+    def test_estimated_close_sets_the_target_status(self):
+        for estimate, status, gap in ((1212000, '! Behind target pace', '₹3.88 L below target'),
+                                      (1611549, '✓ On pace for target', '₹0.12 L above target')):
+            text = drawn(sales.render, scorecard(month_estimate=estimate))
+            for value in ('Estimated month close', report_design.lakh(estimate), status, gap):
+                self.assertIn(value, text)
+        text = drawn(sales.render, scorecard(month_estimate=1212000, targets={}))
+        self.assertIn('₹12.12 L', text)
+        self.assertNotIn('below target', ' '.join(text))
+        for missing in (scorecard(), scorecard(mtd=None, month_estimate=1212000)):
+            self.assertNotIn('Estimated month close', drawn(sales.render, missing))
+
     def test_indian_money(self):
         self.assertEqual([report_design.inr(v) for v in (0, -0.2, 999, 117891.69, 12345678)],
                          ['₹0', '₹0', '₹999', '₹1,17,892', '₹1,23,45,678'])
+
+
+class MonthEstimateTests(unittest.TestCase):
+    def estimate(self, asof, start, sales_on, gap=None):
+        days = dashboard.coverage_days(start, asof)
+        records = [{'date': day, 'source': 'Vetbuddy', 'revenue': sales_on(day)} for day in days if sales_on(day)]
+        coverage = {'Vetbuddy': days, 'GoFrugal': days - {gap}}
+        return dashboard.month_estimate(records, coverage, asof)
+
+    def test_each_remaining_date_uses_its_own_weekday(self):
+        def by_weekday(day):
+            return 100 * (day.weekday() + 1)
+        # 1 to 27 December actual, then Monday to Thursday, 28 to 31 December.
+        actual = sum(by_weekday(date(2026, 12, n)) for n in range(1, 28))
+        self.assertAlmostEqual(self.estimate(date(2026, 12, 27), date(2026, 11, 1), by_weekday),
+                               actual + 100 + 200 + 300 + 400)
+
+    def test_only_the_last_four_of_each_weekday_count_and_closed_days_are_zero(self):
+        # 30 December 2026 is a Wednesday; the 31st uses 3, 10, 17 and 24 December only.
+        thursdays = {date(2026, 11, 26): 9999, date(2026, 12, 3): 100, date(2026, 12, 10): 200, date(2026, 12, 24): 500}
+        self.assertAlmostEqual(self.estimate(date(2026, 12, 30), date(2026, 11, 1), thursdays.get), 800 + 200)
+
+    def test_first_day_of_a_month_uses_the_previous_month(self):
+        self.assertAlmostEqual(self.estimate(date(2026, 12, 1), date(2026, 11, 1), lambda day: 10), 310)
+        self.assertAlmostEqual(self.estimate(date(2027, 3, 1), date(2027, 2, 1), lambda day: 10), 310)
+
+    def test_no_estimate_on_the_last_day_or_with_missing_days(self):
+        self.assertIsNone(self.estimate(date(2026, 12, 31), date(2026, 11, 1), lambda day: 10))
+        self.assertIsNone(self.estimate(date(2026, 12, 5), date(2026, 11, 1), lambda day: 10, date(2026, 11, 20)))
+        self.assertIsNone(self.estimate(date(2026, 12, 5), date(2026, 12, 1), lambda day: 10))
 
 
 class DailyReviewImageTests(unittest.TestCase):
