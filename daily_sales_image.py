@@ -91,7 +91,8 @@ def draw_month(sheet, data, day):
     revenue, target = month['revenue'] if month else None, targets.get('current_monthly')
     days = calendar.monthrange(day.year, day.month)[1]
     measured = revenue is not None and target is not None
-    top = sheet.card(400 if measured else 280)
+    estimate = data.get('month_estimate') if revenue is not None else None
+    top = sheet.card(280 + 120 * measured + 112 * (estimate is not None))
     sheet.text(LEFT, top + 46, 'Month so far', 28, 'muted', 'Medium')
     sheet.text(LEFT, top + 112, lakh(revenue), 60, weight='Bold')
     if measured:
@@ -99,7 +100,7 @@ def draw_month(sheet, data, day):
             status, kind = '✓ Target reached', 'good'
         elif day.day == days:
             status, kind = '! Target missed', 'warn'
-        elif revenue / target >= day.day / days:
+        elif (estimate >= target if estimate is not None else revenue / target >= day.day / days):
             status, kind = '✓ On pace for target', 'good'
         else:
             status, kind = '! Behind target pace', 'warn'
@@ -114,6 +115,16 @@ def draw_month(sheet, data, day):
         sheet.text(LEFT, top + 236, f'{revenue / target:.0%} of target reached', 26, 'muted')
         sheet.text(RIGHT, top + 236, f'line = {day.day / days:.0%} of month gone', 26, 'muted', align='r')
         top += 120
+    if estimate is not None:
+        middle = top + 192
+        sheet.rect(LEFT - 12, middle - 40, RIGHT + 12, middle + 40, 'bg', 20)
+        sheet.text(LEFT + 8, middle, 'Estimated month close', 28, weight='Medium')
+        sheet.text(LEFT + 350, middle, lakh(estimate), 40, weight='Bold')
+        if target is not None:
+            gap = estimate - target
+            sheet.text(RIGHT - 8, middle, f"₹{abs(gap) / 100_000:.2f} L {'above' if gap >= 0 else 'below'} target", 26,
+                       'good_ink' if gap >= 0 else 'warn_ink', 'SemiBold', 'r')
+        top += 112
     sheet.rect(LEFT, top + 148, RIGHT, top + 150, 'line')
     current, previous = data['aligned_current'], data['aligned_previous']
     change = (signed((current['revenue'] / previous['revenue'] - 1) * 100)
