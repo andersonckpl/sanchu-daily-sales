@@ -41,24 +41,29 @@ jobs:
               "green-api-daily-sales.yml",
               "coimbatore-daily-reports.yml",
           )
+          portal = "portal-aggregate-refresh.yml"
 
           def routes(local_time):
               if local_time < time(3):
                   return ()
               if local_time < time(8, 40):
                   return (prep, deliveries[2])
-              return (deliveries[1], deliveries[2], deliveries[0], prep)
+              reports = (deliveries[1], deliveries[2], deliveries[0], prep)
+              # GitHub can start the portal's own schedule hours late. The last morning
+              # trigger also starts that same refresh, after the reports. It skips
+              # finance and operations that are already current through yesterday.
+              return reports if local_time < time(9, 30) else (*reports, portal)
 
           assert routes(time(6, 42)) == (prep, deliveries[2])
           assert routes(time(8, 42)) == (deliveries[1], deliveries[2], deliveries[0], prep)
-          assert routes(time(9, 42)) == (deliveries[1], deliveries[2], deliveries[0], prep)
+          assert routes(time(9, 42)) == (deliveries[1], deliveries[2], deliveries[0], prep, portal)
           repo = os.environ["GH_REPO"]
           endpoint = f"repos/{repo}/actions"
           verify = os.environ["OPERATION"] == "verify"
           zone = ZoneInfo("Asia/Kolkata")
           now = datetime.now(zone)
           if verify:
-              targets = (prep, *deliveries)
+              targets = (prep, *deliveries, portal)
           else:
               metadata = subprocess.check_output([
                   "gh", "api", f"{endpoint}/runs/{os.environ['GITHUB_RUN_ID']}", "--jq", ".created_at"
@@ -80,6 +85,8 @@ jobs:
                       options = {"skip_ready": True} if workflow == prep else {}
                       if workflow == deliveries[2] and now.time() < time(8, 40):
                           options = {"operation": "prepare"}
+                      if workflow == portal:
+                          options = {"dry_run": False}
                       # Each target enforces report readiness, its send time, and duplicate claims.
                       result = subprocess.run(
                           ["gh", "api", "--method", "POST", f"{target}/dispatches", "--input", "-"],
