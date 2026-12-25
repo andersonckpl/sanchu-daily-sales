@@ -121,8 +121,18 @@ def export(context,unit,day,destination):
     def links():
         return [l for f in v.trusted_frames(context) for l in f.locator('[data-ajax-url*="datewise_invoice_outstanding.php"]').all()]
     try:
-        tab.goto(v.HOME_URL,wait_until='domcontentloaded',timeout=90000)
+        response=tab.goto(v.HOME_URL,wait_until='domcontentloaded',timeout=90000)
         v.recover_login(context,tab)
+        def menu_shown():
+            return any(f.get_by_text(x,exact=True).first.is_visible() for f in v.trusted_frames(context) for x in ('Settings','Business Intelligence'))
+        if not wait_for(menu_shown,15):
+            # Fixed marker names and counts only, never page text. Then one fresh load; the password is never sent twice.
+            body=tab.locator('body').inner_text(timeout=5000).lower()
+            print('VetBuddy home not ready: HTTP',response.status if response else None,'path',urlsplit(tab.url).path,'text length',len(body),
+                'user boxes',tab.locator('input[name="userid"]').count(),'password boxes',tab.locator('input[type="password"]').count(),
+                'markers',[m for m in ('sign in','login','loading','maintenance','error','choose clinic','select clinic','session','too many','captcha','verify','blocked') if m in body])
+            tab.goto(v.HOME_URL,wait_until='domcontentloaded',timeout=90000)
+            v.recover_login(context,tab)
         tab.wait_for_load_state('load',timeout=30000)
         # VetBuddy signs a direct report address out. Go through its own menu, as the daily sales download does.
         v.progress('opening Business Intelligence menu')
